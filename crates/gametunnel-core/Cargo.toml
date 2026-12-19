@@ -1,0 +1,22 @@
+[package]
+name = "gametunnel-core"
+description = "Kern von GameTunnel: Weiterleitung, Anmeldung und Server-Liste über iroh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes = "1.12.2"
+iroh = { version = "1.7.0", default-features = false, features = ["metrics", "tls-ring-ml-kem", "fast-apple-datapath"] }
+n0-future = "0.3.2"
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-util = "0.7.20"
+toml = "1.2.3"
+tracing = "0.1.45"
+
+[dev-dependencies]
+iroh = { version = "1.7.0", default-features = false, features = ["metrics", "tls-ring-ml-kem", "test-utils"] }
+proptest = "1.12.0"
+tokio = { version = "1.54.2", features = ["full", "test-util"] }

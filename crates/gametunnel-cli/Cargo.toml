@@ -1,0 +1,20 @@
+[package]
+name = "gametunnel-cli"
+description = "Kommandozeile von GameTunnel: host, join und Prüfungen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gametunnel"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
+gametunnel-core = { path = "../gametunnel-core" }
+iroh = { version = "1.7.0", default-features = false, features = ["metrics", "tls-ring-ml-kem", "fast-apple-datapath"] }
+tokio = { version = "1.54.2", features = ["full"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }

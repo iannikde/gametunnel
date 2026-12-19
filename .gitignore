@@ -1,0 +1,18 @@
+# Betriebssystem
+.DS_Store
+Thumbs.db
+
+# Persönlich und geheim
+.env
+.env.*
+!.env.example
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/*.local.*
+# Verweise in die Skill-Bibliothek (absolute Pfade), erzeugt von verlinken.py
+.claude/skills/
+
+# Build-Ausgaben
+target/
+node_modules/
+dist/
