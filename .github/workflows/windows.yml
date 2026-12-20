@@ -20,6 +20,10 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        # bash statt PowerShell: gleiche Regeln für Argumente wie unter macOS und Linux.
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -45,27 +49,26 @@ jobs:
       - name: Rust formatiert
         run: cargo fmt --check
 
+      # ci-schritt.sh meldet Fehler zusätzlich als Annotation, lesbar auch ohne Anmeldung.
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: scripts/ci-schritt.sh cargo clippy --all-targets -- -D warnings
 
       - name: Rust-Tests
-        run: cargo test
+        run: scripts/ci-schritt.sh cargo test
 
       - name: TypeScript-Typen passen zum Rust-Code
-        shell: bash
         run: git diff --exit-code -- app/src/requests/generated
 
       - name: Oberfläche prüfen
-        run: pnpm --dir app check
+        run: scripts/ci-schritt.sh pnpm --dir app check
 
       - name: Installer bauen (EXE und MSI)
-        run: pnpm --dir app tauri build --bundles nsis,msi
+        run: scripts/ci-schritt.sh pnpm --dir app tauri build --bundles nsis msi
 
       - name: Kommandozeile bauen
-        run: cargo build --release -p gametunnel-cli
+        run: scripts/ci-schritt.sh cargo build --release -p gametunnel-cli
 
       - name: Dateien zum Herunterladen sammeln
-        shell: bash
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           mkdir release
