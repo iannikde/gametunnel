@@ -17,6 +17,7 @@ pub mod invite;
 pub mod net;
 pub mod paths;
 pub mod profile;
+pub mod query;
 pub mod relays;
 pub mod wire;
 

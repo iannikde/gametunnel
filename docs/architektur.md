@@ -28,7 +28,7 @@ Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der
 
 | Paket | Inhalt |
 |---|---|
-| `crates/gametunnel-core` | Kern ohne Oberfläche. `app.rs` startet alles auf einem Endpoint; `host/` und `friend.rs` sind die beiden Dienste; `forward/` leitet weiter; `control.rs` und `wire.rs` sind das Protokoll; `auth.rs` die Anmeldung; `config.rs`, `relays.rs`, `profile.rs` die Einstellungen; `detect.rs` erkennt laufende Server; `invite.rs` baut und liest Einladungen |
+| `crates/gametunnel-core` | Kern ohne Oberfläche. `app.rs` startet alles auf einem Endpoint; `host/` und `friend.rs` sind die beiden Dienste; `forward/` leitet weiter; `control.rs` und `wire.rs` sind das Protokoll; `auth.rs` die Anmeldung; `config.rs`, `relays.rs`, `profile.rs` die Einstellungen; `detect.rs` erkennt laufende Server; `query.rs` ist die Statusabfrage für Satisfactory; `invite.rs` baut und liest Einladungen |
 | `crates/gametunnel-cli` | Programm `gametunnel`: `host`, `join`, `check-loopback`, `relays` |
 | `app/src-tauri` | Desktop-App `gametunnel-app`: Befehle für die Oberfläche (`commands.rs`), Symbol im Infobereich (`tray.rs`), Start und Ende (`lib.rs`) |
 | `app/src` | Oberfläche in React + TypeScript, Schichten `tokens/` → `ui/` → `ui/motion/` → `screens/` → `store/` → `requests/` |
@@ -37,7 +37,7 @@ Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der
 
 `GameTunnel` (in `app.rs`) besitzt einen iroh-Endpoint mit der gespeicherten Identität und startet darauf zwei Dienste. Beide geben ihren Zustand als `watch`-Kanal heraus, den CLI und App anzeigen.
 
-- **Host-Dienst** (`HostService`): nimmt Verbindungen an, prüft die Anmeldung, schickt die Server-Liste und leitet freigegebene Ports zum Spielserver weiter. Prüft alle 5 s per TCP-Verbindungsaufbau, ob ein Server läuft; reine UDP-Server zeigen „Status unbekannt“.
+- **Host-Dienst** (`HostService`): nimmt Verbindungen an, prüft die Anmeldung, schickt die Server-Liste und leitet freigegebene Ports zum Spielserver weiter. Prüft alle 5 s, ob ein Server läuft: Satisfactory über seine Statusabfrage auf dem UDP-Spielport (Lightweight Query API), alle anderen per TCP-Verbindungsaufbau; reine UDP-Server zeigen „Status unbekannt“. Satisfactory bekommt die eigene Abfrage, weil der Server jeden bloßen Verbindungsaufbau zu TCP 7777 als Warnung ins Log schreibt („Failed to initialize SSL state …“).
 - **Freundes-Dienst** (`FriendService`): hält je gespeichertem Host eine Sitzung, meldet sich an, öffnet die Listener und baut nach Abbrüchen neu auf.
 - **Sperre:** `instance.lock` im Konfigurationsordner. Läuft schon ein GameTunnel mit diesem Ordner, startet kein zweiter.
 
@@ -109,7 +109,7 @@ Geschrieben wird atomar (temporäre Datei, dann umbenennen).
 | Project Zomboid | UDP 16261–16262 |
 | Eigener Server | frei wählbar, z. B. `tcp:1234, udp:5678` |
 
-Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App erkennt laufende Server eines Profils (TCP-Port offen bzw. UDP-Port belegt) und bietet sie zum Übernehmen an.
+Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App erkennt laufende Server eines Profils (TCP-Port offen bzw. UDP-Port belegt, Satisfactory über seine Statusabfrage) und bietet sie zum Übernehmen an. Ports eines erkannten Satisfactory-Servers werden danach nicht mehr angetippt, auch nicht für andere Profile auf TCP 7777.
 
 ## Desktop-App
 

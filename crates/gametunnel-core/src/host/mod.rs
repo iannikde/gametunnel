@@ -28,6 +28,7 @@ use crate::forward::host::HostForwarder;
 use crate::net::{lan_ip, tcp_port_open};
 use crate::paths::{PathSnapshot, current_path, watch_path_switches};
 use crate::profile::{CUSTOM_PROFILE_ID, PortSpec, Protocol, find_builtin};
+use crate::query::{query_port, satisfactory_responds};
 use crate::wire::StreamKind;
 use limiter::AttemptLimiter;
 
@@ -417,7 +418,7 @@ async fn probe_loop(inner: Arc<Inner>) {
         let servers = lock(&inner.config).servers.clone();
         let mut statuses = HashMap::new();
         for server in &servers {
-            statuses.insert(server.id.clone(), probe_server(target, &server.ports).await);
+            statuses.insert(server.id.clone(), probe_server(target, server).await);
         }
         {
             let mut sessions = lock(&inner.sessions);
@@ -433,10 +434,21 @@ async fn probe_loop(inner: Arc<Inner>) {
     }
 }
 
-/// Ein Server gilt als online, wenn einer seiner TCP-Ports antwortet.
+/// Satisfactory wird über seine eigene Statusabfrage geprüft, weil der Server
+/// jeden bloßen Verbindungsaufbau zu TCP 7777 als Warnung ins Log schreibt.
+/// Alle anderen Server gelten als online, wenn einer ihrer TCP-Ports antwortet.
 /// Reine UDP-Server lassen sich so nicht prüfen.
-async fn probe_server(target: Option<IpAddr>, ports: &[PortSpec]) -> ServerStatus {
-    let tcp: Vec<u16> = ports
+async fn probe_server(target: Option<IpAddr>, server: &ServerConfig) -> ServerStatus {
+    let ip = target.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    if let Some(port) = query_port(&server.profile_id, &server.ports) {
+        return if satisfactory_responds(SocketAddr::new(ip, port), PROBE_TIMEOUT).await {
+            ServerStatus::Online
+        } else {
+            ServerStatus::Offline
+        };
+    }
+    let tcp: Vec<u16> = server
+        .ports
         .iter()
         .filter(|p| p.protocol == Protocol::Tcp)
         .map(|p| p.port)
@@ -444,7 +456,6 @@ async fn probe_server(target: Option<IpAddr>, ports: &[PortSpec]) -> ServerStatu
     if tcp.is_empty() {
         return ServerStatus::Unknown;
     }
-    let ip = target.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     for port in tcp {
         if tcp_port_open(SocketAddr::new(ip, port), PROBE_TIMEOUT).await {
             return ServerStatus::Online;
@@ -738,6 +749,25 @@ mod tests {
         };
         assert_eq!(next_server_id(&[]), "s1");
         assert_eq!(next_server_id(&[s("s1"), s("s3")]), "s2");
+    }
+
+    #[tokio::test]
+    async fn satisfactory_probe_does_not_touch_tcp() {
+        let query = crate::query::spawn_fake_satisfactory().await;
+        let api = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = ServerConfig {
+            id: "s1".into(),
+            name: "Satisfactory".into(),
+            profile_id: "satisfactory".into(),
+            ports: vec![
+                PortSpec::udp(query.port()),
+                PortSpec::tcp(api.local_addr().unwrap().port()),
+            ],
+        };
+        let status = probe_server(Some(query.ip()), &server).await;
+        assert_eq!(status, ServerStatus::Online);
+        let touched = tokio::time::timeout(Duration::from_millis(100), api.accept()).await;
+        assert!(touched.is_err(), "TCP-Port wurde angetippt");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- Satisfactory-Server schreiben keine Warnungen mehr ins Log („Failed to initialize SSL state for socket HTTP request“, „Error accepting expected connection“). GameTunnel prüft den Status jetzt über die offizielle Statusabfrage auf UDP 7777 statt über einen kurzen Verbindungsaufbau zu TCP 7777
 - Die Anzeige des Wegs (direkt oder Relay) verpasst keinen Wechsel mehr, der genau beim Verbinden passiert
 
 ## 0.1.0 – 2026-12-20
