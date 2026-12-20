@@ -1,14 +1,15 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.2.0 – 2026-12-20
 
-**Gemeinsam spielen mit 0.1.0** funktioniert in beiden Richtungen. Sowohl der Host als auch die mitspielende Person können zuerst aktualisieren. Für die Sicherheitskorrekturen empfehlen wir allen das Update.
+**Du kannst mit Freunden auf 0.1.0 weiterspielen.** Es ist egal, wer zuerst aktualisiert oder den Server hostet. Wegen der Sicherheitskorrekturen empfehlen wir allen das Update.
+
+**Umstieg von 0.1.0** – Lade den Windows-Installer für 0.2.0 einmal von Hand herunter. Künftige Updates kannst du direkt in der installierten App einspielen.
 
 ### Updates in der Windows-App
 
-- GameTunnel sucht beim Start und alle sechs Stunden im Hintergrund nach Updates. In den Einstellungen kannst du jederzeit selbst suchen.
+- GameTunnel sucht beim Start und alle sechs Stunden im Hintergrund nach Updates. Unter „Einstellungen“ kannst du die Suche jederzeit selbst starten.
 - „Jetzt aktualisieren“ lädt den passenden Installer und prüft Signatur und Version. Bei aktivem Hosten, einer laufenden Verbindung oder einer neuen Hauptversion fragt die App vor dem Neustart nach. Mit „Später“ spielst du weiter.
-- Wer noch 0.1.0 nutzt, muss die erste Version mit dieser Funktion einmal von Hand installieren.
 
 ### Einfacher einladen und mitspielen
 
@@ -25,8 +26,8 @@
 - Bei fehlerhaften Einstellungen bleibt kein unsichtbarer Host aktiv. Unter Unix schützt GameTunnel neu geschriebene Einstellungen und bestehende Passwortdateien mit privaten Dateirechten.
 - Die App verdeckt Passwörter standardmäßig. Die Kommandozeile fragt mit `--password` verdeckt nach dem Passwort. Skripte verwenden jetzt `--password-stdin` über eine Pipe. Alte Aufrufe mit Passwort als Argument müssen angepasst werden.
 - Der Standardname ist „Spieler“. Die Kommandozeile filtert Steuerzeichen aus Texten der Gegenstelle.
-- Satisfactory-Server schreiben keine Warnungen mehr ins Log („Failed to initialize SSL state for socket HTTP request“, „Error accepting expected connection“). GameTunnel prüft den Status jetzt über die offizielle Statusabfrage auf UDP 7777 statt über einen kurzen Verbindungsaufbau zu TCP 7777
-- Die Anzeige des Wegs (direkt oder Relay) verpasst keinen Wechsel mehr, der genau beim Verbinden passiert
+- GameTunnel fragt Satisfactory über die offizielle UDP-Statusabfrage ab. Der bisherige TCP-Verbindungsversuch konnte Warnungen im Serverprotokoll auslösen.
+- Die Verbindungsdetails zeigen auch dann den richtigen Weg an, wenn GameTunnel schon beim Verbindungsaufbau vom Relay auf eine direkte Verbindung wechselt.
 
 ## 0.1.0 – 2026-12-20
 

@@ -10,7 +10,7 @@ Auf der Seite [**Releases**](https://github.com/iannikde/gametunnel/releases/lat
 
 Daneben liegen ein MSI-Paket (`.msi`, installiert für alle Nutzer des PCs und braucht Admin-Rechte) und die reine Kommandozeile (`gametunnel-cli_<Version>_x64.exe`).
 
-Windows warnt beim ersten Start, weil die Dateien noch nicht signiert sind: **Weitere Informationen → Trotzdem ausführen**.
+Windows kann beim ersten Start vor einem unbekannten Herausgeber warnen. GameTunnel hat noch kein Windows-Herausgeberzertifikat. Die App prüft heruntergeladene Updates ab 0.2.0 mit einer eigenen Tauri-Signatur.
 
 ## Updates für Windows
 
@@ -18,7 +18,7 @@ Ab Version 0.2 prüft die installierte Desktop-App beim Start und alle sechs Stu
 
 Mit **Jetzt aktualisieren** lädt GameTunnel den passenden Installer und prüft Signatur und Version. Die App startet bei der Installation neu. Wenn du hostest oder verbunden bist, fragt sie vorher nach. Mit **Später** kannst du weiterspielen. Bei einer neuen Hauptversion wechselt ihr am besten gemeinsam.
 
-Nutzt du noch 0.1.0, installiere die erste Version mit Update-Funktion einmal von Hand. Für die Kommandozeile und Entwicklungsbuilds bleibt es beim manuellen Download.
+Nutzt du noch 0.1.0, lade den aktuellen Installer einmal von der [Release-Seite](https://github.com/iannikde/gametunnel/releases/latest) und führe ihn aus. Für die Kommandozeile und Entwicklungsbuilds bleibt es beim manuellen Download.
 
 ## Server teilen (Host)
 
