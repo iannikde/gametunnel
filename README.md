@@ -2,7 +2,7 @@
 
 Spielserver mit Freunden teilen, ohne Portfreigabe am Router. Kostenlos, ohne Konto, quelloffen.
 
-Du hostest Satisfactory, Minecraft oder ein anderes Spiel auf deinem PC. Deine Freunde installieren dasselbe Programm, geben deine ID und dein Passwort ein und sehen deine Server. Die Adresse kopieren sie mit einem Klick ins Spiel.
+Du hostest Satisfactory, Minecraft oder ein anderes Spiel auf deinem PC. Deine Freunde öffnen deine Einladung in GameTunnel und geben einmal das Passwort ein. Die App zeigt für jedes Spiel, was sie wohin kopieren müssen.
 
 ## Installieren
 
@@ -14,32 +14,36 @@ Windows warnt beim ersten Start, weil die Dateien noch nicht signiert sind: **We
 
 ## Server teilen (Host)
 
-1. GameTunnel öffnen, Reiter **Hosten**.
-2. **Passwort** festlegen.
-3. **+ Server**: Spiel aus der Liste wählen. Läuft der Server schon, schlägt GameTunnel ihn selbst vor.
-4. **Einladung kopieren** und an Freunde schicken. Das Passwort sagst du ihnen getrennt.
+1. Starte deinen Spielserver und öffne in GameTunnel **Hosten**.
+2. Klicke auf **Server übernehmen**, wenn GameTunnel dein Spiel erkennt. Sonst wähle es unter **Spiel auswählen** aus.
+3. Lege ein Passwort fest und klicke auf **Hosten starten**. Damit gibst du die aufgeführten Server für deine Freunde frei.
+4. Klicke auf **Einladung kopieren** und füge sie in euren Chat ein. Teile das Passwort getrennt.
 
-Schließen lässt GameTunnel im Infobereich weiterlaufen. Grün heißt: du hostest oder bist mit einem Host verbunden. Orange heißt: es fehlt etwas, etwa Passwort oder Server. Beenden über das Symbol.
+Wenn du das Fenster schließt, läuft GameTunnel im Infobereich weiter. Über das Symbol kannst du es beenden.
 
-## Mitspielen (Freund)
+## Mitspielen
 
-1. GameTunnel öffnen, Reiter **Mitspielen**, **Host hinzufügen**.
-2. Die Einladung einfügen (oder nur die ID) und das Passwort eingeben. Ein Klick auf den Link in der Einladung öffnet den Dialog schon ausgefüllt.
-3. Beim Server auf **Kopieren** klicken und die Adresse im Spiel einfügen. Wo genau, steht unter jedem Server.
+1. Öffne den Link aus der Einladung. Falls dein Chat den Link nicht öffnet, kopiere die ganze Nachricht und füge sie unter **Mitspielen → Einladung öffnen** ein.
+2. Gib beim ersten Mal das Passwort ein und klicke auf **Verbinden**. Bei mehreren Freunden oder Spielen kannst du oben in der App wechseln.
+3. Folge dem angezeigten Menüweg im Spiel. Klicke in GameTunnel auf **Adresse kopieren** und füge sie mit **Strg + V** ins angegebene Feld ein. Hat das Spiel ein separates Portfeld, kopiere den Port bei Bedarf erst danach.
 
-Ab dem zweiten Mal braucht es kein Passwort mehr.
+Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich automatisch. Ist der Server schon im Spiel gespeichert, wähle ihn dort direkt aus.
 
-| Spiel | Wo die Adresse hingehört |
-|---|---|
-| Satisfactory | Server-Manager → Server hinzufügen (nicht „Spiel beitreten“) |
-| Minecraft Java | Mehrspieler → Server hinzufügen → Serveradresse |
-| Valheim | Spiel starten → Beitreten → IP hinzufügen |
-| Factorio | Mehrspieler → Über Adresse verbinden |
-| Terraria | Mehrspieler → Über IP beitreten |
-| Project Zomboid | Beitreten → Server hinzufügen, IP und Port eintragen |
-| Eigener Server | dort, wo das Spiel eine Server-IP verlangt |
+| Spiel | Menü im Spiel | Was du kopierst |
+|---|---|---|
+| Satisfactory | Server-Manager → Server hinzufügen | Adresse, voreingestellten Port übernehmen |
+| Minecraft Java | Mehrspieler → Server hinzufügen → Serveradresse | Einmal **Adresse kopieren**, der Port ist enthalten |
+| Valheim über Steam | Spiel beitreten → Server hinzufügen | Adresse mit Port |
+| Factorio | Mehrspieler → Mit Adresse verbinden | Adresse mit Port |
+| Terraria | Mehrspieler → Beitreten → Server hinzufügen | Adresse und bei Bedarf Port getrennt |
+| Project Zomboid | Beitreten → Favoriten → Server hinzufügen | Adresse in „IP“, Port getrennt |
+| Eigenes Spiel | Mehrspielermenü | Bei einem Feld **Adresse mit Port kopieren**, bei zwei Feldern einzeln kopieren |
+
+Bei **Valheim mit Crossplay** nutzt ihr den Beitrittscode aus Valheim. Für **Factorio** bietet GameTunnel bei erkannter Standardinstallation unter Windows auch **Factorio starten und beitreten** an.
 
 ## Häufige Fragen
+
+**Müssen alle dieselbe GameTunnel-Version haben?** Innerhalb derselben Hauptversion könnt ihr zusammen spielen. 0.1.0 und 0.2.0 funktionieren in beiden Rollen. Für die Sicherheitskorrekturen empfehlen wir allen die aktuelle Version. Die Spielversionen selbst müssen zueinander passen.
 
 **Was kostet das?** Nichts. Verbindungen laufen direkt zwischen euren PCs. Klappt das nicht, helfen kostenlose öffentliche Relays von [n0](https://www.iroh.computer/) (dem Team hinter iroh) aus.
 
@@ -49,7 +53,7 @@ Ab dem zweiten Mal braucht es kein Passwort mehr.
 
 **Muss ich am Router etwas einstellen?** Nein. GameTunnel nutzt weder Portfreigabe noch UPnP.
 
-**Es ist langsam.** Läuft die Verbindung über ein Relay (steht unter dem Host als „über Relay“), ist der Durchsatz begrenzt. Fürs Spielen reicht das meist, der erste Download eines großen Spielstands dauert länger. Oft wechselt die Verbindung nach kurzer Zeit auf direkt, ohne dass das Spiel abbricht.
+**Es ist langsam.** Läuft die Verbindung über ein Relay (siehe „Verbindungsdetails“), ist der Durchsatz begrenzt. Fürs Spielen reicht das meist, der erste Download eines großen Spielstands dauert länger. Oft wechselt die Verbindung nach kurzer Zeit auf direkt, ohne dass das Spiel abbricht.
 
 **Meine Server laufen auf einem anderen PC im Heimnetz.** In den Einstellungen (Zahnrad) die LAN-Adresse dieses PCs eintragen. Ohne nutzbare Zieladresse pausiert das Hosten. Loopback-Adressen wie `127.0.0.1` sind beim Host gesperrt. Die lokale Adresse zum Einfügen ins Spiel beim Freund bleibt unverändert.
 

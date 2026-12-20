@@ -23,6 +23,7 @@ interface AppState {
   error: string | null;
   start: () => Promise<boolean>;
   setTab: (tab: Tab) => void;
+  preferJoining: () => void;
   setSettingsOpen: (open: boolean) => void;
   saveSettings: (name: string, targetIp: string) => Promise<boolean>;
   openConfigDir: () => Promise<boolean>;
@@ -33,12 +34,13 @@ interface AppState {
 
 export const useAppStore = create<AppState>()((set, get) => {
   let started = false;
+  let tabChosen = false;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function receiveInvite() {
     const [hostId] = await takeInvite();
     if (!hostId) return;
-    set({ tab: "join" });
+    get().setTab("join");
     useFriendStore.getState().openAdd(hostId);
   }
 
@@ -67,7 +69,14 @@ export const useAppStore = create<AppState>()((set, get) => {
       return true;
     },
 
-    setTab: (tab) => set({ tab }),
+    setTab: (tab) => {
+      tabChosen = true;
+      set({ tab });
+    },
+
+    preferJoining: () => {
+      if (!tabChosen && useFriendStore.getState().status?.hosts.length) set({ tab: "join" });
+    },
 
     setSettingsOpen: (open) => set({ settingsOpen: open, settingsError: null }),
 

@@ -107,6 +107,22 @@ impl Drop for TestApp {
 }
 
 #[test]
+fn factorio_needs_an_active_tunnel() {
+    let app = TestApp::start();
+    let available = app.ok("factorio_available", json!({}));
+    assert!(available.is_boolean());
+    if !cfg!(windows) {
+        assert_eq!(available, false);
+    }
+    let host = SecretKey::generate().public().to_string();
+    let error = app.err(
+        "start_factorio",
+        json!({"hostId": host, "serverId": "game"}),
+    );
+    assert_eq!(error["kind"], "invalid");
+}
+
+#[test]
 fn app_info_and_profiles() {
     let app = TestApp::start();
     let info = app.ok("app_info", json!({}));

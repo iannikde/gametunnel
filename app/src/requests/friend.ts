@@ -11,3 +11,5 @@ export const getFriendStatus = () => request<FriendStatus>("friend_status");
 /** `text` darf die ID, der Link oder der ganze Einladungstext sein. Liefert die Host-ID. */
 export const addHost = (text: string, password: string | null) => request<string>("friend_add_host", { text, password });
 export const removeHost = (id: string) => request<null>("friend_remove_host", { id });
+export const factorioAvailable = () => request<boolean>("factorio_available");
+export const startFactorio = (hostId: string, serverId: string) => request<null>("start_factorio", { hostId, serverId });

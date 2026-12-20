@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 
 import { useFriendStore } from "../store/friend-store";
 import { Button } from "../ui/button";
+import { Code } from "../ui/code";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 import { Dialog, DialogActions, DialogClose } from "../ui/motion/dialog";
@@ -19,26 +20,42 @@ export function AddHostDialog() {
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    void addHost(String(form.get("invite") ?? ""), String(form.get("password") ?? ""));
+    void addHost(draft || String(form.get("invite") ?? ""), String(form.get("password") ?? ""));
   }
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => !next && closeAdd()}
-      title="Host hinzufügen"
-      description="Die Einladung und das Passwort bekommst du vom Host."
+      title={draft ? "Einladung erhalten" : "Einladung öffnen"}
+      description="Verbinde dich nur mit Personen, denen du vertraust."
     >
-      <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-        <Field
-          label="Einladung oder ID"
-          description="Den ganzen Text einfügen genügt."
-          error={formError}
-          input={(wiring) => <Input {...wiring} name="invite" defaultValue={draft} autoComplete="off" spellCheck={false} required />}
-        />
+      <form key={draft} className="flex flex-col gap-4" onSubmit={onSubmit}>
+        {draft ? (
+          <>
+            <details className="text-sm text-muted">
+              <summary className="cursor-pointer">Einladung prüfen</summary>
+              <Code className="break-all">{draft}</Code>
+            </details>
+            {formError && (
+              <p role="alert" className="text-sm text-danger">
+                {formError}
+              </p>
+            )}
+          </>
+        ) : (
+          <Field
+            label="Einladung"
+            description="Füge die ganze Nachricht, den Link oder die ID ein."
+            error={formError}
+            input={(wiring) => (
+              <Input {...wiring} name="invite" placeholder="Nachricht hier einfügen" autoComplete="off" spellCheck={false} required />
+            )}
+          />
+        )}
         <Field
           label="Passwort"
-          description="Beim ersten Mal nötig, danach nicht mehr."
+          description="Nur beim ersten Mal nötig. Frag die Person, die dich eingeladen hat."
           input={(wiring) => <PasswordInput {...wiring} autoComplete="current-password" />}
         />
         <DialogActions>

@@ -1,68 +1,93 @@
-// Reiter „Mitspielen“: Hosts mit ihren Servern und Adressen zum Kopieren.
-import { Plus } from "lucide-react";
+// Eine Verbindung im Vordergrund. Alle Freunde bleiben im Hintergrund verbunden.
+import { ChevronDown, MailOpen } from "lucide-react";
 
-import { useAppStore } from "../store/app-store";
-import { useConfirm } from "../store/confirm-store";
-import { useFriendStore } from "../store/friend-store";
+import type { HostView } from "../requests/friend";
+import { selectedHost, useFriendStore } from "../store/friend-store";
 import { Button } from "../ui/button";
-import { EmptyState } from "../ui/empty-state";
 import { Icon } from "../ui/icon";
-import { Section } from "../ui/section";
+import { StatusDot } from "../ui/status-text";
 import { AddHostDialog } from "./add-host-dialog";
+import { sessionStatus } from "./format";
 import { HostCard } from "./host-card";
+
+function contactName(host: HostView) {
+  return host.name.length >= 8 && host.id.startsWith(host.name) ? "Neuer Kontakt" : host.name;
+}
+
+function displayName(host: HostView, hosts: HostView[]) {
+  const name = contactName(host);
+  const duplicate = hosts.some((other) => other.id !== host.id && contactName(other) === name);
+  return duplicate ? `${name} (…${host.id.slice(-4)})` : name;
+}
+
+function connectionLabel(host: HostView, name: string) {
+  return host.state.kind === "online" ? `Mit ${name} verbunden` : `${name} · ${sessionStatus(host.state).label}`;
+}
+
+function Connection({ host, hosts }: { host: HostView; hosts: HostView[] }) {
+  const selectHost = useFriendStore((s) => s.selectHost);
+  return (
+    <div className="relative flex min-w-0 items-center gap-2 rounded-sm py-2 has-focus-visible:outline-2">
+      <StatusDot tone={sessionStatus(host.state).tone} />
+      <h2 className="truncate font-medium" role="status">
+        {connectionLabel(host, displayName(host, hosts))}
+      </h2>
+      {hosts.length > 1 && (
+        <>
+          <Icon icon={ChevronDown} size={16} className="shrink-0 text-muted" />
+          <select
+            className="absolute inset-0 w-full cursor-pointer opacity-0"
+            aria-label="Freund wählen"
+            value={host.id}
+            onChange={(event) => selectHost(event.target.value)}
+          >
+            {hosts.map((item) => (
+              <option key={item.id} value={item.id}>
+                {displayName(item, hosts)} · {sessionStatus(item.state).label}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+    </div>
+  );
+}
 
 export function JoinScreen() {
   const status = useFriendStore((s) => s.status);
-  const passwordErrors = useFriendStore((s) => s.passwordErrors);
-  const busy = useFriendStore((s) => s.busy);
+  const hostId = useFriendStore((s) => s.hostId);
   const openAdd = useFriendStore((s) => s.openAdd);
-  const submitPassword = useFriendStore((s) => s.submitPassword);
-  const removeHost = useFriendStore((s) => s.removeHost);
-  const copied = useAppStore((s) => s.copied);
-  const copy = useAppStore((s) => s.copy);
-  const confirm = useConfirm();
-
   if (!status) return null;
-
-  async function askRemove(id: string, name: string) {
-    const ok = await confirm({
-      title: `${name} entfernen?`,
-      description: "Die Server verschwinden aus der Liste. Zum Wiederkommen brauchst du die Einladung, eventuell auch das Passwort.",
-      confirmLabel: "Entfernen",
-      tone: "danger",
-    });
-    if (ok) await removeHost(id);
-  }
+  const host = selectedHost(status.hosts, hostId);
 
   return (
-    <div className="flex flex-col gap-6">
-      <Section
-        title="Hosts"
-        action={
+    <div className="flex flex-col gap-2">
+      {host ? (
+        <>
+          <div className="flex items-center justify-between gap-2 pl-1">
+            <Connection host={host} hosts={status.hosts} />
+            <Button variant="ghost" onClick={() => openAdd()} className="px-2" aria-label="Einladung öffnen">
+              <Icon icon={MailOpen} size={16} />
+              <span>
+                Einladung<span className="max-[410px]:sr-only"> öffnen</span>
+              </span>
+            </Button>
+          </div>
+          <HostCard key={host.id} host={host} name={displayName(host, status.hosts)} />
+        </>
+      ) : (
+        <section className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4">
+          <h2 className="text-xl font-semibold">Du hast eine Einladung?</h2>
+          <p className="text-sm text-muted">
+            Kopiere die ganze Nachricht aus eurem Chat. Das Passwort bekommst du separat. Beim nächsten Mal verbindet sich GameTunnel
+            automatisch.
+          </p>
           <Button variant="action" onClick={() => openAdd()}>
-            <Icon icon={Plus} size={16} />
-            Host hinzufügen
+            <Icon icon={MailOpen} />
+            Einladung öffnen
           </Button>
-        }
-      >
-        {status.hosts.length === 0 ? (
-          <EmptyState title="Noch keinem Host beigetreten">Lass dir vom Host die Einladung und das Passwort geben.</EmptyState>
-        ) : (
-          status.hosts.map((host) => (
-            <HostCard
-              key={host.id}
-              host={host}
-              copiedKey={copied}
-              passwordError={passwordErrors[host.id] ?? null}
-              busy={busy}
-              onCopy={(server) => void copy(`${host.id}/${server.id}`, server.address)}
-              onSubmitPassword={(password) => void submitPassword(host.id, password)}
-              onRemove={() => void askRemove(host.id, host.name)}
-            />
-          ))
-        )}
-      </Section>
-      <p className="px-1 text-xs text-muted">Adresse kopieren und im Spiel einfügen. Wo genau, steht unter jedem Server.</p>
+        </section>
+      )}
       <AddHostDialog />
     </div>
   );

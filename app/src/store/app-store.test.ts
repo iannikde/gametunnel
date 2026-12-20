@@ -42,6 +42,13 @@ describe("app-store", () => {
     vi.useRealTimers();
   });
 
+  it("bestätigt erst, wenn der Inhalt wirklich in der Zwischenablage steht", async () => {
+    vi.mocked(app.copyText).mockResolvedValue([null, { kind: "failed", message: "Zwischenablage belegt" }]);
+    expect(await useAppStore.getState().copy("s1-port", "7777")).toBe(false);
+    expect(app.copyText).toHaveBeenCalledWith("7777");
+    expect(useAppStore.getState()).toMatchObject({ copied: null, error: "Zwischenablage belegt" });
+  });
+
   it("speichert Name und Adresse und schließt die Einstellungen", async () => {
     vi.mocked(app.setName).mockResolvedValue([null, null]);
     vi.mocked(host.setTargetIp).mockResolvedValue([null, null]);

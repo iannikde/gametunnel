@@ -37,6 +37,16 @@ const profiles: GameProfile[] = [
     hint: "Spiel starten → Server beitreten → Server hinzufügen.",
   },
   { id: "factorio", name: "Factorio", ports: [{ protocol: "udp", port: 34197 }], hint: "Mehrspieler → Über Adresse verbinden." },
+  { id: "terraria", name: "Terraria", ports: [{ protocol: "tcp", port: 7777 }], hint: "" },
+  {
+    id: "zomboid",
+    name: "Project Zomboid",
+    ports: [
+      { protocol: "udp", port: 16261 },
+      { protocol: "udp", port: 16262 },
+    ],
+    hint: "",
+  },
 ];
 
 export function fakePlatform(): Platform {
@@ -70,28 +80,16 @@ export function fakePlatform(): Platform {
         loopback: "127.0.0.2",
         loopback_fallback: false,
         path: { kind: "relay", remote: "https://euc1-1.relay.n0.iroh.link./", rtt_ms: 51 },
-        servers: [
-          {
-            id: "s1",
-            name: "Minecraft Java",
-            profile_id: "minecraft",
-            hint: profiles[1]!.hint,
-            status: "online",
-            address: "127.0.0.2:25565",
-            ports: profiles[1]!.ports,
-            conflicts: [],
-          },
-          {
-            id: "s2",
-            name: "Factorio",
-            profile_id: "factorio",
-            hint: profiles[3]!.hint,
-            status: "offline",
-            address: "127.0.0.2:34197",
-            ports: profiles[3]!.ports,
-            conflicts: [],
-          },
-        ],
+        servers: profiles.map((profile) => ({
+          id: profile.id,
+          name: profile.name,
+          profile_id: profile.id,
+          hint: profile.hint,
+          status: profile.ports.some((port) => port.protocol === "tcp") ? "online" : "unknown",
+          address: `127.0.0.2:${profile.ports[0]!.port}`,
+          ports: profile.ports,
+          conflicts: [],
+        })),
       },
       {
         id: THIRD_ID,
@@ -105,7 +103,7 @@ export function fakePlatform(): Platform {
     ],
   };
 
-  const info: AppInfo = { version: "0.1.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
+  const info: AppInfo = { version: "0.2.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
   const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
   const changed = () => {
     emit("host-status", structuredClone(host));
@@ -117,6 +115,7 @@ export function fakePlatform(): Platform {
     profiles: () => profiles,
     host_status: () => structuredClone(host),
     friend_status: () => structuredClone(friend),
+    factorio_available: () => false,
     take_invite: () => null,
     host_detect_servers: () => (host.servers.some((s) => s.profile_id === "minecraft") ? [] : ["minecraft"]),
     copy_text: () => null,

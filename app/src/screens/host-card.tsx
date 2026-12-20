@@ -1,117 +1,158 @@
-// Ein Host mit Zustand, Servern und Adressen. Zustandslos: alles über Props.
-import { Check, Copy, Info, KeyRound, TriangleAlert, X } from "lucide-react";
+import { ChevronDown, Info, KeyRound, TriangleAlert, UserMinus } from "lucide-react";
 import type { FormEvent } from "react";
 
-import type { HostView } from "../requests/generated/HostView";
-import type { ServerView } from "../requests/generated/ServerView";
+import type { HostView, ServerView } from "../requests/friend";
+import { useConfirm } from "../store/confirm-store";
+import { selectedServer, useFriendStore } from "../store/friend-store";
 import { Button } from "../ui/button";
 import { Code } from "../ui/code";
 import { Field } from "../ui/field";
+import { GameIcon } from "../ui/game-icon";
 import { Icon } from "../ui/icon";
-import { Swap } from "../ui/motion/swap";
 import { Notice } from "../ui/notice";
-import { StatusText } from "../ui/status-text";
-import { formatPath, passwordReason, serverStatus, sessionStatus } from "./format";
+import { formatPath, formatPorts, passwordReason } from "./format";
 import { PasswordInput } from "./password-input";
+import { ServerGuide } from "./server-guide";
 
-interface HostCardProps {
-  host: HostView;
-  /** Schlüssel des zuletzt kopierten Elements ("<host>/<server>"). */
-  copiedKey: string | null;
-  passwordError: string | null;
-  busy: boolean;
-  onCopy: (server: ServerView) => void;
-  onSubmitPassword: (password: string) => void;
-  onRemove: () => void;
-}
+type HostProps = { host: HostView; name: string };
 
-export function HostCard({ host, copiedKey, passwordError, busy, onCopy, onSubmitPassword, onRemove }: HostCardProps) {
-  const state = sessionStatus(host.state);
-  const path = host.state.kind === "online" ? formatPath(host.path) : null;
-
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    onSubmitPassword(String(new FormData(event.currentTarget).get("password") ?? ""));
-  }
-
+export function HostCard({ host, name }: HostProps) {
+  const serverId = useFriendStore((s) => s.serverIds[host.id]);
+  const server = host.state.kind === "online" ? selectedServer(host.servers, serverId) : undefined;
+  const state = host.state;
   return (
-    <article aria-label={host.name} className="flex flex-col rounded-md border border-border bg-surface">
-      <header className="flex items-center gap-3 py-2 pr-2 pl-4">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <h3 className="truncate text-base font-semibold">{host.name}</h3>
-          <div className="flex flex-wrap items-center gap-x-2">
-            <StatusText tone={state.tone}>{state.label}</StatusText>
-            {path && <span className="text-xs text-muted">{path}</span>}
+    <article aria-label={name} className="flex flex-col gap-3">
+      {state.kind === "needs_password" && <Login host={host} name={name} reason={state.reason} />}
+      {(state.kind === "offline" || state.kind === "blocked") && (
+        <Notice tone={state.kind === "blocked" ? "danger" : "muted"} icon={TriangleAlert}>
+          {state.reason}. {state.kind === "offline" && "GameTunnel versucht es weiter."}
+        </Notice>
+      )}
+      {state.kind === "online" && !server && (
+        <Notice icon={Info}>Noch kein Spiel freigegeben. Lass GameTunnel geöffnet, bis {name} einen Server hinzufügt.</Notice>
+      )}
+      {server && (
+        <div className="flex flex-col rounded-md border border-border bg-surface">
+          <GameChoice host={host} server={server} />
+          <div className="flex flex-col gap-3 border-t border-border p-4">
+            {server.conflicts.length ? (
+              <Notice tone="warning" icon={TriangleAlert}>
+                Diese Verbindung ist belegt. Beende einen eigenen Server für dieses Spiel oder trenne die andere Verbindung. Öffne
+                GameTunnel danach erneut.
+              </Notice>
+            ) : (
+              <>
+                {server.status === "offline" && (
+                  <Notice icon={Info}>Der Spielserver antwortet gerade nicht. Du kannst ihn schon im Spiel einrichten.</Notice>
+                )}
+                <ServerGuide host={host} server={server} />
+              </>
+            )}
           </div>
         </div>
-        <Button variant="ghost" size="icon" aria-label={`${host.name} entfernen`} onClick={onRemove}>
-          <Icon icon={X} />
-        </Button>
-      </header>
-
-      {host.state.kind === "needs_password" && (
-        <form className="flex flex-col gap-3 border-t border-border px-4 py-3" onSubmit={onSubmit}>
-          <Field
-            label="Passwort"
-            description="Das Passwort bekommst du vom Host."
-            error={passwordError ?? passwordReason(host.state.reason)}
-            input={(wiring) => <PasswordInput {...wiring} autoComplete="current-password" required />}
-          />
-          <Button type="submit" disabled={busy} className="self-end">
-            <Icon icon={KeyRound} size={16} />
-            Verbinden
-          </Button>
-        </form>
       )}
-      {(host.state.kind === "offline" || host.state.kind === "blocked") && (
-        <div className="border-t border-border px-4 py-3">
-          <Notice tone={host.state.kind === "blocked" ? "danger" : "muted"} icon={TriangleAlert}>
-            {host.state.reason}. {host.state.kind === "offline" && "GameTunnel versucht es weiter."}
-          </Notice>
-        </div>
-      )}
-
-      {host.servers.length > 0 && (
-        <ul className="flex flex-col border-t border-border" aria-label={`Server von ${host.name}`}>
-          {host.servers.map((server) => (
-            <ServerRow key={server.id} server={server} copied={copiedKey === `${host.id}/${server.id}`} onCopy={() => onCopy(server)} />
-          ))}
-        </ul>
-      )}
-      {host.loopback_fallback && host.state.kind === "online" && (
-        <div className="border-t border-border px-4 py-3">
-          <Notice icon={Info}>Dieses System kennt nur 127.0.0.1. Zwei Hosts mit demselben Spiel gehen hier nicht gleichzeitig.</Notice>
-        </div>
-      )}
+      <ConnectionDetails host={host} name={name} server={server} />
     </article>
   );
 }
 
-function ServerRow({ server, copied, onCopy }: { server: ServerView; copied: boolean; onCopy: () => void }) {
-  const state = serverStatus(server.status);
+function Login({ host, name, reason }: HostProps & { reason: string }) {
+  const passwordError = useFriendStore((s) => s.passwordErrors[host.id]);
+  const busy = useFriendStore((s) => s.busy);
+  const submitPassword = useFriendStore((s) => s.submitPassword);
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitPassword(host.id, String(new FormData(event.currentTarget).get("password") ?? ""));
+  }
   return (
-    <li className="flex flex-col gap-1 px-4 py-2.5">
-      <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-base font-medium">{server.name}</span>
-            <StatusText tone={state.tone}>{state.label}</StatusText>
-          </div>
-          <Code className="text-muted">{server.address}</Code>
-        </div>
-        <Button onClick={onCopy} disabled={server.conflicts.length > 0} aria-label={`Adresse von ${server.name} kopieren`}>
-          <Swap swapKey={copied ? "kopiert" : "kopieren"}>
-            <Icon icon={copied ? Check : Copy} size={16} />
-            {copied ? "Kopiert" : "Kopieren"}
-          </Swap>
+    <form className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4" onSubmit={onSubmit}>
+      <Field
+        label="Passwort"
+        description={name === "Neuer Kontakt" ? "Frag die Person, die dich eingeladen hat." : `Das Passwort bekommst du von ${name}.`}
+        error={passwordError ?? passwordReason(reason)}
+        input={(wiring) => <PasswordInput {...wiring} autoComplete="current-password" required />}
+      />
+      <Button type="submit" variant="action" disabled={busy}>
+        <Icon icon={KeyRound} size={16} />
+        Verbinden
+      </Button>
+    </form>
+  );
+}
+
+function GameChoice({ host, server }: { host: HostView; server: ServerView }) {
+  const selectServer = useFriendStore((s) => s.selectServer);
+  const multiple = host.servers.length > 1;
+  return (
+    <div className="relative flex items-center gap-3 rounded-md px-4 py-3 has-focus-visible:outline-2">
+      <GameIcon profileId={server.profile_id} />
+      <div className="min-w-0 flex-1">
+        {multiple && <p className="text-xs text-muted">Spiel wählen</p>}
+        <h3 className="truncate text-xl font-semibold">{server.name}</h3>
+      </div>
+      {multiple && (
+        <>
+          <Icon icon={ChevronDown} className="text-muted" />
+          <select
+            aria-label="Spiel wählen"
+            className="absolute inset-0 w-full cursor-pointer opacity-0"
+            value={server.id}
+            onChange={(event) => selectServer(host.id, event.target.value)}
+          >
+            {host.servers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+                {s.conflicts.length ? " · belegt" : s.status === "offline" ? " · offline" : ""}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ConnectionDetails({ host, name, server }: HostProps & { server: ServerView | undefined }) {
+  const removeHost = useFriendStore((s) => s.removeHost);
+  const confirm = useConfirm();
+  async function askRemove() {
+    const ok = await confirm({
+      title: `„${name}“ entfernen?`,
+      description: "Du verlässt alle Spiele dieser Person. Zum Wiederkommen brauchst du die Einladung und eventuell das Passwort.",
+      confirmLabel: "Entfernen",
+      tone: "danger",
+    });
+    if (ok) await removeHost(host.id);
+  }
+  return (
+    <details className="px-1 text-sm text-muted">
+      <summary className="cursor-pointer py-2">Verbindungsdetails</summary>
+      <div className="flex flex-col items-start gap-2 wrap-anywhere">
+        {server && (
+          <>
+            <p>
+              Adresse <Code>{host.loopback}</Code>
+            </p>
+            <p>
+              Ports <Code>{formatPorts(server.ports)}</Code>
+            </p>
+            {server.conflicts.map((conflict) => (
+              <p key={conflict} className="text-warning">
+                {conflict}
+              </p>
+            ))}
+            {host.loopback_fallback && <p>Auf diesem System kann nur eine Verbindung pro Spiel gleichzeitig laufen.</p>}
+          </>
+        )}
+        {host.state.kind === "online" && host.path && <p>Verbindung {formatPath(host.path)}</p>}
+        <p>
+          ID <Code>{host.id}</Code>
+        </p>
+        <Button onClick={() => void askRemove()}>
+          <Icon icon={UserMinus} size={16} />
+          Verbindung entfernen
         </Button>
       </div>
-      <p className="text-xs text-muted">{server.hint}</p>
-      {server.conflicts.map((conflict) => (
-        <p key={conflict} className="text-xs text-warning">
-          {conflict}
-        </p>
-      ))}
-    </li>
+    </details>
   );
 }

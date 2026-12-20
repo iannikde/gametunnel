@@ -20,6 +20,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use ts_rs::TS;
 
+use crate::factorio;
 use crate::state::AppState;
 
 type CmdResult<T> = Result<T, CommandError>;
@@ -148,6 +149,28 @@ pub fn host_status(state: State<'_, AppState>) -> CmdResult<HostStatus> {
 #[tauri::command]
 pub fn friend_status(state: State<'_, AppState>) -> CmdResult<FriendStatus> {
     Ok(state.tunnel()?.friend.snapshot())
+}
+
+#[tauri::command]
+pub async fn factorio_available() -> bool {
+    tauri::async_runtime::spawn_blocking(factorio::available)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn start_factorio(
+    state: State<'_, AppState>,
+    host_id: String,
+    server_id: String,
+) -> CmdResult<()> {
+    let host = endpoint_id(&host_id)?.to_string();
+    let friend = state.tunnel()?.friend.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        factorio::start(&friend.snapshot(), &host, &server_id)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 /// Name für beide Rollen: Freunde sehen ihn beim Host, der Host bei Freunden.

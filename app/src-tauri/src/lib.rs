@@ -6,6 +6,7 @@
 //! heruntergefahren, damit Freunde sofort „offline“ sehen.
 
 mod commands;
+mod factorio;
 mod state;
 mod tray;
 
@@ -77,6 +78,8 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         commands::profiles,
         commands::host_status,
         commands::friend_status,
+        commands::factorio_available,
+        commands::start_factorio,
         commands::set_name,
         commands::host_set_enabled,
         commands::host_set_password,

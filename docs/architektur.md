@@ -1,6 +1,6 @@
 # Aufbau
 
-So ist GameTunnel gebaut, Stand Version 0.1.
+So ist GameTunnel gebaut, Stand Version 0.2.
 
 ## Schichten
 
@@ -116,10 +116,12 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 ## Desktop-App
 
 - **Tauri 2**, ein Fenster (420 × 600, mindestens 380 × 480) mit den Reitern „Hosten“ und „Mitspielen“ und Einstellungen.
-- **Befehle:** 18 Tauri-Befehle in `commands.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status` und `invite`.
+- **Befehle:** 20 Tauri-Befehle in `commands.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status` und `invite`.
 - **Typen:** `ts-rs` erzeugt beim `cargo test` die TypeScript-Typen nach `app/src/requests/generated/`.
 - **Infobereich:** Schließen versteckt das Fenster. Das Symbol zeigt grau (nichts aktiv), grün (hostet oder verbunden) oder orange (Passwort fehlt, Host weist ab). Beenden meldet bei Freunden und Hosts ab, höchstens 3 s.
-- **Einladung:** Text mit Link `gametunnel://join/<ID>` und der ID. Der Link öffnet die App mit ausgefülltem Dialog. Das Feld liest die ID aus jedem eingefügten Text.
+- **Einladung:** Die Nachricht enthält den Link `gametunnel://join/<ID>` genau einmal. Eine neue Verbindung erfordert die Bestätigung im Dialog. Für bereits bekannte Hosts zeigt die App direkt die Verbindung. Das Eingabefeld akzeptiert auch alte Nachrichten und einzelne IDs.
+- **Mitspielen** verwendet lokale Anleitungen aus `join-guide.ts`. Die App nimmt die lokale Loopback-Adresse und den ersten Spielport. Das Spielprofil bestimmt, ob ein oder zwei Felder ausgefüllt werden. Die Auswahl ändert keine anderen laufenden Verbindungen.
+- **Factorio** lässt sich auf ausdrücklichen Klick starten. `factorio.rs` sucht nur in festen Windows-Installationsordnern und prüft auf Umleitungen. Vor dem Start mit `--mp-connect` prüft der Rust-Befehl Host und Server anhand des aktuellen Zustands und baut das Ziel aus der eigenen Loopback-Adresse und dem Standardport 34197/UDP. Die Oberfläche übergibt nur die beiden IDs.
 - **Oberfläche:** React + TypeScript, Zustand für den Zustand, Radix für Dialoge, Motion für Übergänge, Tailwind mit semantischen Tokens aus `tokens/tokens.css`, hell und dunkel nach System. Im Browser läuft sie mit Beispieldaten (`src/dev/fake-backend.ts`, nur beim Entwickeln).
 - **Sicherheit:** CSP ohne fremde Quellen, Fähigkeiten nur `core:default`. Zwischenablage und Ordner öffnen laufen über eigene Befehle in Rust.
 

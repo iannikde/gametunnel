@@ -40,8 +40,9 @@ export function AppShell() {
   useEffect(() => {
     void startApp().then((ok) => {
       if (!ok) return;
-      void startHost();
-      void startFriend();
+      void Promise.all([startHost(), startFriend()]).then(() => {
+        if (useHostStore.getState().status?.enabled === false) useAppStore.getState().preferJoining();
+      });
     });
   }, [startApp, startHost, startFriend]);
 
