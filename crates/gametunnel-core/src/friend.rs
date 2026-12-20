@@ -22,7 +22,7 @@ use tracing::{debug, info, warn};
 
 use crate::ALPN;
 use crate::auth::{AuthError, FriendAuth, PasswordKey, derive_password_key};
-use crate::config::{ConfigDir, ConfigError, FriendConfig, KnownHost, load_toml, save_toml};
+use crate::config::{ConfigDir, ConfigError, FriendConfig, KnownHost, save_toml};
 use crate::control::{
     DenyReason, FriendMessage, HelloAuth, HostMessage, PROTOCOL_VERSION, ServerInfo, ServerStatus,
     read_message, write_message,
@@ -148,7 +148,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl FriendService {
     /// Lädt die bekannten Hosts und verbindet sich mit allen.
     pub fn start(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, FriendError> {
-        let config: FriendConfig = load_toml(&dir.friend())?;
+        let config = dir.load_friend()?;
+        Ok(Self::from_config(endpoint, dir, config))
+    }
+
+    pub(crate) fn from_config(endpoint: Endpoint, dir: ConfigDir, config: FriendConfig) -> Self {
         let status = FriendStatus {
             name: config.name.clone(),
             hosts: Vec::new(),
@@ -167,7 +171,7 @@ impl FriendService {
         for host in hosts {
             service.spawn_session(&host, None);
         }
-        Ok(service)
+        service
     }
 
     pub fn status(&self) -> watch::Receiver<FriendStatus> {
@@ -185,6 +189,7 @@ impl FriendService {
         }
         let mut config = lock(&self.inner.config).clone();
         config.name = name.chars().take(32).collect();
+        config.name_chosen = true;
         save_toml(&self.inner.dir.friend(), &config)?;
         *lock(&self.inner.config) = config;
         self.inner.publish();

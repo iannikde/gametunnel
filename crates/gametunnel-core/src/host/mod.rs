@@ -130,7 +130,7 @@ impl HostService {
     ///
     /// Der Endpoint muss das GameTunnel-ALPN annehmen.
     pub fn start(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, HostError> {
-        let config: HostConfig = load_toml(&dir.host())?;
+        let config = dir.load_host()?;
         let allowlist: Allowlist = load_toml(&dir.allowlist())?;
         let initial = HostStatus {
             host_id: endpoint.id().to_string(),
@@ -184,7 +184,10 @@ impl HostService {
 
     pub fn set_name(&self, name: &str) -> Result<(), HostError> {
         let name = clean_name(name).ok_or(HostError::EmptyName)?;
-        self.inner.update_config(|c| c.name = name)?;
+        self.inner.update_config(|c| {
+            c.name = name;
+            c.name_chosen = true;
+        })?;
         self.inner.refresh_status();
         Ok(())
     }

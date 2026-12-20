@@ -10,6 +10,7 @@
 //! | `allowlist.toml` | Freunde, die sich schon angemeldet haben |
 //! | `friend.toml` | Hosts, denen man beitritt |
 
+use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -80,6 +81,28 @@ impl ConfigDir {
     pub fn friend(&self) -> PathBuf {
         self.0.join("friend.toml")
     }
+
+    pub(crate) fn load_host(&self) -> Result<HostConfig, ConfigError> {
+        let path = self.host();
+        let mut config: HostConfig = load_toml(&path)?;
+        protect_legacy_name(&mut config.name, config.name_chosen);
+        // Alte Installationen schrieben den Passwortschlüssel mit der umask.
+        // Ersetzen statt chmod, damit wir keine verlinkte Datei verändern.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if std::fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+                save_toml(&path, &config)?;
+            }
+        }
+        Ok(config)
+    }
+
+    pub(crate) fn load_friend(&self) -> Result<FriendConfig, ConfigError> {
+        let mut config: FriendConfig = load_toml(&self.friend())?;
+        protect_legacy_name(&mut config.name, config.name_chosen);
+        Ok(config)
+    }
 }
 
 /// Liest eine TOML-Datei, fehlt sie, gilt der Standardwert.
@@ -105,12 +128,24 @@ pub fn save_toml<T: Serialize>(path: &Path, value: &T) -> Result<(), ConfigError
         path: path.to_owned(),
         source,
     };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(io)?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    create_config_dir(dir).map_err(io)?;
+    // Exklusiv angelegt, unter Unix von Anfang an mit 0600.
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+    tmp.write_all(text.as_bytes()).map_err(io)?;
+    tmp.as_file().sync_all().map_err(io)?;
+    tmp.persist(path).map_err(|e| io(e.error))?;
+    Ok(())
+}
+
+pub(crate) fn create_config_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
     }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(io)?;
-    std::fs::rename(&tmp, path).map_err(io)
+    builder.recursive(true).create(dir)
 }
 
 /// Sekunden seit 1970, für Zeitstempel in den Dateien.
@@ -121,13 +156,19 @@ pub fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Name des angemeldeten Nutzers als Vorschlag für den Anzeigenamen.
+/// Der lokale Kontoname gehört nicht in eine Einladung oder Anmeldung.
 pub fn default_display_name() -> String {
-    std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
-        .ok()
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "Spieler".to_owned())
+    "Spieler".to_owned()
+}
+
+fn protect_legacy_name(name: &mut String, chosen: bool) {
+    if !chosen
+        && ["USERNAME", "USER"]
+            .iter()
+            .any(|key| std::env::var(key).is_ok_and(|v| v == *name))
+    {
+        *name = default_display_name();
+    }
 }
 
 /// Einstellungen des Hosts (`host.toml`).
@@ -136,6 +177,7 @@ pub fn default_display_name() -> String {
 pub struct HostConfig {
     /// Anzeigename, den Freunde sehen.
     pub name: String,
+    pub name_chosen: bool,
     /// Bietet die App beim Start Server an?
     pub enabled: bool,
     /// Aus dem Passwort abgeleiteter Schlüssel, nie das Passwort selbst.
@@ -150,6 +192,7 @@ impl Default for HostConfig {
     fn default() -> Self {
         Self {
             name: default_display_name(),
+            name_chosen: false,
             enabled: false,
             password_key: None,
             target_ip: None,
@@ -212,6 +255,7 @@ impl Allowlist {
 pub struct FriendConfig {
     /// Anzeigename, den der Host sieht.
     pub name: String,
+    pub name_chosen: bool,
     #[serde(rename = "host")]
     pub hosts: Vec<KnownHost>,
 }
@@ -220,6 +264,7 @@ impl Default for FriendConfig {
     fn default() -> Self {
         Self {
             name: default_display_name(),
+            name_chosen: false,
             hosts: Vec::new(),
         }
     }
@@ -260,6 +305,50 @@ mod tests {
         let dir = temp_dir("missing");
         let cfg: HostConfig = load_toml(&dir.join("host.toml")).unwrap();
         assert_eq!(cfg, HostConfig::default());
+        assert_eq!(cfg.name, "Spieler");
+        assert_eq!(FriendConfig::default().name, "Spieler");
+    }
+
+    #[test]
+    fn legacy_account_names_require_explicit_choice() {
+        let Some(account) = ["USERNAME", "USER"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok())
+        else {
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let dir = ConfigDir::new(temp.path());
+        let mut cfg = FriendConfig {
+            name: account.clone(),
+            ..FriendConfig::default()
+        };
+        save_toml(&dir.friend(), &cfg).unwrap();
+        assert_eq!(dir.load_friend().unwrap().name, "Spieler");
+        cfg.name_chosen = true;
+        save_toml(&dir.friend(), &cfg).unwrap();
+        assert_eq!(dir.load_friend().unwrap().name, account);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_settings_are_private_after_creation_migration_and_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = ConfigDir::new(temp.path().join("config"));
+        let path = dir.host();
+        let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let cfg = HostConfig {
+            password_key: Some(PasswordKey([7; 32])),
+            ..HostConfig::default()
+        };
+        save_toml(&path, &cfg).unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(dir.load_host().unwrap(), cfg);
+        assert_eq!(mode(), 0o600);
+        save_toml(&path, &cfg).unwrap();
+        assert_eq!(mode(), 0o600);
     }
 
     #[test]
@@ -268,6 +357,7 @@ mod tests {
         let path = ConfigDir::new(&dir).host();
         let cfg = HostConfig {
             name: "Alex".into(),
+            name_chosen: true,
             enabled: true,
             password_key: Some(PasswordKey([7; 32])),
             target_ip: Some("192.168.1.5".parse().unwrap()),

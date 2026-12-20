@@ -9,7 +9,7 @@ use thiserror::Error;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
-use crate::config::{ConfigDir, ConfigError};
+use crate::config::{ConfigDir, ConfigError, create_config_dir};
 use crate::endpoint::{EndpointOptions, bind_endpoint, load_or_create_secret_key};
 use crate::friend::{FriendError, FriendService};
 use crate::host::{HostError, HostService};
@@ -78,8 +78,11 @@ impl GameTunnel {
         dir: ConfigDir,
         relay_settings: RelaySettings,
     ) -> Result<Self, StartError> {
+        // Erst alle fehleranfälligen Lesevorgänge abschließen. Nach dem Start
+        // der Host-Aufgaben darf kein Fehler einen unsichtbaren Host hinterlassen.
+        let friend_config = dir.load_friend().map_err(FriendError::from)?;
         let host = HostService::start(endpoint.clone(), dir.clone())?;
-        let friend = FriendService::start(endpoint.clone(), dir.clone())?;
+        let friend = FriendService::from_config(endpoint.clone(), dir.clone(), friend_config);
         let relays_task = tokio::spawn(watch_relays(endpoint.clone(), dir.clone(), relay_settings));
         Ok(Self {
             endpoint,
@@ -107,7 +110,7 @@ impl GameTunnel {
 /// Zwei Programme mit demselben Schlüssel würden sich gegenseitig die
 /// Verbindungen wegnehmen. Die Sperre fällt mit dem Prozess, auch nach Absturz.
 fn lock_instance(dir: &ConfigDir) -> Result<File, StartError> {
-    std::fs::create_dir_all(dir.path()).map_err(StartError::Lock)?;
+    create_config_dir(dir.path()).map_err(StartError::Lock)?;
     let file = File::options()
         .create(true)
         .truncate(false)
@@ -156,6 +159,26 @@ async fn watch_relays(endpoint: Endpoint, dir: ConfigDir, mut current: RelaySett
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_friend_config_starts_no_host() {
+        use iroh::{RelayMode, endpoint::presets};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = ConfigDir::new(temp.path());
+        std::fs::write(dir.friend(), "name = =").unwrap();
+        std::fs::write(dir.host(), "enabled = true").unwrap();
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let closed = endpoint.closed();
+        let result = GameTunnel::with_endpoint(endpoint, dir, RelaySettings::default());
+        assert!(matches!(result, Err(StartError::Friend(_))));
+        tokio::time::timeout(Duration::from_secs(3), closed)
+            .await
+            .expect("keine Host-Aufgabe darf den Endpoint festhalten");
+    }
 
     #[test]
     fn second_instance_is_refused() {
