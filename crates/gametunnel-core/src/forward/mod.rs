@@ -20,6 +20,10 @@ use crate::wire::{DATAGRAM_HEADER_LEN, DatagramHeader, StreamKind, encode_datagr
 /// Standard-Leerlaufzeit, nach der eine UDP-Zuordnung verfällt.
 pub const DEFAULT_UDP_IDLE: Duration = Duration::from_secs(120);
 
+/// Maximale Zahl gleichzeitiger UDP-Zuordnungen je Gegenstelle.
+const MAX_UDP_FLOWS_PER_PEER: usize = 64;
+const UDP_STREAM_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Fehlercode für abgebrochene Streams.
 const STREAM_ABORTED: VarInt = VarInt::from_u32(1);
 
@@ -29,18 +33,18 @@ const STREAM_ABORTED: VarInt = VarInt::from_u32(1);
 /// Richtung mit Fehler ab, werden beide Seiten abgebrochen.
 pub(crate) async fn splice_tcp(
     tcp: TcpStream,
-    mut send: SendStream,
-    mut recv: RecvStream,
+    send: &mut SendStream,
+    recv: &mut RecvStream,
 ) -> io::Result<()> {
     let _ = tcp.set_nodelay(true);
     let (mut tcp_read, mut tcp_write) = tcp.into_split();
     let result = {
         let upstream = async {
-            tokio::io::copy(&mut tcp_read, &mut send).await?;
+            tokio::io::copy(&mut tcp_read, send).await?;
             send.finish().map_err(io::Error::other)
         };
         let downstream = async {
-            tokio::io::copy(&mut recv, &mut tcp_write).await?;
+            tokio::io::copy(recv, &mut tcp_write).await?;
             tcp_write.shutdown().await
         };
         tokio::pin!(upstream, downstream);
@@ -84,8 +88,25 @@ pub(crate) async fn send_udp(conn: &Connection, header: DatagramHeader, payload:
             }
         }
     }
-    if let Err(e) = send_oversize(conn, header, payload).await {
-        debug!("großes UDP-Paket verworfen: {e}");
+    match tokio::time::timeout(UDP_STREAM_TIMEOUT, send_oversize(conn, header, payload)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => debug!("großes UDP-Paket verworfen: {e}"),
+        Err(_) => debug!("Zeitüberschreitung beim Senden eines großen UDP-Pakets"),
+    }
+}
+
+/// Beim Abbruch würde das automatische Stream-Ende ein halbes UDP-Paket
+/// als vollständiges Paket ausliefern. Ein Reset verwirft auch den Anfang.
+struct PendingDatagram {
+    stream: SendStream,
+    complete: bool,
+}
+
+impl Drop for PendingDatagram {
+    fn drop(&mut self) {
+        if !self.complete {
+            let _ = self.stream.reset(STREAM_ABORTED);
+        }
     }
 }
 
@@ -94,7 +115,11 @@ async fn send_oversize(
     header: DatagramHeader,
     payload: &[u8],
 ) -> io::Result<()> {
-    let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
+    let mut packet = PendingDatagram {
+        stream: conn.open_uni().await.map_err(io::Error::other)?,
+        complete: false,
+    };
+    let stream = &mut packet.stream;
     stream
         .write_all(&[StreamKind::UdpOversize as u8])
         .await
@@ -103,11 +128,18 @@ async fn send_oversize(
         .write_all(&encode_datagram(header, payload))
         .await
         .map_err(io::Error::other)?;
-    stream.finish().map_err(io::Error::other)
+    stream.finish().map_err(io::Error::other)?;
+    packet.complete = true;
+    Ok(())
 }
 
-/// Liest ein übergroßes UDP-Paket aus einem unidirektionalen Stream.
-pub(crate) async fn read_oversize(mut recv: RecvStream) -> io::Result<bytes::Bytes> {
+/// Ein unvollständiges Paket darf seinen Stream und die beim Annehmen
+/// gültige Freigabeliste nicht dauerhaft belegen.
+pub(crate) async fn read_oversize(recv: RecvStream) -> io::Result<bytes::Bytes> {
+    tokio::time::timeout(UDP_STREAM_TIMEOUT, read_udp_stream(recv)).await?
+}
+
+async fn read_udp_stream(mut recv: RecvStream) -> io::Result<bytes::Bytes> {
     let mut kind = [0u8; 1];
     recv.read_exact(&mut kind).await.map_err(io::Error::other)?;
     if StreamKind::try_from(kind[0]) != Ok(StreamKind::UdpOversize) {

@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use common::*;
 use gametunnel_core::profile::PortSpec;
-use tokio::net::UdpSocket;
+use gametunnel_core::wire::{DatagramHeader, FlowId, StreamKind, encode_datagram};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
+use tokio::time::timeout;
 
 const IDLE: Duration = Duration::from_secs(120);
 
@@ -157,9 +160,99 @@ async fn revoking_a_port_stops_new_traffic() {
     let local = tunnel.listen_tcp(server_port).await;
     assert_eq!(tcp_roundtrip(local, b"vorher").await.unwrap(), b"vorher");
 
-    tunnel.allowed.send_replace(Default::default());
+    tunnel.allowed.replace(Default::default());
     let reply = tcp_roundtrip(local, b"nachher").await;
     assert!(reply.map(|r| r.is_empty()).unwrap_or(true));
+}
+
+#[tokio::test]
+async fn regranting_tcp_does_not_restore_an_open_connection() {
+    let (port, _server) = tcp_echo_server().await;
+    let spec = PortSpec::tcp(port);
+    let mut tunnel = Tunnel::local([spec], IDLE).await;
+    let local = tunnel.listen_tcp(port).await;
+    let mut tcp = TcpStream::connect(local).await.unwrap();
+    tcp.write_u8(42).await.unwrap();
+    assert_eq!(tcp.read_u8().await.unwrap(), 42);
+
+    // Kein await dazwischen: Auch ein sehr kurzer Entzug muss wirken.
+    tunnel.allowed.replace(Default::default());
+    tunnel.allowed.replace([spec].into());
+    timeout(Duration::from_secs(3), tcp.read_u8())
+        .await
+        .expect("alte TCP-Verbindung bleibt offen")
+        .expect_err("Daten nach Entzug");
+    assert_eq!(tcp_roundtrip(local, b"neu").await.unwrap(), b"neu");
+}
+
+#[tokio::test]
+async fn ending_a_session_closes_tcp_even_when_the_port_stays_allowed() {
+    let (port, _server) = tcp_echo_server().await;
+    let mut tunnel = Tunnel::local([PortSpec::tcp(port)], IDLE).await;
+    let local = tunnel.listen_tcp(port).await;
+    let mut tcp = TcpStream::connect(local).await.unwrap();
+    tcp.write_u8(42).await.unwrap();
+    assert_eq!(tcp.read_u8().await.unwrap(), 42);
+
+    tunnel.session.cancel();
+    timeout(Duration::from_secs(3), tcp.read_u8())
+        .await
+        .expect("TCP-Verbindung bleibt nach Sitzungsende offen")
+        .expect_err("Daten nach Sitzungsende");
+}
+
+#[tokio::test]
+async fn regranting_udp_does_not_restore_an_old_reply_path() {
+    let server = UdpSocket::bind((LOCALHOST, 0)).await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let spec = PortSpec::udp(port);
+    let mut tunnel = Tunnel::local([spec], IDLE).await;
+    let local = tunnel.listen_udp(port).await;
+    let client = UdpSocket::bind((LOCALHOST, 0)).await.unwrap();
+    let mut buf = [0; 4096];
+    // Den ersten Stream erst nach dem Entzug beenden. Am zweiten erkennt
+    // der Test, dass der Host den ersten bereits angenommen hat.
+    let mut pending = tunnel.friend_conn.open_uni().await.unwrap();
+    let header = DatagramHeader {
+        port,
+        flow: FlowId(99),
+    };
+    pending
+        .write_all(&[StreamKind::UdpOversize as u8])
+        .await
+        .unwrap();
+    pending
+        .write_all(&encode_datagram(header, b"alt"))
+        .await
+        .unwrap();
+    client.send_to(&[0; 4096], local).await.unwrap();
+    let (_, old) = timeout(Duration::from_secs(3), server.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+
+    tunnel.allowed.replace(Default::default());
+    tunnel.allowed.replace([spec].into());
+    let _ = pending.finish();
+    server.send_to(&[1; 4096], old).await.unwrap();
+    assert!(
+        timeout(Duration::from_millis(500), client.recv_from(&mut buf))
+            .await
+            .is_err()
+    );
+
+    client.send_to(b"neu", local).await.unwrap();
+    let (n, new) = timeout(Duration::from_secs(3), server.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..n], b"neu");
+    server.send_to(b"ok", new).await.unwrap();
+    let (n, _) = timeout(Duration::from_secs(3), client.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..n], b"ok");
 }
 
 #[tokio::test]

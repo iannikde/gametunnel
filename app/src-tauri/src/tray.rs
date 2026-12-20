@@ -32,7 +32,8 @@ impl TrayLevel {
 }
 
 pub fn level(host: &HostStatus, friend: &FriendStatus) -> TrayLevel {
-    let host_incomplete = host.enabled && (!host.has_password || host.servers.is_empty());
+    let host_incomplete =
+        host.enabled && (!host.has_password || host.servers.is_empty() || host.target_ip.is_none());
     let friend_blocked = friend.hosts.iter().any(|h| {
         matches!(
             h.state,
@@ -50,7 +51,9 @@ pub fn level(host: &HostStatus, friend: &FriendStatus) -> TrayLevel {
 
 pub fn tooltip(host: &HostStatus, friend: &FriendStatus) -> String {
     let mut parts = Vec::new();
-    if host.enabled {
+    if host.enabled && host.target_ip.is_none() {
+        parts.push("Hosten pausiert, keine LAN-Adresse".to_owned());
+    } else if host.enabled {
         let online = host.friends.iter().filter(|f| f.online).count();
         parts.push(match online {
             0 => "hostet".to_owned(),
@@ -154,7 +157,7 @@ mod tests {
             enabled,
             name: "Alex".into(),
             has_password,
-            target_ip: None,
+            target_ip: Some("192.0.2.1".into()),
             target_ip_fixed: false,
             servers: (0..servers)
                 .map(|i| ServerInfo {
@@ -201,6 +204,14 @@ mod tests {
             level(&host(false, false, 0, 0), &friend(vec![])),
             TrayLevel::Idle
         );
+    }
+
+    #[test]
+    fn no_lan_address_pauses_hosting() {
+        let mut h = host(true, true, 1, 0);
+        h.target_ip = None;
+        assert_eq!(level(&h, &friend(vec![])), TrayLevel::Attention);
+        assert!(tooltip(&h, &friend(vec![])).contains("pausiert"));
     }
 
     #[test]

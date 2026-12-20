@@ -46,8 +46,9 @@ Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der
 1. Jede Installation hat ein Ed25519-Schlüsselpaar (Datei `key`), das ist zugleich die iroh-Endpoint-ID und die Host-ID. iroh stellt sicher, dass am anderen Ende wirklich dieser Schlüssel sitzt.
 2. Beim ersten Kontakt läuft SPAKE2 im Steuerkanal. Der Host speichert nicht das Passwort, sondern einen Schlüssel daraus (Argon2id, Salz aus `gametunnel/1` und Host-ID). Beide Seiten bestätigen das Ergebnis per HMAC. Das Passwort geht nie über die Leitung.
 3. Bei Erfolg kommt die ID des Freundes in die Allowlist. Ab dann reicht `Hello { auth: known }`.
-4. Fehlversuche bremst `host/limiter.rs`: höchstens 5 je Freundes-ID und 30 insgesamt in 15 Minuten, dazu 1 s Pause nach jedem Fehlversuch.
-5. Ohne Allowlist-Eintrag oder gültigen Nachweis wird nichts weitergeleitet. Passwort ändern lässt die Allowlist stehen, „Freund entfernen“ löscht den Eintrag und trennt die Verbindung.
+4. `host/limiter.rs` begrenzt Fehlversuche auf 5 je Freundes-ID und 30 insgesamt in 15 Minuten. Jeder Passwortversuch reserviert vor dem Austausch einen Platz. Abbrüche zählen als Fehler. Parallel laufen höchstens 8 Passwortprüfungen, eine pro ID. Verbindungsaufbau und Anmeldung haben zusammen 32 Plätze.
+5. Unmittelbar vor dem Willkommen prüft der Host die aktuelle Freigabe und trägt die Sitzung unter derselben Sperre ein. Ein Passwortwechsel verwirft noch laufende Nachweise und erhält die Allowlist. „Freund entfernen“ löscht den Eintrag und beendet die Sitzung mit QUIC-Schließcode 10. Das funktioniert auch bei blockiertem Steuerkanal. Bei der Wiederverbindung nach erfolgreicher Anmeldung verwendet der Freund nur seine ID.
+6. Der Standardname ist „Spieler“. Alte automatisch gesetzte Kontonamen werden beim Laden durch diesen Standard ersetzt. Die CLI liest Passwörter verdeckt oder aus einer Pipe.
 
 ## Protokoll
 
@@ -55,16 +56,17 @@ ALPN `gametunnel/1`. Auf einer Verbindung:
 
 - **Steuerkanal:** der erste bidirektionale Stream (Art-Byte 0). JSON-Nachrichten mit 4-Byte-Längenpräfix, höchstens 256 KiB.
   - Freund → Host: `Hello` (Version, Name, Anmeldung), `Confirm`, `Ping`
-  - Host → Freund: `Challenge`, `Welcome`, `Denied` (Grund), `Servers` (Liste mit Name, Profil, Ports, Status), `Pong`, `Removed`
+  - Host → Freund: `Challenge`, `Welcome`, `Denied` (Grund), `Servers` (Liste mit Name, Profil, Ports, Status), `Pong`. Der Freund versteht auch noch `Removed` von früheren Hosts.
 - **TCP:** je Verbindung ein bidirektionaler Stream, Art-Byte 1 und Ziel-Port (u16).
 - **UDP:** QUIC-Datagramme mit 6-Byte-Kopf aus Ziel-Port (u16) und Spieler-Kennung (u32). Pakete über der Datagramm-Grenze gehen über einen unidirektionalen Stream (Art-Byte 2) mit demselben Kopf.
 
 ## Weiterleitung
 
 - **Freund:** je Host eine eigene Loopback-Adresse `127.0.0.N` (N ab 2) mit Listenern auf den **Originalportnummern**, weil Satisfactory das verlangt. Ist ein Port belegt, meldet die App den Konflikt am Server. macOS kennt ohne `sudo ifconfig lo0 alias` nur 127.0.0.1; dann fällt der Freund dorthin zurück und sagt das an.
-- **Host:** verbindet sich über die LAN-Adresse des Hosts, nicht über 127.0.0.1. Sonst bekämen Freunde am Server lokale Sonderrechte (Satisfactory: `AllowInsecureLocalAccess`). Laufen die Server auf einem anderen PC im Heimnetz, steht dessen Adresse in den Einstellungen.
-- **UDP beim Host:** ein eigener Socket je Spieler, gebunden an 0.0.0.0, verbunden mit dem Server, 120 s Leerlauf.
-- Nur die Ports der freigegebenen Server werden weitergeleitet, höchstens 20 Server.
+- Der Host erreicht Spielserver über die automatisch ermittelte LAN-Adresse oder eine eingestellte Zieladresse. Loopback-Ziele sind gesperrt, weil Spiele lokalen Verbindungen Sonderrechte geben können (Satisfactory mit `AllowInsecureLocalAccess`). Bei fehlender Adresse pausiert das Hosten. Ein Wechsel des Ziels beendet bestehende Sitzungen.
+- Jede Portfreigabe hat ein eigenes Abbruchsignal für TCP, UDP und große UDP-Pakete in Streams. Ein erneutes Freigeben belebt alte Verbindungen nicht wieder.
+- Eine UDP-Zuordnung bleibt bis zu 120 Sekunden ohne Verkehr bestehen. Je Verbindung sind es höchstens 64, auf dem Host insgesamt 256. Für große UDP-Pakete gilt eine Frist von 10 Sekunden.
+- Beide Seiten prüfen die Grenze von 20 Servern und 128 Port-Protokoll-Paaren je Host. Für alle Hosts zusammen öffnet der Freund bis zu 512 lokale Listener. Bei einem Konflikt bleibt die Kopierfunktion für den betroffenen Server gesperrt.
 
 ## Wege und Relays
 
@@ -95,7 +97,7 @@ Konfigurationsordner: Windows `%APPDATA%\GameTunnel\`, macOS `~/Library/Applicat
 | `relays.toml` | Relay-Liste |
 | `instance.lock` | Sperre gegen doppelten Start |
 
-Geschrieben wird atomar (temporäre Datei, dann umbenennen).
+Vor dem Start der Host-Aufgaben müssen auch die Einstellungen des Freundes lesbar sein. TOML-Dateien werden über eine eindeutige temporäre Datei atomar ersetzt. Unter Unix haben neue Konfigurationsordner die Rechte `0700` und neu geschriebene Dateien `0600`. Der Host ersetzt eine zu weit lesbare `host.toml` beim Laden. Windows verwendet die geerbten Rechte des Profilordners.
 
 ## Spielprofile
 

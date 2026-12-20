@@ -10,10 +10,12 @@ use bytes::Bytes;
 use iroh::endpoint::{Connection, ConnectionError};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
 use super::{
-    Activity, DEFAULT_UDP_IDLE, is_transient_udp_error, read_oversize, send_udp, splice_tcp,
+    Activity, DEFAULT_UDP_IDLE, MAX_UDP_FLOWS_PER_PEER, is_transient_udp_error, read_oversize,
+    send_udp, splice_tcp,
 };
 use crate::wire::{DatagramHeader, FlowId, MAX_UDP_PAYLOAD, decode_datagram, tcp_stream_header};
 
@@ -48,11 +50,20 @@ impl FriendTunnel {
 
     /// Nimmt lokale TCP-Verbindungen an und leitet sie an `remote_port` beim Host.
     pub async fn serve_tcp(&self, listener: TcpListener, remote_port: u16) {
+        let cancel = CancellationToken::new();
+        let _guard = cancel.clone().drop_guard();
         loop {
             match listener.accept().await {
                 Ok((tcp, peer)) => {
                     let this = self.clone();
-                    tokio::spawn(async move { this.forward_tcp(tcp, peer, remote_port).await });
+                    let cancel = cancel.clone();
+                    tokio::spawn(async move {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => {}
+                            _ = this.forward_tcp(tcp, peer, remote_port) => {}
+                        }
+                    });
                 }
                 Err(e) => {
                     debug!("TCP-Listener Port {remote_port}: {e}");
@@ -67,7 +78,7 @@ impl FriendTunnel {
             debug!("TCP von {peer} abgewiesen: keine Verbindung zum Host");
             return;
         };
-        let (mut send, recv) = match conn.open_bi().await {
+        let (mut send, mut recv) = match conn.open_bi().await {
             Ok(pair) => pair,
             Err(e) => {
                 debug!("Stream zum Host nicht möglich: {e}");
@@ -79,13 +90,17 @@ impl FriendTunnel {
             return;
         }
         debug!("TCP {peer} → Host-Port {remote_port}");
-        if let Err(e) = splice_tcp(tcp, send, recv).await {
+        if let Err(e) = splice_tcp(tcp, &mut send, &mut recv).await {
             debug!("TCP {peer} beendet: {e}");
         }
     }
 
     /// Nimmt lokale UDP-Pakete an und leitet sie an `remote_port` beim Host.
     pub async fn serve_udp(&self, socket: Arc<UdpSocket>, remote_port: u16) {
+        let _guard = ListenerFlows {
+            flows: &self.flows,
+            socket: &socket,
+        };
         let mut buf = vec![0u8; MAX_UDP_PAYLOAD];
         loop {
             let (n, client) = match socket.recv_from(&mut buf).await {
@@ -97,8 +112,10 @@ impl FriendTunnel {
                     continue;
                 }
             };
-            let flow = self.flows.flow_for(remote_port, client, &socket);
             let Some(conn) = self.current() else { continue };
+            let Some(flow) = self.flows.flow_for(remote_port, client, &socket) else {
+                continue;
+            };
             let header = DatagramHeader {
                 port: remote_port,
                 flow,
@@ -110,6 +127,8 @@ impl FriendTunnel {
     /// Nimmt UDP-Antworten des Hosts an und gibt sie an die Spieler weiter.
     /// Läuft, bis die Verbindung endet.
     pub async fn pump(&self, conn: &Connection) -> ConnectionError {
+        let cancel = CancellationToken::new();
+        let _guard = cancel.clone().drop_guard();
         let datagrams = async {
             loop {
                 match conn.read_datagram().await {
@@ -125,10 +144,15 @@ impl FriendTunnel {
                     Err(e) => return e,
                 };
                 let this = self.clone();
+                let cancel = cancel.clone();
                 tokio::spawn(async move {
-                    match read_oversize(recv).await {
-                        Ok(data) => this.deliver(&data).await,
-                        Err(e) => debug!("großes UDP-Paket unlesbar: {e}"),
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {}
+                        result = read_oversize(recv) => match result {
+                            Ok(data) => this.deliver(&data).await,
+                            Err(e) => debug!("großes UDP-Paket unlesbar: {e}"),
+                        },
                     }
                 });
             }
@@ -144,7 +168,7 @@ impl FriendTunnel {
             debug!("ungültiges Datagramm vom Host");
             return;
         };
-        let Some((socket, client)) = self.flows.lookup(header.flow) else {
+        let Some((socket, client)) = self.flows.lookup(header) else {
             debug!("Antwort für unbekannte UDP-Zuordnung {}", header.flow.0);
             return;
         };
@@ -153,12 +177,15 @@ impl FriendTunnel {
         }
     }
 
-    /// Entfernt UDP-Zuordnungen ohne Verkehr. Läuft dauerhaft.
+    /// Entfernt UDP-Zuordnungen ohne Verkehr, solange die Sitzung lebt.
     pub async fn sweep_idle(&self) {
         let period = self.udp_idle.min(Duration::from_secs(30));
+        let mut conn = self.conn.clone();
         loop {
-            tokio::time::sleep(period).await;
-            self.flows.sweep(self.udp_idle);
+            tokio::select! {
+                _ = tokio::time::sleep(period) => self.flows.sweep(self.udp_idle),
+                Err(_) = conn.changed() => return,
+            }
         }
     }
 
@@ -181,6 +208,27 @@ struct FlowTable {
     by_flow: HashMap<FlowId, FriendFlow>,
 }
 
+impl FlowTable {
+    fn retain(&mut self, keep: impl Fn(&FriendFlow) -> bool) {
+        self.by_flow.retain(|_, flow| keep(flow));
+        self.by_src.retain(|_, id| self.by_flow.contains_key(id));
+    }
+}
+
+/// Ein beendeter Listener darf seinen Port nicht über alte Zuordnungen belegen.
+struct ListenerFlows<'a> {
+    flows: &'a FriendFlows,
+    socket: &'a Arc<UdpSocket>,
+}
+
+impl Drop for ListenerFlows<'_> {
+    fn drop(&mut self) {
+        self.flows
+            .lock()
+            .retain(|flow| !Arc::ptr_eq(&flow.socket, self.socket));
+    }
+}
+
 /// UDP-Zuordnungen beim Freund: jeder lokale Absender bekommt eine Kennung.
 #[derive(Default)]
 struct FriendFlows {
@@ -193,13 +241,16 @@ impl FriendFlows {
         self.table.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn flow_for(&self, port: u16, client: SocketAddr, socket: &Arc<UdpSocket>) -> FlowId {
+    fn flow_for(&self, port: u16, client: SocketAddr, socket: &Arc<UdpSocket>) -> Option<FlowId> {
         let mut table = self.lock();
         if let Some(flow) = table.by_src.get(&(port, client)).copied() {
             if let Some(entry) = table.by_flow.get(&flow) {
                 entry.activity.touch();
             }
-            return flow;
+            return Some(flow);
+        }
+        if table.by_flow.len() >= MAX_UDP_FLOWS_PER_PEER {
+            return None;
         }
         let flow = FlowId(self.next.fetch_add(1, Ordering::Relaxed));
         let activity = Activity::new();
@@ -214,29 +265,50 @@ impl FriendFlows {
                 activity,
             },
         );
-        flow
+        Some(flow)
     }
 
-    fn lookup(&self, flow: FlowId) -> Option<(Arc<UdpSocket>, SocketAddr)> {
+    fn lookup(&self, header: DatagramHeader) -> Option<(Arc<UdpSocket>, SocketAddr)> {
         let table = self.lock();
-        table.by_flow.get(&flow).map(|f| {
-            f.activity.touch();
-            (f.socket.clone(), f.client)
-        })
+        let flow = table.by_flow.get(&header.flow)?;
+        if flow.port != header.port {
+            return None;
+        }
+        flow.activity.touch();
+        Some((flow.socket.clone(), flow.client))
     }
 
     fn sweep(&self, idle: Duration) {
-        let mut table = self.lock();
-        let expired: Vec<FlowId> = table
-            .by_flow
-            .iter()
-            .filter(|(_, f)| f.activity.idle_for() >= idle)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in expired {
-            if let Some(f) = table.by_flow.remove(&id) {
-                table.by_src.remove(&(f.port, f.client));
-            }
+        self.lock().retain(|flow| flow.activity.idle_for() < idle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn udp_limit_preserves_existing_clients_and_listener_drop_releases_slots() {
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let flows = FriendFlows::default();
+        let guard = ListenerFlows {
+            flows: &flows,
+            socket: &socket,
+        };
+        let register =
+            |port| flows.flow_for(7777, SocketAddr::from(([127, 0, 0, 1], port)), &socket);
+        let first = register(1).unwrap();
+        for port in 2..=MAX_UDP_FLOWS_PER_PEER {
+            assert!(register(port as u16).is_some());
         }
+        assert!(register(9000).is_none());
+        assert_eq!(register(1), Some(first));
+        let reply = |port| flows.lookup(DatagramHeader { port, flow: first });
+        assert!(reply(7777).is_some());
+        assert!(reply(7778).is_none());
+
+        drop(guard);
+        assert!(reply(7777).is_none());
+        assert_ne!(register(1).unwrap(), first);
     }
 }

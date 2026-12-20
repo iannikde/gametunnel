@@ -79,6 +79,9 @@ impl From<HostError> for CommandError {
             | HostError::NoPorts
             | HostError::PortInUse { .. }
             | HostError::TooManyServers
+            | HostError::InvalidTarget
+            | HostError::MissingTarget
+            | HostError::InvalidPorts
             | HostError::EmptyName => ErrorKind::Invalid,
         };
         Self::new(kind, e.to_string())
@@ -90,7 +93,10 @@ impl From<FriendError> for CommandError {
         let kind = match &e {
             FriendError::Config(_) | FriendError::Auth(AuthError::Derivation) => ErrorKind::Failed,
             FriendError::UnknownHost => ErrorKind::NotFound,
-            FriendError::Auth(_) | FriendError::OwnId => ErrorKind::Invalid,
+            FriendError::Auth(_)
+            | FriendError::LoginPending
+            | FriendError::TooManyHosts
+            | FriendError::OwnId => ErrorKind::Invalid,
         };
         Self::new(kind, e.to_string())
     }

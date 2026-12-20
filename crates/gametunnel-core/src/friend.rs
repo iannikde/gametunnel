@@ -10,12 +10,12 @@ use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
+use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointId};
 use serde::Serialize;
 use thiserror::Error;
 use tokio::net::{TcpListener, UdpSocket};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -28,12 +28,13 @@ use crate::control::{
     read_message, write_message,
 };
 use crate::forward::friend::FriendTunnel;
-use crate::host::read_messages;
+use crate::host::{CLOSE_REMOVED, MAX_PORTS, MAX_SERVERS, clean_name, read_messages};
 use crate::net::{choose_loopback, friend_loopback};
 use crate::paths::{PathSnapshot, current_path};
 use crate::profile::{PortSpec, Protocol};
 use crate::wire::StreamKind;
 
+const MAX_LISTENERS: usize = 512;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
 const PING_EVERY: Duration = Duration::from_secs(15);
@@ -52,6 +53,10 @@ pub enum FriendError {
     OwnId,
     #[error("Host nicht in der Liste")]
     UnknownHost,
+    #[error("Für diesen Host läuft bereits eine Anmeldung")]
+    LoginPending,
+    #[error("Alle lokalen Host-Adressen sind belegt")]
+    TooManyHosts,
 }
 
 /// Zustand des Freundes für die Oberfläche.
@@ -122,7 +127,10 @@ pub struct FriendService {
 struct Inner {
     endpoint: Endpoint,
     dir: ConfigDir,
+    // Änderungen an Datei und laufenden Sitzungen gehören zusammen.
+    edits: Mutex<()>,
     config: Mutex<FriendConfig>,
+    listener_slots: Arc<Semaphore>,
     sessions: Mutex<HashMap<EndpointId, SessionHandle>>,
     views: Mutex<BTreeMap<EndpointId, HostView>>,
     status: watch::Sender<FriendStatus>,
@@ -130,7 +138,7 @@ struct Inner {
 
 struct SessionHandle {
     cancel: CancellationToken,
-    password: watch::Sender<Option<PasswordKey>>,
+    password: mpsc::Sender<PasswordKey>,
     task: JoinHandle<()>,
 }
 
@@ -162,7 +170,9 @@ impl FriendService {
             inner: Arc::new(Inner {
                 endpoint,
                 dir,
+                edits: Mutex::new(()),
                 config: Mutex::new(config),
+                listener_slots: Arc::new(Semaphore::new(MAX_LISTENERS)),
                 sessions: Mutex::new(HashMap::new()),
                 views: Mutex::new(BTreeMap::new()),
                 status: watch::channel(status).0,
@@ -183,12 +193,12 @@ impl FriendService {
     }
 
     pub fn set_name(&self, name: &str) -> Result<(), FriendError> {
-        let name = name.trim();
-        if name.is_empty() {
+        let Some(name) = clean_name(name) else {
             return Ok(());
-        }
+        };
+        let _edit = lock(&self.inner.edits);
         let mut config = lock(&self.inner.config).clone();
-        config.name = name.chars().take(32).collect();
+        config.name = name;
         config.name_chosen = true;
         save_toml(&self.inner.dir.friend(), &config)?;
         *lock(&self.inner.config) = config;
@@ -205,13 +215,24 @@ impl FriendService {
             Some(pw) => Some(derive_password_key(&host_id, pw)?),
             None => None,
         };
+        let _edit = lock(&self.inner.edits);
         if let Some(handle) = lock(&self.inner.sessions).get(&host_id) {
-            if key.is_some() {
-                handle.password.send_replace(key);
+            if let Some(key) = key
+                && !lock(&self.inner.views)
+                    .get(&host_id)
+                    .is_some_and(|v| v.state == SessionState::Online)
+            {
+                handle
+                    .password
+                    .try_send(key)
+                    .map_err(|_| FriendError::LoginPending)?;
             }
             return Ok(());
         }
         let mut config = lock(&self.inner.config).clone();
+        if config.hosts.len() >= 253 {
+            return Err(FriendError::TooManyHosts);
+        }
         let host = KnownHost {
             id: host_id,
             name: host_id.fmt_short().to_string(),
@@ -226,6 +247,7 @@ impl FriendService {
 
     /// Entfernt einen Host und schließt seine lokalen Adressen.
     pub fn remove_host(&self, host_id: &EndpointId) -> Result<(), FriendError> {
+        let _edit = lock(&self.inner.edits);
         let mut config = lock(&self.inner.config).clone();
         let before = config.hosts.len();
         config.hosts.retain(|h| &h.id != host_id);
@@ -242,6 +264,7 @@ impl FriendService {
 
     /// Trennt alle Hosts.
     pub fn shutdown(&self) {
+        let _edit = lock(&self.inner.edits);
         lock(&self.inner.sessions).clear();
     }
 
@@ -259,7 +282,7 @@ impl FriendService {
         lock(&self.inner.views).insert(host.id, view);
         self.inner.publish();
         let cancel = CancellationToken::new();
-        let (password_tx, password_rx) = watch::channel(password);
+        let (password_tx, password_rx) = mpsc::channel(1);
         let session = Session {
             inner: self.inner.clone(),
             host_id: host.id,
@@ -270,7 +293,7 @@ impl FriendService {
             tokio::spawn(async move {
                 tokio::select! {
                     _ = cancel.cancelled() => {}
-                    _ = session.run(password_rx) => {}
+                    _ = session.run(password, password_rx) => {}
                 }
             })
         };
@@ -306,6 +329,7 @@ impl Inner {
     }
 
     fn remember_host_name(&self, host_id: &EndpointId, name: &str) {
+        let _edit = lock(&self.edits);
         let mut config = lock(&self.config).clone();
         let Some(host) = config.hosts.iter_mut().find(|h| &h.id == host_id) else {
             return;
@@ -316,6 +340,7 @@ impl Inner {
         host.name = name.to_owned();
         if let Err(e) = save_toml(&self.dir.friend(), &config) {
             warn!("friend.toml nicht gespeichert: {e}");
+            return;
         }
         *lock(&self.config) = config;
     }
@@ -335,26 +360,50 @@ enum Outcome {
     /// Host nicht erreichbar: später erneut.
     Unreachable(String),
     Denied(DenyReason),
+    InvalidServers,
     Removed,
 }
 
+/// Beim Entfernen des Hosts wird die Sitzungsaufgabe abgebrochen. Auch
+/// dann schließen wir die Verbindung, selbst wenn andere Aufgaben sie halten.
+struct CloseOnDrop<'a>(&'a Connection);
+
+impl Drop for CloseOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.close(CLOSE_DONE, b"bye");
+    }
+}
+
 impl Session {
-    async fn run(self, mut password: watch::Receiver<Option<PasswordKey>>) {
+    async fn run(self, mut key: Option<PasswordKey>, mut password: mpsc::Receiver<PasswordKey>) {
         let (conn_tx, conn_rx) = watch::channel(None);
         let tunnel = FriendTunnel::new(conn_rx);
-        let mut listeners = Listeners::new(self.ip, tunnel.clone());
-        let sweeper = {
-            let tunnel = tunnel.clone();
-            tokio::spawn(async move { tunnel.sweep_idle().await })
-        };
+        let mut listeners =
+            Listeners::new(self.ip, tunnel.clone(), self.inner.listener_slots.clone());
+        let sweeper = tunnel.sweep_idle();
+        tokio::pin!(sweeper);
         let mut retry = RETRY_MIN;
         loop {
             self.set_state(SessionState::Connecting);
-            let key = password.borrow_and_update().clone();
-            let outcome = self
-                .connect_once(key.as_ref(), &tunnel, &conn_tx, &mut listeners)
-                .await;
+            let outcome = tokio::select! {
+                _ = &mut sweeper => return,
+                outcome = self.connect_once(&mut key, &tunnel, &conn_tx, &mut listeners) => outcome,
+            };
             conn_tx.send_replace(None);
+            if matches!(
+                outcome,
+                Outcome::Disconnected | Outcome::Removed | Outcome::InvalidServers
+            ) {
+                // Keine während der Anmeldung doppelt eingegebenen Passwörter wiederverwenden.
+                let _ = password.try_recv();
+            }
+            if matches!(
+                outcome,
+                Outcome::Removed | Outcome::Denied(_) | Outcome::InvalidServers
+            ) {
+                listeners.apply(&[]).await;
+                self.inner.update_view(&self.host_id, |v| v.servers.clear());
+            }
             self.inner.update_view(&self.host_id, |v| v.path = None);
             let wait = match outcome {
                 Outcome::Disconnected => {
@@ -392,6 +441,13 @@ impl Session {
                         Some(Duration::from_secs(60))
                     }
                 },
+                Outcome::InvalidServers => {
+                    self.set_state(SessionState::Blocked {
+                        reason: "Der Host hat eine ungültige oder zu große Serverliste gesendet"
+                            .into(),
+                    });
+                    Some(Duration::from_secs(60))
+                }
                 Outcome::Removed => {
                     self.set_state(SessionState::NeedsPassword {
                         reason: "Der Host hat dich entfernt. Mit Passwort erneut beitreten".into(),
@@ -400,21 +456,16 @@ impl Session {
                 }
             };
             // Ein neues Passwort startet sofort einen neuen Versuch.
-            match wait {
-                Some(wait) => {
-                    tokio::select! {
-                        _ = tokio::time::sleep(wait) => {}
-                        _ = password.changed() => {}
-                    }
-                }
-                None => {
-                    if password.changed().await.is_err() {
-                        break;
-                    }
-                }
-            }
+            let next = match wait {
+                Some(wait) => tokio::select! {
+                    _ = tokio::time::sleep(wait) => continue,
+                    value = password.recv() => value,
+                },
+                None => password.recv().await,
+            };
+            let Some(next) = next else { break };
+            key = Some(next);
         }
-        sweeper.abort();
     }
 
     fn set_state(&self, state: SessionState) {
@@ -423,7 +474,7 @@ impl Session {
 
     async fn connect_once(
         &self,
-        password: Option<&PasswordKey>,
+        password: &mut Option<PasswordKey>,
         tunnel: &FriendTunnel,
         conn_tx: &watch::Sender<Option<Connection>>,
         listeners: &mut Listeners,
@@ -436,12 +487,16 @@ impl Session {
         {
             Ok(Ok(conn)) => conn,
             Ok(Err(e)) => {
-                debug!("Host {} nicht erreichbar: {e}", self.host_id.fmt_short());
+                debug!("Host {} nicht erreichbar: {e:?}", self.host_id.fmt_short());
                 return Outcome::Unreachable("Host nicht erreichbar".into());
             }
             Err(_) => return Outcome::Unreachable("Host antwortet nicht".into()),
         };
+        let _close = CloseOnDrop(&conn);
         let name = lock(&self.inner.config).name.clone();
+        // Ab dem ersten Login-Versuch ist der Schlüssel verbraucht. Auch bei
+        // einem verlorenen Willkommen darf keine automatische Neuanmeldung folgen.
+        let key = password.take();
         let login = tokio::time::timeout(
             LOGIN_TIMEOUT,
             login(
@@ -449,13 +504,16 @@ impl Session {
                 self.inner.endpoint.id(),
                 self.host_id,
                 &name,
-                password,
+                key.as_ref(),
             ),
         )
         .await;
         let (send, recv, host_name, servers) = match login {
             Ok(Ok(welcome)) => welcome,
             Ok(Err(LoginError::Denied(reason))) => {
+                if reason == DenyReason::NotHosting {
+                    *password = key;
+                }
                 conn.close(CLOSE_DONE, b"denied");
                 return Outcome::Denied(reason);
             }
@@ -468,7 +526,14 @@ impl Session {
                 return Outcome::Unreachable("Anmeldung dauert zu lange".into());
             }
         };
-        info!("Bei „{host_name}“ angemeldet");
+        drop(key);
+        if !valid_announcement(&servers) {
+            conn.close(CLOSE_DONE, b"invalid servers");
+            return Outcome::InvalidServers;
+        }
+        let host_name =
+            clean_name(&host_name).unwrap_or_else(|| self.host_id.fmt_short().to_string());
+        info!("Bei Host {} angemeldet", self.host_id.fmt_short());
         self.inner.remember_host_name(&self.host_id, &host_name);
         let views = self.server_views(listeners, &servers).await;
         // Eine einzige Änderung, damit niemand „online ohne Namen“ sieht.
@@ -491,22 +556,29 @@ impl Session {
         listeners: &mut Listeners,
     ) -> Outcome {
         let (msg_tx, mut msg_rx) = mpsc::channel::<HostMessage>(8);
-        let reader = tokio::spawn(read_messages(recv, msg_tx));
+        let reader = read_messages(recv, msg_tx);
+        tokio::pin!(reader);
         let pump = tunnel.pump(conn);
         tokio::pin!(pump);
         let mut ping = tokio::time::interval(PING_EVERY);
         let mut refresh = tokio::time::interval(REFRESH_EVERY);
         let outcome = loop {
             tokio::select! {
-                reason = &mut pump => {
-                    debug!("Verbindung zu {} beendet: {reason}", self.host_id.fmt_short());
+                _ = &mut pump => {
+                    debug!("Verbindung zu {} beendet", self.host_id.fmt_short());
                     break Outcome::Disconnected;
                 }
+                _ = &mut reader => break Outcome::Disconnected,
                 msg = msg_rx.recv() => match msg {
-                    Some(HostMessage::Servers { servers }) => self.apply_servers(listeners, &servers).await,
+                    Some(HostMessage::Servers { servers }) => {
+                        if !valid_announcement(&servers) {
+                            break Outcome::InvalidServers;
+                        }
+                        self.apply_servers(listeners, &servers).await;
+                    }
                     Some(HostMessage::Removed) => break Outcome::Removed,
                     Some(HostMessage::Pong) => {}
-                    Some(other) => debug!("unerwartete Nachricht vom Host: {other:?}"),
+                    Some(_) => debug!("unerwartete Nachricht vom Host"),
                     None => break Outcome::Disconnected,
                 },
                 _ = ping.tick() => {
@@ -520,8 +592,10 @@ impl Session {
                 }
             }
         };
-        reader.abort();
-        conn.close(CLOSE_DONE, b"bye");
+        if matches!(conn.close_reason(), Some(ConnectionError::ApplicationClosed(close)) if close.error_code == CLOSE_REMOVED)
+        {
+            return Outcome::Removed;
+        }
         outcome
     }
 
@@ -625,24 +699,40 @@ async fn login(
                 return Ok((send, recv, host_name, servers));
             }
             HostMessage::Denied { reason } => return Err(LoginError::Denied(reason)),
-            other => debug!("Nachricht vor dem Willkommen ignoriert: {other:?}"),
+            _ => debug!("Nachricht vor dem Willkommen ignoriert"),
         }
     }
+}
+
+/// Prüfen, bevor wir für fremde Angaben lokale Ressourcen anlegen.
+fn valid_announcement(servers: &[ServerInfo]) -> bool {
+    servers.len() <= MAX_SERVERS
+        && servers.iter().map(|s| s.ports.len()).sum::<usize>() <= MAX_PORTS
+        && servers.iter().all(|s| {
+            !s.ports.is_empty()
+                && s.ports.iter().all(|p| p.port != 0)
+                && s.id.len() <= 128
+                && s.profile_id.len() <= 128
+                && s.name.len() <= 256
+                && s.hint.len() <= 2048
+        })
 }
 
 /// Lokale Listener eines Hosts, je Port einer.
 struct Listeners {
     ip: Ipv4Addr,
     tunnel: FriendTunnel,
+    slots: Arc<Semaphore>,
     active: HashMap<PortSpec, JoinHandle<()>>,
     conflicts: HashMap<PortSpec, String>,
 }
 
 impl Listeners {
-    fn new(ip: Ipv4Addr, tunnel: FriendTunnel) -> Self {
+    fn new(ip: Ipv4Addr, tunnel: FriendTunnel, slots: Arc<Semaphore>) -> Self {
         Self {
             ip,
             tunnel,
+            slots,
             active: HashMap::new(),
             conflicts: HashMap::new(),
         }
@@ -654,13 +744,17 @@ impl Listeners {
             .iter()
             .flat_map(|s| s.ports.iter().copied())
             .collect();
-        self.active.retain(|spec, task| {
-            let keep = wanted.contains(spec);
-            if !keep {
-                task.abort();
-            }
-            keep
-        });
+        // Vor einer erneuten Freigabe müssen Socket und Platz tatsächlich frei sein.
+        let stopped: Vec<_> = self
+            .active
+            .extract_if(|spec, _| !wanted.contains(spec))
+            .collect();
+        for (_, task) in &stopped {
+            task.abort();
+        }
+        for (_, task) in stopped {
+            let _ = task.await;
+        }
         self.conflicts.retain(|spec, _| wanted.contains(spec));
         for spec in wanted {
             if self.active.contains_key(&spec) {
@@ -684,15 +778,26 @@ impl Listeners {
 
     async fn open(&self, spec: PortSpec) -> std::io::Result<JoinHandle<()>> {
         let tunnel = self.tunnel.clone();
+        let slot = self.slots.clone().try_acquire_owned().map_err(|_| {
+            std::io::Error::other(
+                "Zu viele lokale Ports geöffnet. Bitte einen anderen Host entfernen.",
+            )
+        })?;
         let bind = (self.ip, spec.port);
         Ok(match spec.protocol {
             Protocol::Tcp => {
                 let listener = TcpListener::bind(bind).await?;
-                tokio::spawn(async move { tunnel.serve_tcp(listener, spec.port).await })
+                tokio::spawn(async move {
+                    let _slot = slot;
+                    tunnel.serve_tcp(listener, spec.port).await
+                })
             }
             Protocol::Udp => {
                 let socket = Arc::new(UdpSocket::bind(bind).await?);
-                tokio::spawn(async move { tunnel.serve_udp(socket, spec.port).await })
+                tokio::spawn(async move {
+                    let _slot = slot;
+                    tunnel.serve_udp(socket, spec.port).await
+                })
             }
         })
     }
@@ -713,5 +818,64 @@ fn port_error_text(e: &std::io::Error) -> String {
         }
         std::io::ErrorKind::PermissionDenied => "keine Berechtigung für diesen Port".into(),
         _ => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(ports: Vec<PortSpec>) -> ServerInfo {
+        ServerInfo {
+            id: "s1".into(),
+            name: "Spiel".into(),
+            profile_id: "custom".into(),
+            hint: String::new(),
+            status: ServerStatus::Unknown,
+            ports,
+        }
+    }
+
+    #[test]
+    fn invalid_announcements_are_rejected_before_binding() {
+        let one = server(vec![PortSpec::udp(1234)]);
+        assert!(valid_announcement(&[]));
+        assert!(valid_announcement(std::slice::from_ref(&one)));
+        assert!(!valid_announcement(&vec![one.clone(); MAX_SERVERS + 1]));
+        assert!(!valid_announcement(&[server(vec![])]));
+        assert!(!valid_announcement(&[server(vec![PortSpec::tcp(0)])]));
+        let full = server((1..=MAX_PORTS as u16).map(PortSpec::tcp).collect());
+        assert!(valid_announcement(std::slice::from_ref(&full)));
+        assert!(!valid_announcement(&[full, one]));
+    }
+
+    #[tokio::test]
+    async fn listener_limit_is_shared_and_released_after_removal() {
+        let slots = Arc::new(Semaphore::new(1));
+        let make = || {
+            Listeners::new(
+                Ipv4Addr::LOCALHOST,
+                FriendTunnel::new(watch::channel(None).1),
+                slots.clone(),
+            )
+        };
+        let (mut first, mut second) = (make(), make());
+        let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let spec = PortSpec::udp(port);
+        let list = [server(vec![spec])];
+        first.apply(&list).await;
+        assert_eq!(slots.available_permits(), 0);
+        second.apply(&list).await;
+        assert!(second.conflicts[&spec].contains("Zu viele"));
+        first.apply(&[]).await;
+        assert_eq!(slots.available_permits(), 1);
+        second.apply(&list).await;
+        assert!(second.conflicts.is_empty());
+        assert_eq!(second.active.len(), 1);
     }
 }

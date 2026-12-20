@@ -43,13 +43,15 @@ Ab dem zweiten Mal braucht es kein Passwort mehr.
 
 **Was kostet das?** Nichts. Verbindungen laufen direkt zwischen euren PCs. Klappt das nicht, helfen kostenlose öffentliche Relays von [n0](https://www.iroh.computer/) (dem Team hinter iroh) aus.
 
-**Ist das sicher?** Alles ist Ende-zu-Ende verschlüsselt, auch über ein Relay. Rein kommt nur, wer dein Passwort kennt oder schon einmal angemeldet war. Freunde erreichen nur die Ports der Server, die du freigibst, sonst nichts auf deinem PC. Das Passwort selbst geht nie über das Netz und wird nicht gespeichert. Einzelne Freunde kannst du jederzeit entfernen.
+**Wer kann beitreten?** Der Tunnel ist auch über ein Relay Ende-zu-Ende verschlüsselt. Wer dein Passwort kennt, kann sich anmelden und die freigegebenen Ports nutzen. Der Host speichert dafür einen abgeleiteten Schlüssel. Das Passwort selbst wird weder gespeichert noch übertragen. Als Anzeigename ist „Spieler“ voreingestellt. Du kannst ihn in den Einstellungen ändern.
+
+**Wie entziehe ich jemandem den Zugriff?** Ändere zuerst das Passwort und entferne dann die Person unter „Freunde“. Das trennt auch laufende Verbindungen. Andere bereits zugelassene Freunde behalten ihren Zugang. Wer das aktuelle Passwort kennt, kann sich erneut anmelden.
 
 **Muss ich am Router etwas einstellen?** Nein. GameTunnel nutzt weder Portfreigabe noch UPnP.
 
 **Es ist langsam.** Läuft die Verbindung über ein Relay (steht unter dem Host als „über Relay“), ist der Durchsatz begrenzt. Fürs Spielen reicht das meist, der erste Download eines großen Spielstands dauert länger. Oft wechselt die Verbindung nach kurzer Zeit auf direkt, ohne dass das Spiel abbricht.
 
-**Meine Server laufen auf einem anderen PC im Heimnetz.** In den Einstellungen (Zahnrad) die Adresse dieses PCs eintragen.
+**Meine Server laufen auf einem anderen PC im Heimnetz.** In den Einstellungen (Zahnrad) die LAN-Adresse dieses PCs eintragen. Ohne nutzbare Zieladresse pausiert das Hosten. Loopback-Adressen wie `127.0.0.1` sind beim Host gesperrt. Die lokale Adresse zum Einfügen ins Spiel beim Freund bleibt unverändert.
 
 **Geht Minecraft Bedrock oder eine Konsole?** Nein, noch nicht.
 

@@ -43,10 +43,6 @@ pub async fn run(app: &GameTunnel, args: &HostArgs, password: Option<Password>) 
     let status = host.snapshot();
     println!("GameTunnel – Host „{}“", safe_text(&status.name));
     println!("  Host-ID: {}", status.host_id);
-    println!(
-        "  Ziel:    Spielserver auf {}",
-        status.target_ip.as_deref().unwrap_or("?")
-    );
     println!("  Relay:   {relay}");
     println!();
     println!(
@@ -74,6 +70,7 @@ pub async fn run(app: &GameTunnel, args: &HostArgs, password: Option<Password>) 
 /// Was sich für die Ausgabe lohnt: Server-Status und Freunde.
 #[derive(Default, PartialEq)]
 struct Summary {
+    target: Option<String>,
     servers: Vec<(String, ServerStatus)>,
     friends: Vec<(String, bool, Option<String>)>,
 }
@@ -81,6 +78,7 @@ struct Summary {
 impl Summary {
     fn of(status: &HostStatus) -> Self {
         Self {
+            target: status.target_ip.clone(),
             servers: status
                 .servers
                 .iter()
@@ -101,6 +99,12 @@ impl Summary {
     }
 
     fn print_changes(&self, before: &Self) {
+        if self.target != before.target {
+            match &self.target {
+                Some(ip) => println!("Spielserver auf {ip}"),
+                None => println!("Hosten pausiert, keine LAN-Adresse gefunden."),
+            }
+        }
         for server in &self.servers {
             if !before.servers.contains(server) {
                 let state = match server.1 {

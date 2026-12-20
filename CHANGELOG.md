@@ -2,6 +2,10 @@
 
 ## Unveröffentlicht
 
+- Das Entfernen eines Freundes oder Servers beendet auch laufende Weiterleitungen. Beim Wechsel der Zieladresse werden bestehende Sitzungen getrennt. Ein Passwortwechsel macht laufende Anmeldungen mit dem alten Passwort ungültig.
+- Ohne nutzbare LAN-Adresse pausiert das Hosten. Alte Loopback-Ziele bleiben gesperrt und können in den Einstellungen korrigiert werden.
+- Gleichzeitig laufende Anmeldungen, UDP-Zuordnungen und lokale Listener sind begrenzt. Je Host gelten maximal 20 Server und 128 Ports einschließlich Protokoll.
+- Bei fehlerhaften Einstellungen bleibt kein unsichtbarer Host aktiv. Unter Unix schützt GameTunnel neu geschriebene Einstellungen und bestehende Passwortdateien mit privaten Dateirechten.
 - Die App verdeckt Passwörter standardmäßig. Die Kommandozeile fragt mit `--password` verdeckt nach dem Passwort. Skripte verwenden jetzt `--password-stdin` über eine Pipe. Alte Aufrufe mit Passwort als Argument müssen angepasst werden.
 - Der Standardname ist „Spieler“. Die Kommandozeile filtert Steuerzeichen aus Texten der Gegenstelle.
 - Satisfactory-Server schreiben keine Warnungen mehr ins Log („Failed to initialize SSL state for socket HTTP request“, „Error accepting expected connection“). GameTunnel prüft den Status jetzt über die offizielle Statusabfrage auf UDP 7777 statt über einen kurzen Verbindungsaufbau zu TCP 7777

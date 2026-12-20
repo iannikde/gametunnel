@@ -38,7 +38,7 @@ export function HostScreen() {
   async function askRemoveServer(id: string, name: string) {
     const ok = await confirm({
       title: `„${name}“ entfernen?`,
-      description: "Freunde sehen den Server dann nicht mehr. Du kannst ihn jederzeit wieder hinzufügen.",
+      description: "Alle Verbindungen zu diesem Server werden sofort getrennt. Du kannst ihn jederzeit wieder hinzufügen.",
       confirmLabel: "Entfernen",
       tone: "danger",
     });
@@ -48,7 +48,8 @@ export function HostScreen() {
   async function askRemoveFriend(id: string, name: string) {
     const ok = await confirm({
       title: `${name} entfernen?`,
-      description: "Die Verbindung wird sofort getrennt. Zum Wiederkommen braucht dein Freund das Passwort.",
+      description:
+        "Die Verbindung wird sofort getrennt. Wer das aktuelle Passwort kennt, kann erneut beitreten. Ändere es vorher, um das zu verhindern.",
       confirmLabel: "Entfernen",
       tone: "danger",
     });
@@ -61,7 +62,9 @@ export function HostScreen() {
         <ItemGroup label="Hosten">
           <Item
             title="Hosten"
-            description={status.enabled ? "Freunde können sich verbinden" : "Aus – niemand kann sich verbinden"}
+            description={
+              !status.enabled ? "Aus – niemand kann sich verbinden" : status.target_ip ? "Freunde können sich verbinden" : "Pausiert"
+            }
             trailing={<Switch checked={status.enabled} onCheckedChange={(on) => void setEnabled(on)} label="Hosten" />}
           />
           <Item
@@ -87,6 +90,13 @@ export function HostScreen() {
             }
           />
         </ItemGroup>
+        <Appear show={(status.enabled || status.target_ip_fixed) && !status.target_ip}>
+          <Notice tone="warning" icon={TriangleAlert}>
+            {status.target_ip_fixed
+              ? "Die gespeicherte Adresse ist gesperrt. Wähle in den Einstellungen die LAN-Adresse des Spielservers."
+              : "GameTunnel findet keine LAN-Adresse. Prüfe deine Netzwerkverbindung oder lege in den Einstellungen die Adresse des Spielservers fest."}
+          </Notice>
+        </Appear>
         <Appear show={status.enabled && !status.has_password}>
           <Notice tone="warning" icon={TriangleAlert}>
             Ohne Passwort kann niemand Neues beitreten.

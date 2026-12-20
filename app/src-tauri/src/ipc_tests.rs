@@ -157,7 +157,6 @@ fn host_password_name_and_target() {
     );
     app.ok("host_set_password", json!({ "password": "Gras-Tisch 42" }));
     app.ok("set_name", json!({ "name": "Alex" }));
-    app.ok("host_set_enabled", json!({ "enabled": true }));
     let error = app.err("host_set_target_ip", json!({ "ip": "keine" }));
     assert!(
         error["message"]
@@ -166,6 +165,19 @@ fn host_password_name_and_target() {
             .contains("keine IP-Adresse")
     );
     app.ok("host_set_target_ip", json!({ "ip": "192.168.178.50" }));
+    app.ok("host_set_enabled", json!({ "enabled": true }));
+    for ip in [
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.2",
+        "0.0.0.0",
+        "224.0.0.1",
+    ] {
+        assert_eq!(
+            app.err("host_set_target_ip", json!({ "ip": ip }))["kind"],
+            "invalid"
+        );
+    }
 
     let status = app.ok("host_status", json!({}));
     assert_eq!(status["has_password"], true);
@@ -175,6 +187,7 @@ fn host_password_name_and_target() {
     assert_eq!(status["target_ip_fixed"], true);
     assert_eq!(app.ok("friend_status", json!({}))["name"], "Alex");
 
+    app.ok("host_set_enabled", json!({ "enabled": false }));
     app.ok("host_set_target_ip", json!({ "ip": null }));
     assert_eq!(app.ok("host_status", json!({}))["target_ip_fixed"], false);
 }

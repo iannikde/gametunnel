@@ -3,13 +3,12 @@
 
 #![allow(dead_code)]
 
-use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gametunnel_core::forward::friend::FriendTunnel;
-use gametunnel_core::forward::host::HostForwarder;
+use gametunnel_core::forward::host::{HostForwarder, PortGrants};
 use gametunnel_core::profile::PortSpec;
 use gametunnel_core::{ALPN, endpoint::transport_config};
 use iroh::endpoint::{Connection, presets};
@@ -18,6 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 pub const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -100,7 +100,8 @@ pub struct Tunnel {
     pub friend_conn: Connection,
     pub host_conn: Connection,
     pub friend: FriendTunnel,
-    pub allowed: watch::Sender<BTreeSet<PortSpec>>,
+    pub allowed: PortGrants,
+    pub session: CancellationToken,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -130,15 +131,18 @@ impl Tunnel {
         udp_idle: Duration,
     ) -> Self {
         let (friend_conn, host_conn) = connect_pair(&friend_ep, &host_ep, addr).await;
-        let (allowed_tx, allowed_rx) = watch::channel(allowed.into_iter().collect());
-        let host = HostForwarder::with_udp_idle(LOCALHOST, allowed_rx, udp_idle);
+        let grants = PortGrants::default();
+        grants.replace(allowed.into_iter().collect());
+        let host = HostForwarder::with_udp_idle(LOCALHOST, grants.clone(), udp_idle);
         let (_conn_tx, conn_rx) = watch::channel(Some(friend_conn.clone()));
         let friend = FriendTunnel::with_udp_idle(conn_rx, udp_idle);
+        let session = CancellationToken::new();
         let mut tasks = Vec::new();
         {
+            let session = session.clone();
             let host_conn = host_conn.clone();
             tasks.push(tokio::spawn(async move {
-                host.serve(host_conn).await;
+                host.serve_until(host_conn, session).await;
             }));
         }
         {
@@ -160,7 +164,8 @@ impl Tunnel {
             friend_conn,
             host_conn,
             friend,
-            allowed: allowed_tx,
+            allowed: grants,
+            session,
             tasks,
         }
     }

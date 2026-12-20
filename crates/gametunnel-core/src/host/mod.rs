@@ -4,15 +4,15 @@
 pub mod limiter;
 
 use std::collections::{BTreeSet, HashMap};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointId};
 use serde::Serialize;
 use thiserror::Error;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -24,23 +24,25 @@ use crate::control::{
     DenyReason, FriendMessage, HelloAuth, HostMessage, PROTOCOL_VERSION, ServerInfo, ServerStatus,
     read_message, write_message,
 };
-use crate::forward::host::HostForwarder;
+use crate::forward::host::{HostForwarder, PortGrants};
 use crate::net::{lan_ip, tcp_port_open};
 use crate::paths::{PathSnapshot, current_path, watch_path_switches};
 use crate::profile::{CUSTOM_PROFILE_ID, PortSpec, Protocol, find_builtin};
 use crate::query::{query_port, satisfactory_responds};
 use crate::wire::StreamKind;
-use limiter::AttemptLimiter;
+use limiter::{Attempt, AttemptLimiter};
 
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_LOGINS: usize = 32;
 const PROBE_EVERY: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const FAILURE_DELAY: Duration = Duration::from_secs(1);
 const MAX_NAME_LEN: usize = 32;
-const MAX_SERVERS: usize = 20;
+pub(crate) const MAX_SERVERS: usize = 20;
+pub(crate) const MAX_PORTS: usize = 128;
 
 /// Fehlercode beim Schließen: Freund entfernt.
-const CLOSE_REMOVED: VarInt = VarInt::from_u32(10);
+pub(crate) const CLOSE_REMOVED: VarInt = VarInt::from_u32(10);
 /// Fehlercode beim Schließen: abgewiesen.
 const CLOSE_DENIED: VarInt = VarInt::from_u32(11);
 /// Fehlercode beim Schließen: Hosten beendet oder neue Verbindung desselben Freundes.
@@ -65,6 +67,16 @@ pub enum HostError {
     UnknownServer,
     #[error("Name ist leer")]
     EmptyName,
+    #[error(
+        "Bitte eine gültige Adresse des Spielservers im Heimnetz angeben. Loopback-Adressen wie 127.0.0.1 sind gesperrt."
+    )]
+    InvalidTarget,
+    #[error(
+        "Keine LAN-Adresse gefunden. Bitte die Netzwerkverbindung oder die Adresse des Spielservers prüfen."
+    )]
+    MissingTarget,
+    #[error("höchstens {MAX_PORTS} verschiedene Ports pro Host, Port 0 ist ungültig")]
+    InvalidPorts,
 }
 
 /// Zustand des Hosts für die Oberfläche.
@@ -102,16 +114,44 @@ pub struct HostService {
 struct Inner {
     endpoint: Endpoint,
     dir: ConfigDir,
-    config: Mutex<HostConfig>,
-    allowlist: Mutex<Allowlist>,
-    sessions: Mutex<HashMap<EndpointId, Session>>,
+    access: Mutex<Access>,
     limiter: Mutex<AttemptLimiter>,
-    /// Immer nur eine Passwortprüfung gleichzeitig, mit Pause nach Fehlern.
-    auth_lock: tokio::sync::Mutex<()>,
-    allowed_ports: watch::Sender<BTreeSet<PortSpec>>,
+    allowed_ports: PortGrants,
+    probe_changed: Notify,
     servers: watch::Sender<Vec<ServerInfo>>,
     status: watch::Sender<HostStatus>,
     shutdown: CancellationToken,
+}
+
+/// Dieselbe Sperre schützt jede Freigabe und das Eintragen der Sitzung.
+/// Keine Netzwerkanfrage hält sie über einen Wartepunkt hinweg.
+struct Access {
+    config: HostConfig,
+    allowlist: Allowlist,
+    sessions: HashMap<EndpointId, Session>,
+    target: Option<IpAddr>,
+    revision: u64,
+}
+
+impl Access {
+    fn disconnect_all(&mut self) {
+        self.revision += 1;
+        for (_, session) in self.sessions.drain() {
+            session.close(CLOSE_REPLACED, b"hosting changed");
+        }
+    }
+
+    fn check_login(&self, login: &Login, id: &EndpointId) -> Result<IpAddr, DenyReason> {
+        if !self.config.enabled {
+            return Err(DenyReason::NotHosting);
+        }
+        if (login.confirm.is_some() && login.revision != self.revision)
+            || (login.confirm.is_none() && !self.allowlist.contains(id))
+        {
+            return Err(DenyReason::PasswordRequired);
+        }
+        self.target.ok_or(DenyReason::NotHosting)
+    }
 }
 
 struct Session {
@@ -119,6 +159,41 @@ struct Session {
     conn: Connection,
     removed: CancellationToken,
     path: Option<PathSnapshot>,
+}
+
+impl Session {
+    fn close(self, code: VarInt, reason: &[u8]) {
+        self.removed.cancel();
+        self.conn.close(code, reason);
+    }
+}
+
+fn valid_target(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    !ip.is_loopback()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast() || v4.octets()[0] == 0)
+}
+
+fn resolve_target(fixed: Option<IpAddr>) -> Option<IpAddr> {
+    fixed
+        .or_else(|| lan_ip().ok())
+        .filter(|ip| valid_target(*ip))
+}
+
+fn validate_servers(servers: &[ServerConfig]) -> Result<(), HostError> {
+    if servers.len() > MAX_SERVERS {
+        return Err(HostError::TooManyServers);
+    }
+    if servers.iter().any(|server| server.ports.is_empty()) {
+        return Err(HostError::NoPorts);
+    }
+    let count: usize = servers.iter().map(|s| s.ports.len()).sum();
+    if count > MAX_PORTS || servers.iter().flat_map(|s| &s.ports).any(|p| p.port == 0) {
+        return Err(HostError::InvalidPorts);
+    }
+    Ok(())
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -131,6 +206,9 @@ impl HostService {
     /// Der Endpoint muss das GameTunnel-ALPN annehmen.
     pub fn start(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, HostError> {
         let config = dir.load_host()?;
+        validate_servers(&config.servers)?;
+        // Ein früher gespeichertes Loopback-Ziel bleibt gesperrt. Die App
+        // startet trotzdem, damit es sich in den Einstellungen korrigieren lässt.
         let allowlist: Allowlist = load_toml(&dir.allowlist())?;
         let initial = HostStatus {
             host_id: endpoint.id().to_string(),
@@ -145,17 +223,21 @@ impl HostService {
         let inner = Arc::new(Inner {
             endpoint,
             dir,
-            config: Mutex::new(config),
-            allowlist: Mutex::new(allowlist),
-            sessions: Mutex::new(HashMap::new()),
+            access: Mutex::new(Access {
+                target: resolve_target(config.target_ip),
+                config,
+                allowlist,
+                sessions: HashMap::new(),
+                revision: 0,
+            }),
             limiter: Mutex::new(AttemptLimiter::default()),
-            auth_lock: tokio::sync::Mutex::new(()),
-            allowed_ports: watch::channel(BTreeSet::new()).0,
+            allowed_ports: PortGrants::default(),
+            probe_changed: Notify::new(),
             servers: watch::channel(Vec::new()).0,
             status: watch::channel(initial).0,
             shutdown: CancellationToken::new(),
         });
-        inner.servers_changed(None);
+        inner.servers_changed(&lock(&inner.access), None);
         tokio::spawn(accept_loop(inner.clone()));
         tokio::spawn(probe_loop(inner.clone()));
         Ok(Self { inner })
@@ -172,14 +254,17 @@ impl HostService {
 
     /// Hosten an- oder ausschalten. Aus trennt alle Freunde.
     pub fn set_enabled(&self, enabled: bool) -> Result<(), HostError> {
-        self.inner.update_config(|c| c.enabled = enabled)?;
-        if !enabled {
-            for session in lock(&self.inner.sessions).values() {
-                session.conn.close(CLOSE_REPLACED, b"not hosting");
+        self.inner.update_config(|c| {
+            if enabled && resolve_target(c.target_ip).is_none() {
+                return Err(if c.target_ip.is_some() {
+                    HostError::InvalidTarget
+                } else {
+                    HostError::MissingTarget
+                });
             }
-        }
-        self.inner.servers_changed(None);
-        Ok(())
+            c.enabled = enabled;
+            Ok(())
+        })
     }
 
     pub fn set_name(&self, name: &str) -> Result<(), HostError> {
@@ -187,24 +272,28 @@ impl HostService {
         self.inner.update_config(|c| {
             c.name = name;
             c.name_chosen = true;
-        })?;
-        self.inner.refresh_status();
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Legt das Passwort fest. Freunde in der Allowlist bleiben drin.
     pub fn set_password(&self, password: &str) -> Result<(), HostError> {
         let key = derive_password_key(&self.inner.endpoint.id(), password)?;
-        self.inner.update_config(|c| c.password_key = Some(key))?;
-        self.inner.refresh_status();
-        Ok(())
+        self.inner.update_config(|c| {
+            c.password_key = Some(key);
+            Ok(())
+        })
     }
 
     /// Feste Adresse des Spielservers, `None` für die LAN-Adresse.
     pub fn set_target_ip(&self, ip: Option<IpAddr>) -> Result<(), HostError> {
-        self.inner.update_config(|c| c.target_ip = ip)?;
-        self.inner.refresh_status();
-        Ok(())
+        if ip.is_some_and(|ip| !valid_target(ip)) {
+            return Err(HostError::InvalidTarget);
+        }
+        self.inner.update_config(|c| {
+            c.target_ip = ip;
+            Ok(())
+        })
     }
 
     /// Fügt einen Server hinzu. Für eingebaute Profile kommen die Ports aus
@@ -226,65 +315,66 @@ impl HostService {
             (profile.name, profile.ports)
         };
         let name = name.and_then(clean_name).unwrap_or(default_name);
-        let mut config = lock(&self.inner.config).clone();
-        if config.servers.len() >= MAX_SERVERS {
-            return Err(HostError::TooManyServers);
-        }
-        for existing in &config.servers {
-            if let Some(port) = ports.iter().find(|p| existing.ports.contains(p)) {
-                return Err(HostError::PortInUse {
-                    port: *port,
-                    server: existing.name.clone(),
-                });
+        self.inner.update_config(|config| {
+            if config.servers.len() >= MAX_SERVERS {
+                return Err(HostError::TooManyServers);
             }
-        }
-        let server = ServerConfig {
-            id: next_server_id(&config.servers),
-            name,
-            profile_id: profile_id.to_owned(),
-            ports,
-        };
-        config.servers.push(server.clone());
-        self.inner.save_config(config)?;
-        self.inner.servers_changed(None);
-        Ok(server)
+            for existing in &config.servers {
+                if let Some(port) = ports.iter().find(|p| existing.ports.contains(p)) {
+                    return Err(HostError::PortInUse {
+                        port: *port,
+                        server: existing.name.clone(),
+                    });
+                }
+            }
+            let server = ServerConfig {
+                id: next_server_id(&config.servers),
+                name,
+                profile_id: profile_id.to_owned(),
+                ports,
+            };
+            config.servers.push(server.clone());
+            Ok(server)
+        })
     }
 
     pub fn remove_server(&self, id: &str) -> Result<(), HostError> {
-        let mut config = lock(&self.inner.config).clone();
-        let before = config.servers.len();
-        config.servers.retain(|s| s.id != id);
-        if config.servers.len() == before {
-            return Err(HostError::UnknownServer);
-        }
-        self.inner.save_config(config)?;
-        self.inner.servers_changed(None);
-        Ok(())
+        self.inner.update_config(|config| {
+            let before = config.servers.len();
+            config.servers.retain(|s| s.id != id);
+            if config.servers.len() == before {
+                return Err(HostError::UnknownServer);
+            }
+            Ok(())
+        })
     }
 
     /// Entfernt einen Freund aus der Allowlist und trennt ihn.
     pub fn remove_friend(&self, id: &EndpointId) -> Result<(), HostError> {
-        let mut list = lock(&self.inner.allowlist).clone();
-        list.remove(id);
-        save_toml(&self.inner.dir.allowlist(), &list)?;
-        *lock(&self.inner.allowlist) = list;
-        if let Some(session) = lock(&self.inner.sessions).get(id) {
-            session.removed.cancel();
+        let mut access = lock(&self.inner.access);
+        let mut list = access.allowlist.clone();
+        if !list.remove(id) {
+            return Ok(());
         }
-        self.inner.refresh_status();
+        save_toml(&self.inner.dir.allowlist(), &list)?;
+        access.allowlist = list;
+        access.revision += 1;
+        if let Some(session) = access.sessions.remove(id) {
+            session.close(CLOSE_REMOVED, b"removed");
+        }
+        self.inner.refresh_status(&access);
         Ok(())
     }
 
     /// Beendet Annahme und Statusprüfung und trennt alle Freunde.
     pub fn shutdown(&self) {
         self.inner.shutdown.cancel();
-        for session in lock(&self.inner.sessions).values() {
-            session.conn.close(CLOSE_REPLACED, b"shutdown");
-        }
+        lock(&self.inner.access).disconnect_all();
+        self.inner.allowed_ports.replace(BTreeSet::new());
     }
 }
 
-fn clean_name(name: &str) -> Option<String> {
+pub(crate) fn clean_name(name: &str) -> Option<String> {
     let name: String = name
         .trim()
         .chars()
@@ -302,68 +392,83 @@ fn next_server_id(servers: &[ServerConfig]) -> String {
 }
 
 impl Inner {
-    fn update_config(&self, change: impl FnOnce(&mut HostConfig)) -> Result<(), ConfigError> {
-        let mut config = lock(&self.config).clone();
-        change(&mut config);
-        self.save_config(config)
-    }
-
-    fn save_config(&self, config: HostConfig) -> Result<(), ConfigError> {
+    fn update_config<T>(
+        &self,
+        change: impl FnOnce(&mut HostConfig) -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        let mut access = lock(&self.access);
+        let mut config = access.config.clone();
+        let result = change(&mut config)?;
+        validate_servers(&config.servers)?;
+        let target = resolve_target(config.target_ip);
+        if config.enabled
+            && target.is_none()
+            && (!access.config.enabled || config.target_ip != access.config.target_ip)
+        {
+            return Err(HostError::MissingTarget);
+        }
         save_toml(&self.dir.host(), &config)?;
-        *lock(&self.config) = config;
-        Ok(())
-    }
-
-    fn target_ip(&self) -> Option<IpAddr> {
-        lock(&self.config).target_ip.or_else(|| lan_ip().ok())
+        if access.config.password_key != config.password_key {
+            access.revision += 1;
+        }
+        if !config.enabled || target != access.target {
+            access.disconnect_all();
+        }
+        if target != access.target || config.servers != access.config.servers {
+            self.probe_changed.notify_one();
+        }
+        access.target = target;
+        access.config = config;
+        self.servers_changed(&access, None);
+        Ok(result)
     }
 
     /// Baut die Server-Liste neu. `statuses` überschreibt den Status je Server-ID.
-    fn servers_changed(&self, statuses: Option<&HashMap<String, ServerStatus>>) {
-        let config = lock(&self.config).clone();
+    fn servers_changed(&self, access: &Access, statuses: Option<&HashMap<String, ServerStatus>>) {
+        let config = &access.config;
         let previous = self.servers.borrow().clone();
         let servers: Vec<ServerInfo> = config
             .servers
             .iter()
             .map(|s| {
-                let status = statuses
-                    .and_then(|m| m.get(&s.id).copied())
-                    .or_else(|| previous.iter().find(|p| p.id == s.id).map(|p| p.status))
-                    .unwrap_or_else(|| initial_status(&s.ports));
+                let status = if access.target.is_none() {
+                    ServerStatus::Offline
+                } else {
+                    statuses
+                        .and_then(|m| m.get(&s.id).copied())
+                        .or_else(|| previous.iter().find(|p| p.id == s.id).map(|p| p.status))
+                        .unwrap_or_else(|| initial_status(&s.ports))
+                };
                 server_info(s, status)
             })
             .collect();
-        let ports: BTreeSet<PortSpec> = if config.enabled {
-            config
-                .servers
-                .iter()
-                .flat_map(|s| s.ports.iter().copied())
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-        self.allowed_ports.send_if_modified(|current| {
-            let changed = *current != ports;
-            *current = ports;
-            changed
-        });
+        let ports: BTreeSet<PortSpec> =
+            if config.enabled && access.target.is_some() && !self.shutdown.is_cancelled() {
+                config
+                    .servers
+                    .iter()
+                    .flat_map(|s| s.ports.iter().copied())
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+        self.allowed_ports.replace(ports);
         self.servers.send_if_modified(|current| {
             let changed = *current != servers;
             *current = servers;
             changed
         });
-        self.refresh_status();
+        self.refresh_status(access);
     }
 
-    fn refresh_status(&self) {
-        let config = lock(&self.config).clone();
-        let allowlist = lock(&self.allowlist).clone();
-        let sessions = lock(&self.sessions);
-        let mut friends: Vec<FriendView> = allowlist
+    fn refresh_status(&self, access: &Access) {
+        let config = &access.config;
+        let mut friends: Vec<FriendView> = access
+            .allowlist
             .friends
             .iter()
             .map(|f| {
-                let session = sessions.get(&f.id);
+                let session = access.sessions.get(&f.id);
                 FriendView {
                     id: f.id.to_string(),
                     name: session.map_or_else(|| f.name.clone(), |s| s.name.clone()),
@@ -373,13 +478,13 @@ impl Inner {
             })
             .collect();
         friends.sort_by(|a, b| b.online.cmp(&a.online).then_with(|| a.name.cmp(&b.name)));
-        drop(sessions);
+
         let status = HostStatus {
             host_id: self.endpoint.id().to_string(),
             enabled: config.enabled,
             name: config.name.clone(),
             has_password: config.password_key.is_some(),
-            target_ip: self.target_ip().map(|ip| ip.to_string()),
+            target_ip: access.target.map(|ip| ip.to_string()),
             target_ip_fixed: config.target_ip.is_some(),
             servers: self.servers.borrow().clone(),
             friends,
@@ -416,22 +521,40 @@ fn server_info(server: &ServerConfig, status: ServerStatus) -> ServerInfo {
 
 /// Prüft regelmäßig, welche Spielserver laufen, und frischt die Wege auf.
 async fn probe_loop(inner: Arc<Inner>) {
-    loop {
-        let target = inner.target_ip();
-        let servers = lock(&inner.config).servers.clone();
+    'refresh: loop {
+        let (target, servers) = {
+            let mut access = lock(&inner.access);
+            let target = resolve_target(access.config.target_ip);
+            if target != access.target {
+                access.disconnect_all();
+                access.target = target;
+                inner.servers_changed(&access, None);
+            }
+            (target, access.config.servers.clone())
+        };
         let mut statuses = HashMap::new();
         for server in &servers {
-            statuses.insert(server.id.clone(), probe_server(target, server).await);
+            // Bei Änderungen keine weiteren Ports am vorherigen Ziel prüfen.
+            let status = tokio::select! {
+                biased;
+                _ = inner.shutdown.cancelled() => return,
+                _ = inner.probe_changed.notified() => continue 'refresh,
+                status = probe_server(target, server) => status,
+            };
+            statuses.insert(server.id.clone(), status);
         }
         {
-            let mut sessions = lock(&inner.sessions);
-            for session in sessions.values_mut() {
+            let mut access = lock(&inner.access);
+            for session in access.sessions.values_mut() {
                 session.path = current_path(&session.conn);
             }
+            if access.target == target && access.config.servers == servers {
+                inner.servers_changed(&access, Some(&statuses));
+            }
         }
-        inner.servers_changed(Some(&statuses));
         tokio::select! {
             _ = inner.shutdown.cancelled() => return,
+            _ = inner.probe_changed.notified() => {}
             _ = tokio::time::sleep(PROBE_EVERY) => {}
         }
     }
@@ -442,7 +565,9 @@ async fn probe_loop(inner: Arc<Inner>) {
 /// Alle anderen Server gelten als online, wenn einer ihrer TCP-Ports antwortet.
 /// Reine UDP-Server lassen sich so nicht prüfen.
 async fn probe_server(target: Option<IpAddr>, server: &ServerConfig) -> ServerStatus {
-    let ip = target.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let Some(ip) = target else {
+        return ServerStatus::Offline;
+    };
     if let Some(port) = query_port(&server.profile_id, &server.ports) {
         return if satisfactory_responds(SocketAddr::new(ip, port), PROBE_TIMEOUT).await {
             ServerStatus::Online
@@ -468,6 +593,7 @@ async fn probe_server(target: Option<IpAddr>, server: &ServerConfig) -> ServerSt
 }
 
 async fn accept_loop(inner: Arc<Inner>) {
+    let slots = Arc::new(Semaphore::new(MAX_LOGINS));
     loop {
         let incoming = tokio::select! {
             _ = inner.shutdown.cancelled() => return,
@@ -476,23 +602,75 @@ async fn accept_loop(inner: Arc<Inner>) {
                 None => return,
             },
         };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            incoming.refuse();
+            continue;
+        };
         let inner = inner.clone();
         tokio::spawn(async move {
-            match incoming.await {
-                Ok(conn) => handle_connection(inner, conn).await,
-                Err(e) => debug!("Verbindungsaufbau gescheitert: {e}"),
+            tokio::select! {
+                _ = inner.shutdown.cancelled() => {}
+                result = tokio::time::timeout(LOGIN_TIMEOUT, incoming.into_future()) => match result {
+                    Ok(Ok(conn)) => handle_connection(inner.clone(), conn, slot).await,
+                    Ok(Err(e)) => debug!("Verbindungsaufbau gescheitert: {e}"),
+                    Err(_) => debug!("Verbindungsaufbau abgelaufen"),
+                },
             }
         });
     }
 }
 
-/// Ergebnis einer Anmeldung.
+/// Der Nachweis bezieht sich nur auf den beim Start gelesenen Stand.
 struct Login {
     name: String,
     confirm: Option<Vec<u8>>,
+    revision: u64,
 }
 
-async fn handle_connection(inner: Arc<Inner>, conn: Connection) {
+impl Inner {
+    /// Letzte Entscheidung vor dem Willkommen. Auch während der Anmeldung
+    /// entfernte Freunde können hier keine alte Freigabe zurückschreiben.
+    fn register(
+        &self,
+        conn: &Connection,
+        login: Login,
+    ) -> Result<(HostMessage, IpAddr, CancellationToken), DenyReason> {
+        let id = conn.remote_id();
+        let mut access = lock(&self.access);
+        if self.shutdown.is_cancelled() {
+            return Err(DenyReason::NotHosting);
+        }
+        let target = access.check_login(&login, &id)?;
+        let mut list = access.allowlist.clone();
+        list.insert(id, &login.name);
+        if list != access.allowlist {
+            save_toml(&self.dir.allowlist(), &list).map_err(|e| {
+                warn!("Allowlist nicht gespeichert: {e}");
+                DenyReason::NotHosting
+            })?;
+            access.allowlist = list;
+        }
+        let removed = self.shutdown.child_token();
+        let session = Session {
+            name: login.name,
+            conn: conn.clone(),
+            removed: removed.clone(),
+            path: current_path(conn),
+        };
+        if let Some(old) = access.sessions.insert(id, session) {
+            old.close(CLOSE_REPLACED, b"replaced");
+        }
+        self.refresh_status(&access);
+        let welcome = HostMessage::Welcome {
+            host_name: access.config.name.clone(),
+            servers: self.servers.borrow().clone(),
+            confirm: login.confirm,
+        };
+        Ok((welcome, target, removed))
+    }
+}
+
+async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemaphorePermit) {
     let friend_id = conn.remote_id();
     let login = tokio::time::timeout(LOGIN_TIMEOUT, async {
         let (mut send, mut recv) = accept_control(&conn).await?;
@@ -505,15 +683,21 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection) {
         conn.close(CLOSE_DENIED, b"login timeout");
         return;
     };
-    let login = match result {
-        Ok(login) => login,
+    // Vor der Momentaufnahme abonnieren, damit uns kein Wechsel entgeht.
+    let servers = inner.servers.subscribe();
+    let (welcome, target, removed) = match result.and_then(|login| inner.register(&conn, login)) {
+        Ok(session) => session,
         Err(reason) => {
             info!(
                 "[{}] abgewiesen: {}",
                 friend_id.fmt_short(),
                 reason.message()
             );
-            let _ = write_message(&mut send, &HostMessage::Denied { reason }).await;
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                write_message(&mut send, &HostMessage::Denied { reason }),
+            )
+            .await;
             let _ = send.finish();
             // Der Freund schließt, sobald er die Abweisung gelesen hat.
             let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
@@ -522,66 +706,44 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection) {
         }
     };
 
-    let welcome = HostMessage::Welcome {
-        host_name: lock(&inner.config).name.clone(),
-        servers: inner.servers.borrow().clone(),
-        confirm: login.confirm,
+    let welcomed = tokio::select! {
+        biased;
+        _ = removed.cancelled() => false,
+        result = tokio::time::timeout(LOGIN_TIMEOUT, write_message(&mut send, &welcome)) => matches!(result, Ok(Ok(()))),
     };
-    if write_message(&mut send, &welcome).await.is_err() {
-        return;
-    }
-    info!("[{}] „{}“ verbunden", friend_id.fmt_short(), login.name);
-
-    let removed = CancellationToken::new();
-    {
-        let mut sessions = lock(&inner.sessions);
-        if let Some(old) = sessions.insert(
-            friend_id,
-            Session {
-                name: login.name.clone(),
-                conn: conn.clone(),
-                removed: removed.clone(),
-                path: current_path(&conn),
-            },
-        ) {
-            old.conn.close(CLOSE_REPLACED, b"replaced");
+    if welcomed {
+        drop(slot);
+        info!("[{}] verbunden", friend_id.fmt_short());
+        let forwarder = HostForwarder::new(target, inner.allowed_ports.clone());
+        let paths = watch_path_switches(conn.clone(), |_| {
+            let mut access = lock(&inner.access);
+            if let Some(s) = access.sessions.get_mut(&friend_id) {
+                s.path = current_path(&s.conn);
+            }
+            inner.refresh_status(&access);
+        });
+        tokio::select! {
+            biased;
+            _ = removed.cancelled() => {}
+            _ = forwarder.serve_until(conn.clone(), removed.clone()) => {}
+            _ = control_loop(servers, send, recv) => {}
+            _ = paths => {}
         }
     }
-    inner.refresh_status();
-
-    let target = inner.target_ip().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let forwarder = HostForwarder::new(target, inner.allowed_ports.subscribe());
-    let paths = {
-        let (inner, conn) = (inner.clone(), conn.clone());
-        tokio::spawn(async move {
-            let inner2 = inner.clone();
-            watch_path_switches(conn.clone(), move |_| {
-                if let Some(s) = lock(&inner2.sessions).get_mut(&friend_id) {
-                    s.path = current_path(&s.conn);
-                }
-                inner2.refresh_status();
-            })
-            .await;
-            drop(inner);
-        })
-    };
-    tokio::select! {
-        reason = forwarder.serve(conn.clone()) => debug!("[{}] Verbindung beendet: {reason}", friend_id.fmt_short()),
-        _ = control_loop(&inner, &conn, send, recv, &removed) => {}
+    // Bei explizitem Entzug bestimmt Session::close den Schließcode.
+    if !removed.is_cancelled() {
+        conn.close(CLOSE_REPLACED, b"session ended");
     }
-    paths.abort();
-
+    let mut access = lock(&inner.access);
+    if access
+        .sessions
+        .get(&friend_id)
+        .is_some_and(|s| s.conn.stable_id() == conn.stable_id())
     {
-        let mut sessions = lock(&inner.sessions);
-        if sessions
-            .get(&friend_id)
-            .is_some_and(|s| s.conn.stable_id() == conn.stable_id())
-        {
-            sessions.remove(&friend_id);
-        }
+        access.sessions.remove(&friend_id);
     }
-    info!("[{}] „{}“ getrennt", friend_id.fmt_short(), login.name);
-    inner.refresh_status();
+    info!("[{}] getrennt", friend_id.fmt_short());
+    inner.refresh_status(&access);
 }
 
 /// Nimmt den Steuerkanal an: erster Stream, Art-Byte 0.
@@ -612,35 +774,27 @@ async fn authenticate(
     if version != PROTOCOL_VERSION {
         return Err(DenyReason::VersionMismatch);
     }
-    let (enabled, password_key) = {
-        let config = lock(&inner.config);
-        (config.enabled, config.password_key.clone())
-    };
-    if !enabled {
-        return Err(DenyReason::NotHosting);
-    }
     let name = clean_name(&name).unwrap_or_else(|| "Freund".to_owned());
-
-    if lock(&inner.allowlist).contains(&friend_id) {
-        remember_friend(inner, friend_id, &name);
-        return Ok(Login {
-            name,
-            confirm: None,
-        });
-    }
+    let (revision, key) = {
+        let access = lock(&inner.access);
+        if !access.config.enabled || access.target.is_none() {
+            return Err(DenyReason::NotHosting);
+        }
+        if access.allowlist.contains(&friend_id) {
+            return Ok(Login {
+                name,
+                confirm: None,
+                revision: access.revision,
+            });
+        }
+        (access.revision, access.config.password_key.clone())
+    };
     let HelloAuth::Password { spake } = auth else {
         return Err(DenyReason::PasswordRequired);
     };
-    let key = password_key.ok_or(DenyReason::NoPassword)?;
-    if lock(&inner.limiter).is_blocked(&friend_id, Instant::now()) {
-        return Err(DenyReason::TooManyAttempts);
-    }
-
-    // Eine Prüfung nach der anderen. Nach einem Fehler hält die Pause die
-    // Sperre, damit Raten über viele Verbindungen langsam bleibt.
-    let _guard = inner.auth_lock.lock().await;
+    let key = key.ok_or(DenyReason::NoPassword)?;
+    let attempt = Attempt::reserve(&inner.limiter, friend_id).ok_or(DenyReason::TooManyAttempts)?;
     let fail = || async {
-        lock(&inner.limiter).record_failure(friend_id, Instant::now());
         tokio::time::sleep(FAILURE_DELAY).await;
         DenyReason::WrongPassword
     };
@@ -656,39 +810,27 @@ async fn authenticate(
     };
     match auth.verify_friend(&mac) {
         Ok(confirm) => {
-            lock(&inner.limiter).record_success(&friend_id);
-            remember_friend(inner, friend_id, &name);
+            attempt.succeed();
             Ok(Login {
                 name,
                 confirm: Some(confirm),
+                revision,
             })
         }
         Err(_) => Err(fail().await),
     }
 }
 
-fn remember_friend(inner: &Inner, friend_id: EndpointId, name: &str) {
-    let mut list = lock(&inner.allowlist).clone();
-    list.insert(friend_id, name);
-    if let Err(e) = save_toml(&inner.dir.allowlist(), &list) {
-        warn!("Allowlist nicht gespeichert: {e}");
-    }
-    *lock(&inner.allowlist) = list;
-}
-
-/// Hält den Steuerkanal nach dem Willkommen: neue Server-Listen, Lebenszeichen,
-/// Entfernen. Endet, wenn der Freund den Kanal schließt oder entfernt wird.
+/// Hält den Steuerkanal nach dem Willkommen. Der Entzug hat im äußeren
+/// select Vorrang vor allen Lese- und Schreibvorgängen.
 async fn control_loop(
-    inner: &Inner,
-    conn: &Connection,
+    mut servers: watch::Receiver<Vec<ServerInfo>>,
     mut send: SendStream,
     recv: RecvStream,
-    removed: &CancellationToken,
 ) {
-    let mut servers = inner.servers.subscribe();
-    servers.mark_unchanged();
     let (msg_tx, mut msg_rx) = mpsc::channel::<FriendMessage>(8);
-    let reader = tokio::spawn(read_messages(recv, msg_tx));
+    let reader = read_messages(recv, msg_tx);
+    tokio::pin!(reader);
     loop {
         tokio::select! {
             changed = servers.changed() => {
@@ -702,20 +844,12 @@ async fn control_loop(
                 Some(FriendMessage::Ping) => {
                     if write_message(&mut send, &HostMessage::Pong).await.is_err() { break; }
                 }
-                Some(other) => debug!("unerwartete Nachricht im Steuerkanal: {other:?}"),
+                Some(_) => debug!("unerwartete Nachricht im Steuerkanal"),
                 None => break,
             },
-            _ = removed.cancelled() => {
-                let _ = write_message(&mut send, &HostMessage::Removed).await;
-                let _ = send.finish();
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                conn.close(CLOSE_REMOVED, b"removed");
-                break;
-            }
-            _ = inner.shutdown.cancelled() => break,
+            _ = &mut reader => break,
         }
     }
-    reader.abort();
 }
 
 /// Liest Nachrichten in eigener Aufgabe, damit kein halb gelesenes
@@ -734,6 +868,81 @@ pub(crate) async fn read_messages<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_check_requires_current_permission_and_target() {
+        let id = iroh::SecretKey::generate().public();
+        let mut access = Access {
+            config: HostConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            allowlist: Allowlist::default(),
+            sessions: HashMap::new(),
+            target: None,
+            revision: 1,
+        };
+        let prior = Login {
+            name: "Alex".into(),
+            confirm: None,
+            revision: 0,
+        };
+        access.allowlist.insert(id, &prior.name);
+        assert_eq!(access.check_login(&prior, &id), Err(DenyReason::NotHosting));
+        let target = "192.0.2.1".parse().unwrap();
+        access.target = Some(target);
+        assert_eq!(access.check_login(&prior, &id), Ok(target));
+        access.allowlist.remove(&id);
+        assert_eq!(
+            access.check_login(&prior, &id),
+            Err(DenyReason::PasswordRequired)
+        );
+        let stale = Login {
+            confirm: Some(vec![]),
+            ..prior
+        };
+        assert_eq!(
+            access.check_login(&stale, &id),
+            Err(DenyReason::PasswordRequired)
+        );
+    }
+
+    #[test]
+    fn unsafe_addresses_are_never_resolved_to_a_fallback() {
+        for ip in [
+            "0.0.0.0",
+            "127.1.1.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "::ffff:127.0.0.1",
+            "ff02::1",
+        ] {
+            assert_eq!(resolve_target(Some(ip.parse().unwrap())), None);
+        }
+    }
+
+    #[test]
+    fn port_limits_apply_to_all_servers_combined() {
+        let mut server = ServerConfig {
+            id: "s1".into(),
+            name: "Spiel".into(),
+            profile_id: CUSTOM_PROFILE_ID.into(),
+            ports: (1..=MAX_PORTS as u16).map(PortSpec::tcp).collect(),
+        };
+        assert!(validate_servers(std::slice::from_ref(&server)).is_ok());
+        let mut second = server.clone();
+        second.ports = vec![PortSpec::udp(42)];
+        assert!(matches!(
+            validate_servers(&[server.clone(), second]),
+            Err(HostError::InvalidPorts)
+        ));
+        server.ports = vec![PortSpec::udp(0)];
+        assert!(matches!(
+            validate_servers(&[server]),
+            Err(HostError::InvalidPorts)
+        ));
+    }
 
     #[test]
     fn clean_name_trims_and_limits() {
