@@ -30,6 +30,7 @@ Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der
 |---|---|
 | `crates/gametunnel-core` | Kern ohne Oberfläche. `app.rs` startet alles auf einem Endpoint; `host/` und `friend.rs` sind die beiden Dienste; `forward/` leitet weiter; `control.rs` und `wire.rs` sind das Protokoll; `auth.rs` die Anmeldung; `config.rs`, `relays.rs`, `profile.rs` die Einstellungen; `detect.rs` erkennt laufende Server; `query.rs` ist die Statusabfrage für Satisfactory; `invite.rs` baut und liest Einladungen |
 | `crates/gametunnel-cli` | Programm `gametunnel`: `host`, `join`, `check-loopback`, `relays` |
+| `crates/gametunnel-controller-test` | Eigenständiger Windows-Versuch mit einem virtuellen Xbox-Controller und C-Dogs SDL. Keine Abhängigkeit der App oder der CLI. VIIPER läuft mit eigener lokaler Anmeldung und zwei dynamischen Ports auf 127.0.0.1. XInput muss die Testbewegung und Neutralstellung auf einem neuen Controllerplatz bestätigen. |
 | `app/src-tauri` | Desktop-App `gametunnel-app`: Befehle für die Oberfläche (`commands.rs`), Symbol im Infobereich (`tray.rs`), Start und Ende (`lib.rs`) |
 | `app/src` | Oberfläche in React + TypeScript, Schichten `tokens/` → `ui/` → `ui/motion/` → `screens/` → `store/` → `requests/` |
 

@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Für Mitwirkende gibt es einen separaten [Controller-Test unter Windows](README.md#optionaler-controller-test-für-windows-11-x64). Er prüft lokal mit C-Dogs SDL, ob sich zwei Figuren unabhängig steuern lassen. Die normale App bleibt treiberfrei.
+
 ## 0.2.0 – 2026-12-20
 
 **Du kannst mit Freunden auf 0.1.0 weiterspielen.** Es ist egal, wer zuerst aktualisiert oder den Server hostet. Wegen der Sicherheitskorrekturen empfehlen wir allen das Update.

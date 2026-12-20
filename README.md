@@ -95,6 +95,14 @@ cargo build --release -p gametunnel-cli        # Kommandozeile
 
 Zum Prüfen dienen `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test` und `pnpm --dir app check`. Mit vollständigen Release-Tags prüft `bash scripts/kompatibilitaet.sh` beide Spielrichtungen gegen ältere Versionen derselben Hauptversion. Den Aufbau beschreibt [docs/architektur.md](docs/architektur.md).
 
+### Optionaler Controller-Test für Windows 11 (x64)
+
+Mit `cargo run --locked --release -p gametunnel-controller-test` lässt sich ein zweiter Spieler lokal testen. Der Versuch läuft getrennt von der App und ist kein Online-Koop. Für das normale GameTunnel brauchst du keinen Treiber.
+
+Der Test prüft zuerst, ob der Treiber [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1) verfügbar ist. Die Installation bleibt dir überlassen. Nach Bestätigung lädt das Programm [VIIPER 0.10.1](https://github.com/Alia5/VIIPER/releases/tag/v0.10.1) und [C-Dogs SDL 2.5.0](https://github.com/cxong/cdogs-sdl/releases/tag/2.5.0) von GitHub, prüft die SHA-256-Summen und startet beide aus einem temporären Ordner. Der virtuelle Xbox-Controller ist für Windows systemweit sichtbar. Nur wenn das gestartete Spiel im Vordergrund ist, werden die sechs Spieltasten auf den Controller übertragen.
+
+Wähle zwei Spieler, drücke zuerst **X**, dann **U**. Bewege Spieler 1 mit den Pfeiltasten und Spieler 2 mit **I/J/K/L**. **U** bestätigt, **O** geht zurück. Schließe das Spiel für die Auswertung. Der Test entfernt den Controller, der separat installierte Treiber bleibt bestehen.
+
 ## Lizenz
 
 Wahlweise MIT oder Apache-2.0, siehe [LICENSE](LICENSE). GameTunnel baut auf [iroh](https://github.com/n0-computer/iroh) und [Tauri](https://tauri.app/).
