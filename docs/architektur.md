@@ -52,6 +52,8 @@ Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der
 
 ## Protokoll
 
+**Kompatibilität beim Spielen** gilt für alle Releases derselben Hauptversion, ausdrücklich auch für 0.x. Host und Freund dürfen unterschiedlich aktuell sein. Erweiterungen müssen optional bleiben und mit älteren Gegenstellen funktionieren. Nur wenn das nicht mehr möglich ist, wechselt die Hauptversion, erstmals auf 1.0.0. Die Versionsnummer der App und die des Netzwerkprotokolls sind unabhängig.
+
 ALPN `gametunnel/1`. Auf einer Verbindung:
 
 - **Steuerkanal:** der erste bidirektionale Stream (Art-Byte 0). JSON-Nachrichten mit 4-Byte-Längenpräfix, höchstens 256 KiB.
@@ -127,6 +129,8 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 
 ## Verteilung
 
+- `bash scripts/kompatibilitaet.sh` baut den aktuellen Kern und frühere Release-Tags derselben Hauptversion mit ihren jeweiligen Lockfiles. Getrennte Prozesse tauschen die Rollen und prüfen Einladungen, Anmeldung, Serverliste, TCP, kleine und große UDP-Pakete, Wiederverbindung nach Passwortwechsel und den verweigerten Wiedereintritt nach Entfernen. Der Test braucht vollständige Tags und verwendet keine öffentlichen Relays. Ohne private IPv4-Adresse entfällt lokal der Datentransporttest. In der CI schlägt die Prüfung dann fehl.
+- Der Release-Job setzt sowohl den Windows-Build als auch diesen Versionsvergleich voraus. Fehlende frühere Tags aus dem Änderungsprotokoll stoppen den Lauf.
 - `.github/workflows/windows.yml` baut bei jedem Push den Installer als EXE (NSIS, für den aktuellen Nutzer, ohne Admin-Rechte), als MSI (WiX, für alle Nutzer, mit Admin-Rechten) und die Kommandozeile `gametunnel-cli_<Version>_x64.exe`.
 - Ein Tag `v<Version>` legt ein Release mit diesen drei Dateien an. Der Text kommt aus dem passenden Abschnitt in `CHANGELOG.md`; passt der Tag nicht zur Version in `Cargo.toml`, bricht der Lauf ab. Nur dieser Schritt hat Schreibrechte.
 - Zuerst unsigniert (SmartScreen: „Weitere Informationen → Trotzdem ausführen“). Danach eine kostenlose Signatur über die SignPath Foundation oder den Microsoft Store.

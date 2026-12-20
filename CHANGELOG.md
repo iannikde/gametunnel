@@ -2,6 +2,18 @@
 
 ## Unveröffentlicht
 
+## 0.2.0 – 2026-12-20
+
+**Gemeinsam spielen mit 0.1.0** funktioniert in beiden Richtungen. Sowohl der Host als auch die mitspielende Person können zuerst aktualisieren. Für die Sicherheitskorrekturen empfehlen wir allen das Update.
+
+### Einfacher einladen und mitspielen
+
+- „Hosten“ führt von der Spielauswahl über das Passwort zum Start und zur Einladung. Wer schon hostet, bestätigt jede weitere Serverfreigabe.
+- „Mitspielen“ öffnet bekannte Einladungen direkt. Die App zeigt den Menüweg im Spiel und kopiert die passenden Werte. Satisfactory bekommt Adresse und Port getrennt, Minecraft Java bekommt beides mit einem Klick. Technische Angaben stehen unter „Verbindungsdetails“.
+- Bei einer erkannten Windows-Standardinstallation lässt sich Factorio auf Wunsch direkt starten. Für Valheim mit Crossplay erklärt die App den Beitritt über den Spielcode.
+
+### Sicherheit und Zuverlässigkeit
+
 - Das Entfernen eines Freundes oder Servers beendet auch laufende Weiterleitungen. Beim Wechsel der Zieladresse werden bestehende Sitzungen getrennt. Ein Passwortwechsel macht laufende Anmeldungen mit dem alten Passwort ungültig.
 - Ohne nutzbare LAN-Adresse pausiert das Hosten. Alte Loopback-Ziele bleiben gesperrt und können in den Einstellungen korrigiert werden.
 - Gleichzeitig laufende Anmeldungen, UDP-Zuordnungen und lokale Listener sind begrenzt. Je Host gelten maximal 20 Server und 128 Ports einschließlich Protokoll.

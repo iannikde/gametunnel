@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "gametunnel-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gametunnel-core",
  "iroh",
@@ -1895,7 +1895,7 @@ dependencies = [
 
 [[package]]
 name = "gametunnel-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "gametunnel-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "bytes",
