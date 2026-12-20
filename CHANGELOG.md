@@ -14,6 +14,7 @@
 
 - „Hosten“ führt von der Spielauswahl über das Passwort zum Start und zur Einladung. Wer schon hostet, bestätigt jede weitere Serverfreigabe.
 - „Mitspielen“ öffnet bekannte Einladungen direkt. Die App zeigt den Menüweg im Spiel und kopiert die passenden Werte. Satisfactory bekommt Adresse und Port getrennt, Minecraft Java bekommt beides mit einem Klick. Technische Angaben stehen unter „Verbindungsdetails“.
+- „Ja, merken“ zeigt beim nächsten Start direkt den Weg zum gespeicherten Server im Spiel. „Erneut einrichten“ bringt die Kopierknöpfe zurück. Ändert sich die Adresse oder der Spielport, erscheint die Einrichtung automatisch.
 - Bei einer erkannten Windows-Standardinstallation lässt sich Factorio auf Wunsch direkt starten. Für Valheim mit Crossplay erklärt die App den Beitritt über den Spielcode.
 
 ### Sicherheit und Zuverlässigkeit

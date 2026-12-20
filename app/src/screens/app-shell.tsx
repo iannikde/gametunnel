@@ -44,7 +44,7 @@ export function AppShell() {
     void startApp().then((ok) => {
       if (!ok) return;
       void startUpdates();
-      void Promise.all([startHost(), startFriend()]).then(() => {
+      void Promise.all([startHost(), startFriend(useAppStore.getState().info?.id)]).then(() => {
         if (useHostStore.getState().status?.enabled === false) useAppStore.getState().preferJoining();
       });
     });

@@ -12,6 +12,7 @@ import {
   type HostView,
   type ServerView,
 } from "../requests/friend";
+import { readSavedGames, writeSavedGames, type SavedGame } from "../requests/saved-games";
 
 export function selectedHost(hosts: HostView[], id: string | null) {
   return hosts.find((host) => host.id === id) ?? hosts.find((host) => host.state.kind === "online") ?? hosts[0];
@@ -28,18 +29,35 @@ export function selectedServer(servers: ServerView[], id?: string) {
   );
 }
 
-type GuideMode = "setup" | "saved" | "crossplay";
+function target(host: HostView, server: ServerView) {
+  return JSON.stringify([server.profile_id, host.loopback, server.ports[0]?.port]);
+}
+
+export function matchesGame(game: SavedGame, host: HostView, server: ServerView) {
+  return game.hostId === host.id && game.serverId === server.id && game.target === target(host, server);
+}
+
+/** Nur bei der ersten Auswahl pro Verbindung. Eine manuelle Auswahl hat immer Vorrang. */
+function preferredServer(host: HostView, games: SavedGame[]) {
+  for (const game of games) {
+    if (game.hostId !== host.id) continue;
+    const server = host.servers.find((item) => matchesGame(game, host, item));
+    if (server && !server.conflicts.length && server.status !== "offline") return server.id;
+  }
+}
 
 interface FriendState {
   status: FriendStatus | null;
   hostId: string | null;
   serverIds: Record<string, string>;
-  guide: { key: string; mode: GuideMode } | null;
+  savedGames: SavedGame[];
+  crossplayKey: string | null;
   hasFactorio: boolean;
   launching: boolean;
   selectHost: (hostId: string) => void;
   selectServer: (hostId: string, serverId: string) => void;
-  showGuide: (key: string, mode: GuideMode) => void;
+  setCrossplay: (key: string | null) => void;
+  setSaved: (host: HostView, server: ServerView, saved: boolean) => void;
   launchFactorio: (hostId: string, serverId: string) => Promise<boolean>;
   addOpen: boolean;
   /** Vorbefüllte ID, z. B. aus einem Einladungslink. */
@@ -49,7 +67,7 @@ interface FriendState {
   passwordErrors: Record<string, string>;
   busy: boolean;
   error: string | null;
-  start: () => Promise<boolean>;
+  start: (ownId?: string | null) => Promise<boolean>;
   openAdd: (draft?: string) => void;
   closeAdd: () => void;
   addHost: (text: string, password: string) => Promise<boolean>;
@@ -60,7 +78,15 @@ interface FriendState {
 
 export const useFriendStore = create<FriendState>()((set, get) => {
   let started = false;
+  let owner: string | null = null;
   const closed = { addOpen: false, addDraft: "", formError: null };
+
+  function remember(games: SavedGame[]) {
+    set({ savedGames: games, crossplayKey: null });
+    if (owner && !writeSavedGames(owner, games)) {
+      set({ error: "GameTunnel konnte sich die Änderung nur bis zum nächsten Start merken." });
+    }
+  }
 
   function receiveStatus(status: FriendStatus) {
     const state = get();
@@ -68,13 +94,13 @@ export const useFriendStore = create<FriendState>()((set, get) => {
     const host = selectedHost(status.hosts, known ? known.id : state.hostId);
     const serverIds = Object.fromEntries(
       status.hosts.flatMap((h) => {
-        const id = selectedServer(h.servers, state.serverIds[h.id])?.id;
+        const id = selectedServer(h.servers, state.serverIds[h.id] ?? preferredServer(h, state.savedGames))?.id;
         return id ? [[h.id, id]] : [];
       }),
     );
     // Beim Start den ersten erreichbaren Freund wählen. Beim Eingeben und Kopieren nie umschalten.
     const keep = host && (known || state.hostId === host.id || host.state.kind === "online" || host.state.kind === "needs_password");
-    set({ status, serverIds, hostId: keep ? host.id : null, ...(known && { ...closed, guide: null }) });
+    set({ status, serverIds, hostId: keep ? host.id : null, ...(known && { ...closed, crossplayKey: null }) });
   }
 
   return {
@@ -82,16 +108,19 @@ export const useFriendStore = create<FriendState>()((set, get) => {
     ...closed,
     hostId: null,
     serverIds: {},
-    guide: null,
+    savedGames: [],
+    crossplayKey: null,
     hasFactorio: false,
     launching: false,
     passwordErrors: {},
     busy: false,
     error: null,
 
-    start: async () => {
+    start: async (ownId) => {
       if (started) return true;
       started = true;
+      owner = ownId ?? null;
+      if (owner) set({ savedGames: readSavedGames(owner) });
       await onFriendStatus(receiveStatus);
       void factorioAvailable().then(([available]) => set({ hasFactorio: available === true }));
       const [status, error] = await getFriendStatus();
@@ -101,9 +130,14 @@ export const useFriendStore = create<FriendState>()((set, get) => {
       return status !== null;
     },
 
-    selectHost: (hostId) => set({ hostId, guide: null }),
-    selectServer: (hostId, serverId) => set({ hostId, serverIds: { ...get().serverIds, [hostId]: serverId }, guide: null }),
-    showGuide: (key, mode) => set({ guide: { key, mode } }),
+    selectHost: (hostId) => set({ hostId, crossplayKey: null }),
+    selectServer: (hostId, serverId) => set({ hostId, serverIds: { ...get().serverIds, [hostId]: serverId }, crossplayKey: null }),
+    setCrossplay: (crossplayKey) => set({ crossplayKey }),
+    setSaved: (host, server, saved) => {
+      const rest = get().savedGames.filter((game) => game.hostId !== host.id || game.serverId !== server.id);
+      const game = { hostId: host.id, serverId: server.id, target: target(host, server) };
+      remember(saved ? [game, ...rest] : rest);
+    },
     launchFactorio: async (hostId, serverId) => {
       if (get().launching || !get().hasFactorio) return false;
       set({ launching: true });
@@ -114,7 +148,7 @@ export const useFriendStore = create<FriendState>()((set, get) => {
 
     openAdd: (draft = "") => {
       if (draft && get().status?.hosts.some((host) => host.id === draft)) {
-        set({ ...closed, hostId: draft, guide: null });
+        set({ ...closed, hostId: draft, crossplayKey: null });
       } else set({ addOpen: true, addDraft: draft, formError: null });
     },
 
@@ -127,7 +161,7 @@ export const useFriendStore = create<FriendState>()((set, get) => {
       const [hostId, error] = await addHost(text, password.trim() || null);
       if (draft !== get().addDraft) set({ busy: false });
       else if (error) set({ busy: false, formError: error.message });
-      else set({ ...closed, busy: false, hostId, guide: null });
+      else set({ ...closed, busy: false, hostId, crossplayKey: null });
       return !error;
     },
 
@@ -146,6 +180,7 @@ export const useFriendStore = create<FriendState>()((set, get) => {
     removeHost: async (id) => {
       const [, error] = await removeHost(id);
       if (error) set({ error: error.message });
+      else if (get().savedGames.some((game) => game.hostId === id)) remember(get().savedGames.filter((game) => game.hostId !== id));
       return !error;
     },
 

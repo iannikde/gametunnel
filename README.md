@@ -35,7 +35,9 @@ Wenn du das Fenster schließt, läuft GameTunnel im Infobereich weiter. Über da
 2. Gib beim ersten Mal das Passwort ein und klicke auf **Verbinden**. Bei mehreren Freunden oder Spielen kannst du oben in der App wechseln.
 3. Folge dem angezeigten Menüweg im Spiel. Klicke in GameTunnel auf **Adresse kopieren** und füge sie mit **Strg + V** ins angegebene Feld ein. Hat das Spiel ein separates Portfeld, kopiere den Port bei Bedarf erst danach.
 
-Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich automatisch. Ist der Server schon im Spiel gespeichert, wähle ihn dort direkt aus.
+Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich automatisch.
+
+**Weiterspielen:** Hast du den Server im Spiel gespeichert, klicke in GameTunnel auf **Ja, merken**. Beim nächsten Mal siehst du direkt, wo du ihn im Spiel auswählst. Bei mehreren Spielen bevorzugt GameTunnel pro Freund den zuletzt gemerkten verfügbaren Server. **Erneut einrichten** bringt die Kopierknöpfe zurück und lässt den Eintrag im Spiel unverändert.
 
 | Spiel | Menü im Spiel | Was du kopierst |
 |---|---|---|

@@ -41,12 +41,7 @@ export function HostCard({ host, name }: HostProps) {
                 GameTunnel danach erneut.
               </Notice>
             ) : (
-              <>
-                {server.status === "offline" && (
-                  <Notice icon={Info}>Der Spielserver antwortet gerade nicht. Du kannst ihn schon im Spiel einrichten.</Notice>
-                )}
-                <ServerGuide host={host} server={server} />
-              </>
+              <ServerGuide host={host} server={server} />
             )}
           </div>
         </div>

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { onFriendStatus } from "../requests/events";
 import * as friend from "../requests/friend";
 import { useAppStore } from "../store/app-store";
-import { selectedHost, selectedServer, useFriendStore } from "../store/friend-store";
+import { matchesGame, selectedHost, selectedServer, useFriendStore } from "../store/friend-store";
 import { HostCard } from "./host-card";
 
 vi.mock("../requests/events", () => ({ onFriendStatus: vi.fn() }));
@@ -54,6 +54,20 @@ describe("Mitspielen", () => {
     expect(html).toContain("Adresse kopieren");
     expect(html).not.toContain("Port kopieren");
     expect(html).toContain("Serveradresse");
+  });
+  it("merkt sich die Bestätigung nur für genau diese Verbindung und lässt sie zurücknehmen", () => {
+    const store = useFriendStore.getState();
+    expect(show(max)).toContain("Ja, merken");
+    store.setSaved(max, game, true);
+    const saved = useFriendStore.getState().savedGames[0]!;
+    expect(matchesGame(saved, { ...max, name: "Neuer Name" }, game)).toBe(true);
+    expect(matchesGame(saved, { ...max, id: "andere-id" }, game)).toBe(false);
+    expect(matchesGame(saved, { ...max, loopback: "127.0.0.3" }, game)).toBe(false);
+    expect(matchesGame(saved, max, { ...game, id: "s2" })).toBe(false);
+    expect(matchesGame(saved, max, { ...game, profile_id: "minecraft" })).toBe(false);
+    expect(matchesGame(saved, max, { ...game, ports: [{ protocol: "udp", port: 9000 }] })).toBe(false);
+    store.setSaved(max, game, false);
+    expect(useFriendStore.getState().savedGames).toEqual([]);
   });
   it("sperrt veraltete Verbindungsdaten und belegte Ports", () => {
     expect(show(second)).not.toContain("Adresse kopieren");
