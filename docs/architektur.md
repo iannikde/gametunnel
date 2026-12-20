@@ -118,7 +118,7 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 ## Desktop-App
 
 - **Tauri 2**, ein Fenster (420 × 600, mindestens 380 × 480) mit den Reitern „Hosten“ und „Mitspielen“ und Einstellungen.
-- **Befehle:** 20 Tauri-Befehle in `commands.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status` und `invite`.
+- **Befehle:** 20 Tauri-Befehle in `commands.rs` und drei in `updates.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status`, `invite` und `update-progress`.
 - **Typen:** `ts-rs` erzeugt beim `cargo test` die TypeScript-Typen nach `app/src/requests/generated/`.
 - **Infobereich:** Schließen versteckt das Fenster. Das Symbol zeigt grau (nichts aktiv), grün (hostet oder verbunden) oder orange (Passwort fehlt, Host weist ab). Beenden meldet bei Freunden und Hosts ab, höchstens 3 s.
 - **Einladung:** Die Nachricht enthält den Link `gametunnel://join/<ID>` genau einmal. Eine neue Verbindung erfordert die Bestätigung im Dialog. Für bereits bekannte Hosts zeigt die App direkt die Verbindung. Das Eingabefeld akzeptiert auch alte Nachrichten und einzelne IDs.
@@ -132,9 +132,18 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 - `bash scripts/kompatibilitaet.sh` baut den aktuellen Kern und frühere Release-Tags derselben Hauptversion mit ihren jeweiligen Lockfiles. Getrennte Prozesse tauschen die Rollen und prüfen Einladungen, Anmeldung, Serverliste, TCP, kleine und große UDP-Pakete, Wiederverbindung nach Passwortwechsel und den verweigerten Wiedereintritt nach Entfernen. Der Test braucht vollständige Tags und verwendet keine öffentlichen Relays. Ohne private IPv4-Adresse entfällt lokal der Datentransporttest. In der CI schlägt die Prüfung dann fehl.
 - Der Release-Job setzt sowohl den Windows-Build als auch diesen Versionsvergleich voraus. Fehlende frühere Tags aus dem Änderungsprotokoll stoppen den Lauf.
 - `.github/workflows/windows.yml` baut bei jedem Push den Installer als EXE (NSIS, für den aktuellen Nutzer, ohne Admin-Rechte), als MSI (WiX, für alle Nutzer, mit Admin-Rechten) und die Kommandozeile `gametunnel-cli_<Version>_x64.exe`.
-- Ein Tag `v<Version>` legt ein Release mit diesen drei Dateien an. Der Text kommt aus dem passenden Abschnitt in `CHANGELOG.md`; passt der Tag nicht zur Version in `Cargo.toml`, bricht der Lauf ab. Nur dieser Schritt hat Schreibrechte.
-- Zuerst unsigniert (SmartScreen: „Weitere Informationen → Trotzdem ausführen“). Danach eine kostenlose Signatur über die SignPath Foundation oder den Microsoft Store.
-- Update-Funktion: Tauri-Updater mit GitHub Releases, eingerichtet sobald Repository und Signaturschlüssel stehen. Sie ist Pflicht, weil n0 auf den öffentlichen Relays nur die aktuelle iroh-Version zusichert.
+- Nur ein Push eines passenden Versions-Tags veröffentlicht die Dateien. Version und Eintrag in `CHANGELOG.md` müssen vorhanden sein. Die geschützte Umgebung `updater-signing` signiert nach beiden Prüfungen die Installer mit der zum Tag passenden Versionsnummer. Nur der letzte Job zum Veröffentlichen hat Schreibrechte.
+- Die Updatesignatur ist unabhängig von der Windows-Herausgebersignatur. Windows kann beim ersten Start weiterhin warnen.
+
+### Updates
+
+Die installierte Windows-App (x64) verwendet den [Tauri-Updater](https://v2.tauri.app/plugin/updater/). Der Build eines Release-Tags bettet den öffentlichen Schlüssel aus der Repository-Variable `GAMETUNNEL_UPDATER_PUBLIC_KEY` ein. Fehlt der Schlüssel bei einem normalen Entwicklungsbuild oder fehlt die Installationskennung, bleibt die Update-Suche aus. Die Tauri-Befehle des Plugins haben keine Webview-Berechtigungen.
+
+Der Store prüft beim Start sowie alle sechs Stunden, solange die App läuft. Eine manuelle Suche ist in den Einstellungen möglich. Nur Rust ruft [latest.json](https://github.com/iannikde/gametunnel/releases/latest/download/latest.json) ab. Die App wählt anhand der Installationsart den Eintrag `windows-x86_64-nsis` oder `windows-x86_64-msi`. Sie akzeptiert ausschließlich neuere stabile Versionen und das zum eigenen Installertyp und der Version passende GitHub-Release-Asset. Die Anzeige liest die Versionshinweise als einfachen Text.
+
+Die Oberfläche übergibt beim Installieren die angebotene Versionsnummer und die Bestätigungen. Das Backend nutzt das zwischengespeicherte Manifest und prüft vor und nach dem Download auf aktive Verbindungen. Bei einem Hauptversionswechsel ist eine gesonderte Zustimmung erforderlich. Der Updater prüft die Signatur der Datei und die darin gebundene Version. Der Windows-Installer beendet den laufenden Prozess direkt. Vorher trennt der Exit-Hook die Tunnel und räumt die App auf. Nach der Installation startet der Installer die App neu.
+
+Für die geschützte GitHub-Umgebung gelten ausschließlich Tags nach dem Muster `v*`. Die Umgebungs-Secrets `TAURI_SIGNING_PRIVATE_KEY` und `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` stehen nur dem Signierschritt zur Verfügung. `scripts/update-manifest.sh` prüft mit den Bibliotheken aus dem Lockfile beide Signaturen gegen den im Build verwendeten öffentlichen Schlüssel und erzeugt `latest.json`. Der zugehörige lokale Test läuft mit `bash scripts/update-manifest.sh --test`. Ein Release enthält die beiden Installer, je eine Signatur, die Kommandozeile und das Manifest.
 
 ## Messwerte
 

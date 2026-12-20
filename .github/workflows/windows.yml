@@ -1,6 +1,6 @@
 # Prüft und baut GameTunnel auf Windows: Tests, Installer (EXE und MSI) und Kommandozeile.
-# Bei jedem Lauf liegen die Dateien als Artefakt am Lauf. Ein Tag v* (z. B. v0.1.0) legt
-# zusätzlich ein Release auf GitHub an, mit dem Abschnitt aus CHANGELOG.md als Text.
+# Bei einem gepushten Release-Tag v* signiert die geschützte Umgebung updater-signing
+# die geprüften Installer. Erst danach veröffentlicht ein eigener Job das Release.
 name: Windows
 
 on:
@@ -31,14 +31,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+          components: rustfmt
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Beide Rollen mit früheren Releases derselben Hauptversion prüfen
         run: scripts/ci-schritt.sh bash scripts/kompatibilitaet.sh
 
+      - name: Update-Prüfung mit öffentlichem Tauri-Testvektor testen
+        run: |
+          rustfmt --edition 2024 --check scripts/update-manifest.rs
+          scripts/ci-schritt.sh bash scripts/update-manifest.sh --test
+
   build:
     runs-on: windows-latest
+    outputs:
+      updater_key: ${{ steps.installer.outputs.updater_key }}
     defaults:
       run:
         # bash statt PowerShell: gleiche Regeln für Argumente wie unter macOS und Linux.
@@ -85,7 +93,21 @@ jobs:
         run: scripts/ci-schritt.sh pnpm --dir app check
 
       - name: Installer bauen (EXE und MSI)
-        run: scripts/ci-schritt.sh pnpm --dir app tauri build --bundles nsis msi -- --locked
+        id: installer
+        env:
+          GAMETUNNEL_UPDATER_PUBLIC_KEY: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.GAMETUNNEL_UPDATER_PUBLIC_KEY || '' }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+            if ! [[ "$GAMETUNNEL_UPDATER_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]+=*$ ]]; then
+              echo "::error::Die Actions-Variable GAMETUNNEL_UPDATER_PUBLIC_KEY fehlt oder ist ungültig."
+              exit 1
+            fi
+            # Der Signaturtest muss denselben öffentlichen Schlüssel wie option_env! sehen.
+            echo "updater_key=$GAMETUNNEL_UPDATER_PUBLIC_KEY" >> "$GITHUB_OUTPUT"
+          else
+            unset GAMETUNNEL_UPDATER_PUBLIC_KEY
+          fi
+          scripts/ci-schritt.sh pnpm --dir app tauri build --bundles nsis msi -- --locked
 
       - name: Kommandozeile bauen
         run: scripts/ci-schritt.sh cargo build --locked --release -p gametunnel-cli
@@ -104,13 +126,13 @@ jobs:
           path: release/
           if-no-files-found: error
 
-  release:
-    # Nur bei einem Tag v*. Eigener Job, damit nur dieser Schritt Schreibrechte hat.
-    if: startsWith(github.ref, 'refs/tags/v')
+  sign:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build, compatibility]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
+    # In GitHub nur Tags v* für diese Umgebung erlauben und beide Secrets dort ablegen.
+    environment: updater-signing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -121,14 +143,12 @@ jobs:
           name: gametunnel-windows
           path: release
 
-      - name: Release anlegen
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Tag, Release-Notizen und Dateinamen prüfen
         run: |
           version="${GITHUB_REF_NAME#v}"
           cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if [ "$version" != "$cargo_version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME passt nicht zur Version $cargo_version in Cargo.toml"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$version" == "$cargo_version" ]]; then
+            echo "::error::Der Tag passt nicht zur Version in Cargo.toml."
             exit 1
           fi
 
@@ -136,11 +156,80 @@ jobs:
             /^## / { if (found) exit; found = index($0, "## " v " ") == 1 || $0 == "## " v; next }
             found
           ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
+          if ! grep -q '[^[:space:]]' notes.md; then
             echo "::error::In CHANGELOG.md fehlt der Abschnitt „## $version“"
             exit 1
           fi
 
+          mkdir signed
+          for name in "GameTunnel_${version}_x64-setup.exe" "GameTunnel_${version}_x64_en-US.msi" "gametunnel-cli_${version}_x64.exe"; do
+            [[ -f "release/$name" && -s "release/$name" && ! -L "release/$name" ]]
+            cp "release/$name" signed/
+          done
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 12
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+          package-manager-cache: false
+
+      - name: Tauri-CLI aus dem Lockfile bereitstellen
+        run: pnpm --dir app install --frozen-lockfile --ignore-scripts
+
+      - name: Installer mit Versionsbindung signieren
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set +x
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" || -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
+            echo "::error::In updater-signing fehlen Signaturschlüssel oder Passwort."
+            exit 1
+          fi
+          # Keine Paket-Skripte, CLI-Ausgaben oder Log-Annotationen mit Schlüsselmaterial.
+          for file in signed/GameTunnel_*; do
+            if ! node app/node_modules/@tauri-apps/cli/tauri.js signer sign \
+                --app-version "${GITHUB_REF_NAME#v}" "$file" </dev/null >/dev/null 2>&1; then
+              echo "::error::Die Tauri-CLI konnte den Installer nicht signieren."
+              exit 1
+            fi
+          done
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Beide Signaturen prüfen und latest.json erzeugen
+        env:
+          GAMETUNNEL_UPDATER_PUBLIC_KEY: ${{ needs.build.outputs.updater_key }}
+        run: bash scripts/update-manifest.sh signed notes.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: gametunnel-signed-windows
+          path: signed/
+          if-no-files-found: error
+
+  release:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: gametunnel-signed-windows
+          path: release
+
+      - name: Geprüfte Dateien veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          jq -er '.notes' release/latest.json > notes.md
           cat >> notes.md <<EOF
 
           ### Herunterladen
@@ -149,7 +238,8 @@ jobs:
           - **GameTunnel_${version}_x64_en-US.msi**: dasselbe als MSI-Paket, etwa zum Verteilen. Installiert für alle Nutzer des PCs und braucht Admin-Rechte.
           - **gametunnel-cli_${version}_x64.exe**: nur die Kommandozeile, ohne Fenster.
 
-          Windows warnt beim ersten Start, weil die Dateien noch nicht signiert sind: **Weitere Informationen → Trotzdem ausführen**.
+          GameTunnel prüft Updates mit den beigefügten Tauri-Signaturen. Beim ersten Start kann Windows wegen des fehlenden Windows-Herausgeberzertifikats warnen.
           EOF
 
-          gh release create "$GITHUB_REF_NAME" release/* --title "GameTunnel $version" --notes-file notes.md --verify-tag
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+            --title "GameTunnel $version" --notes-file notes.md --verify-tag

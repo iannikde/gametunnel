@@ -12,6 +12,14 @@ Daneben liegen ein MSI-Paket (`.msi`, installiert für alle Nutzer des PCs und b
 
 Windows warnt beim ersten Start, weil die Dateien noch nicht signiert sind: **Weitere Informationen → Trotzdem ausführen**.
 
+## Updates für Windows
+
+Ab Version 0.2 prüft die installierte Desktop-App beim Start und alle sechs Stunden, ob ein Update verfügbar ist. Unter **Einstellungen → Nach Updates suchen** kannst du die Prüfung jederzeit selbst auslösen. Die Suche fragt GitHub nach der neuesten Veröffentlichung. Deine GameTunnel-ID, Einladungen und Spielserver werden dabei nicht mitgeschickt.
+
+Mit **Jetzt aktualisieren** lädt GameTunnel den passenden Installer und prüft Signatur und Version. Die App startet bei der Installation neu. Wenn du hostest oder verbunden bist, fragt sie vorher nach. Mit **Später** kannst du weiterspielen. Bei einer neuen Hauptversion wechselt ihr am besten gemeinsam.
+
+Nutzt du noch 0.1.0, installiere die erste Version mit Update-Funktion einmal von Hand. Für die Kommandozeile und Entwicklungsbuilds bleibt es beim manuellen Download.
+
 ## Server teilen (Host)
 
 1. Starte deinen Spielserver und öffne in GameTunnel **Hosten**.
