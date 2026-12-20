@@ -6,10 +6,12 @@ use gametunnel_core::friend::{HostView, SessionState};
 use gametunnel_core::paths::direct_connection_rate;
 use iroh::EndpointId;
 
-use crate::home_relay;
+use crate::{home_relay, password::Password, terminal::safe_text};
 
-pub async fn run(app: &GameTunnel, host_id: EndpointId, password: Option<&str>) -> Result<()> {
-    app.friend.add_host(host_id, password)?;
+pub async fn run(app: &GameTunnel, host_id: EndpointId, password: Option<Password>) -> Result<()> {
+    app.friend
+        .add_host(host_id, password.as_deref().map(String::as_str))?;
+    drop(password);
     let relay = home_relay(&app.endpoint).await;
     println!("GameTunnel – Mitspielen");
     println!("  Host:  {host_id}");
@@ -46,12 +48,14 @@ fn print_changes(view: &HostView, before: Option<&HostView>) {
     if before.is_none_or(|b| b.state != view.state) {
         match &view.state {
             SessionState::Connecting => println!("Verbinde mit Host …"),
-            SessionState::Online => println!("Verbunden mit „{}“.", view.name),
-            SessionState::Offline { reason } => println!("Offline: {reason}. Neuer Versuch folgt."),
-            SessionState::NeedsPassword { reason } => {
-                println!("{reason}. Neu starten mit --password <Passwort>.");
+            SessionState::Online => println!("Verbunden mit „{}“.", safe_text(&view.name)),
+            SessionState::Offline { reason } => {
+                println!("Offline: {}. Neuer Versuch folgt.", safe_text(reason))
             }
-            SessionState::Blocked { reason } => println!("Abgewiesen: {reason}."),
+            SessionState::NeedsPassword { reason } => {
+                println!("{}. Neu starten mit --password.", safe_text(reason));
+            }
+            SessionState::Blocked { reason } => println!("Abgewiesen: {}.", safe_text(reason)),
         }
         if view.loopback_fallback && view.state == SessionState::Online {
             println!(
@@ -63,20 +67,24 @@ fn print_changes(view: &HostView, before: Option<&HostView>) {
     if before.is_none_or(|b| path_kind(b) != path_kind(view))
         && let Some(path) = &view.path
     {
-        println!("Weg: {path}");
+        println!("Weg: {}", safe_text(&path.to_string()));
     }
     if before.is_none_or(|b| b.servers != view.servers) && !view.servers.is_empty() {
-        println!("Server von „{}“:", view.name);
+        println!("Server von „{}“:", safe_text(&view.name));
         for s in &view.servers {
             let state = match s.status {
                 gametunnel_core::control::ServerStatus::Online => "● läuft",
                 gametunnel_core::control::ServerStatus::Offline => "○ aus",
                 gametunnel_core::control::ServerStatus::Unknown => "◌ unbekannt",
             };
-            println!("  {:<20} {:<22} {state}", s.name, s.address);
-            println!("    {}", s.hint);
+            println!(
+                "  {:<20} {:<22} {state}",
+                safe_text(&s.name),
+                safe_text(&s.address)
+            );
+            println!("    {}", safe_text(&s.hint));
             for c in &s.conflicts {
-                println!("    Achtung: {c}");
+                println!("    Achtung: {}", safe_text(c));
             }
         }
     }

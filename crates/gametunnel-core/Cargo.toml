@@ -23,6 +23,7 @@ tokio-util = "0.7.20"
 toml = "1.2.3"
 tracing = "0.1.45"
 ts-rs = { version = "12.0.1", optional = true }
+zeroize = "1.9.2"
 
 [features]
 # TypeScript-Typen für die Oberfläche (`app/src/requests/generated`), erzeugt beim Testen.

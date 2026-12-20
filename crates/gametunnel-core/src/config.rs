@@ -30,11 +30,9 @@ pub enum ConfigError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{path} ist ungültig: {source}")]
-    Parse {
-        path: PathBuf,
-        source: toml::de::Error,
-    },
+    // Parserfehler können die ganze Zeile einschließlich Passwortschlüssel enthalten.
+    #[error("{path} ist ungültig (Zeile {line})")]
+    Parse { path: PathBuf, line: usize },
     #[error("Einstellungen nicht speicherbar: {0}")]
     Serialize(#[from] toml::ser::Error),
     #[error("kein Konfigurationsordner gefunden")]
@@ -108,9 +106,15 @@ impl ConfigDir {
 /// Liest eine TOML-Datei, fehlt sie, gilt der Standardwert.
 pub fn load_toml<T: DeserializeOwned + Default>(path: &Path) -> Result<T, ConfigError> {
     match std::fs::read_to_string(path) {
-        Ok(text) => toml::from_str(&text).map_err(|source| ConfigError::Parse {
+        Ok(text) => toml::from_str(&text).map_err(|error| ConfigError::Parse {
             path: path.to_owned(),
-            source,
+            line: error.span().map_or(1, |span| {
+                text.bytes()
+                    .take(span.start)
+                    .filter(|b| *b == b'\n')
+                    .count()
+                    + 1
+            }),
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(source) => Err(ConfigError::Io {
@@ -293,6 +297,16 @@ impl FriendConfig {
 mod tests {
     use super::*;
     use iroh::SecretKey;
+
+    #[test]
+    fn invalid_password_key_is_never_quoted_in_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("host.toml");
+        std::fs::write(&path, "enabled = false\npassword_key = \"test-secret\"").unwrap();
+        let err = load_toml::<HostConfig>(&path).unwrap_err();
+        assert!(err.to_string().contains("Zeile 2"));
+        assert!(!format!("{err:?} {err}").contains("test-secret"));
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gametunnel-{name}-{}", std::process::id()));

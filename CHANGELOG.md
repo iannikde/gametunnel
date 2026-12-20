@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Die App verdeckt Passwörter standardmäßig. Die Kommandozeile fragt mit `--password` verdeckt nach dem Passwort. Skripte verwenden jetzt `--password-stdin` über eine Pipe. Alte Aufrufe mit Passwort als Argument müssen angepasst werden.
+- Der Standardname ist „Spieler“. Die Kommandozeile filtert Steuerzeichen aus Texten der Gegenstelle.
 - Satisfactory-Server schreiben keine Warnungen mehr ins Log („Failed to initialize SSL state for socket HTTP request“, „Error accepting expected connection“). GameTunnel prüft den Status jetzt über die offizielle Statusabfrage auf UDP 7777 statt über einen kurzen Verbindungsaufbau zu TCP 7777
 - Die Anzeige des Wegs (direkt oder Relay) verpasst keinen Wechsel mehr, der genau beim Verbinden passiert
 

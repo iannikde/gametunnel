@@ -28,7 +28,7 @@ const MAX_MESSAGE: usize = 256 * 1024;
 pub enum FriendMessage {
     Hello {
         version: u32,
-        /// Anzeigename des Freundes, z. B. sein Windows-Benutzername.
+        /// Selbst gewählter Anzeigename, standardmäßig „Spieler“.
         name: String,
         auth: HelloAuth,
     },

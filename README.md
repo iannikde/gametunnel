@@ -58,9 +58,11 @@ Ab dem zweiten Mal braucht es kein Passwort mehr.
 Dieselben Funktionen gibt es als `gametunnel.exe`, etwa für einen dedizierten Server ohne Fenster:
 
 ```
-gametunnel host --profile satisfactory --password "Gras-Tisch 42"
-gametunnel join <Host-ID> --password "Gras-Tisch 42"
+gametunnel host --profile satisfactory --password
+gametunnel join <Host-ID> --password
 ```
+
+Mit `--password` fragt GameTunnel nach dem Start verdeckt nach dem Passwort. Gib es nie direkt im Befehl an. Für Skripte kann ein Passwortmanager die erste Zeile über eine Pipe an `--password-stdin` liefern (UTF-8, bis 4096 Bytes). Bei der nächsten Anmeldung genügt `gametunnel join <Host-ID>`.
 
 `gametunnel --help` zeigt alle Befehle. App und Kommandozeile teilen sich die Einstellungen und laufen nicht gleichzeitig.
 

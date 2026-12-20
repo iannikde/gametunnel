@@ -160,6 +160,7 @@ pub async fn host_set_enabled(state: State<'_, AppState>, enabled: bool) -> CmdR
 
 #[tauri::command]
 pub async fn host_set_password(state: State<'_, AppState>, password: String) -> CmdResult<()> {
+    let password = zeroize::Zeroizing::new(password);
     let host = state.tunnel()?.host.clone();
     tauri::async_runtime::spawn_blocking(move || host.set_password(&password))
         .await
@@ -259,16 +260,20 @@ pub async fn friend_add_host(
     text: String,
     password: Option<String>,
 ) -> CmdResult<String> {
+    let password = password
+        .map(zeroize::Zeroizing::new)
+        .filter(|p| !p.trim().is_empty());
     let id = parse_host_id(&text).ok_or_else(|| {
         CommandError::invalid(
             "Keine gültige ID gefunden. Füge die ID oder den Einladungslink des Hosts ein.",
         )
     })?;
-    let password = password.filter(|p| !p.trim().is_empty());
     let friend = state.tunnel()?.friend.clone();
-    tauri::async_runtime::spawn_blocking(move || friend.add_host(id, password.as_deref()))
-        .await
-        .map_err(join_error)??;
+    tauri::async_runtime::spawn_blocking(move || {
+        friend.add_host(id, password.as_deref().map(String::as_str))
+    })
+    .await
+    .map_err(join_error)??;
     Ok(id.to_string())
 }
 

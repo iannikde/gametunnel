@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 import { Dialog, DialogActions, DialogClose } from "../ui/motion/dialog";
+import { PasswordInput } from "./password-input";
 
 export function AddHostDialog() {
   const open = useFriendStore((s) => s.addOpen);
@@ -38,7 +39,7 @@ export function AddHostDialog() {
         <Field
           label="Passwort"
           description="Beim ersten Mal nötig, danach nicht mehr."
-          input={(wiring) => <Input {...wiring} name="password" type="text" autoComplete="off" spellCheck={false} />}
+          input={(wiring) => <PasswordInput {...wiring} autoComplete="current-password" />}
         />
         <DialogActions>
           <DialogClose>Abbrechen</DialogClose>

@@ -23,6 +23,7 @@ tokio = { version = "1.54.2", features = ["time", "sync", "macros"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 ts-rs = "12"
+zeroize = "1.9.2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["tray-icon", "test"] }

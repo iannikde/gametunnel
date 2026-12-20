@@ -7,7 +7,10 @@
 mod checks;
 mod host;
 mod join;
+mod password;
+mod terminal;
 
+use std::ffi::OsString;
 use std::net::IpAddr;
 use std::path::PathBuf;
 
@@ -16,6 +19,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use gametunnel_core::app::GameTunnel;
 use gametunnel_core::config::ConfigDir;
 use gametunnel_core::profile::{CUSTOM_PROFILE_ID, PortList};
+
+use password::PasswordInput;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -44,9 +49,8 @@ enum Command {
     Join {
         /// Host-ID (Endpoint-ID des Hosts).
         host_id: iroh::EndpointId,
-        /// Passwort des Hosts, nur beim ersten Mal nötig.
-        #[arg(long)]
-        password: Option<String>,
+        #[command(flatten)]
+        password: PasswordInput,
         /// Nur über Relays verbinden (Prüfpunkt 4: Geschwindigkeit der Relays).
         #[arg(long)]
         relay_only: bool,
@@ -69,9 +73,8 @@ pub struct HostArgs {
     /// Ports für `--profile custom`, z. B. `tcp:25565,udp:2456-2457`.
     #[arg(long)]
     ports: Option<PortList>,
-    /// Passwort für neue Freunde festlegen.
-    #[arg(long)]
-    password: Option<String>,
+    #[command(flatten)]
+    password: PasswordInput,
     /// Anzeigename, den Freunde sehen.
     #[arg(long)]
     name: Option<String>,
@@ -126,9 +129,23 @@ fn init_logging(verbose: u8) {
         .init();
 }
 
+// Clap zitiert bei ungültigen Argumenten sonst das versehentlich mitgegebene Passwort.
+fn parse_cli(args: &[OsString]) -> Result<Cli, clap::Error> {
+    Cli::try_parse_from(args).map_err(|error| {
+        if error.use_stderr() && args.iter().any(|arg| arg.to_string_lossy().starts_with("--password")) {
+            clap::Error::raw(
+                error.kind(),
+                "Ungültiger Aufruf. --password ohne Wert für die verdeckte Eingabe oder --password-stdin für eine Pipe verwenden. Weitere Optionen mit --help anzeigen.\n",
+            )
+        } else {
+            error
+        }
+    })
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = parse_cli(&std::env::args_os().collect::<Vec<_>>()).unwrap_or_else(|e| e.exit());
     init_logging(cli.verbose);
     let dir = config_dir(&cli)?;
     match &cli.command {
@@ -136,8 +153,9 @@ async fn main() -> Result<()> {
             if args.ports.is_some() && !args.profile.contains(&ProfileArg::Custom) {
                 bail!("--ports gilt nur mit --profile custom");
             }
+            let password = args.password.read()?;
             let app = GameTunnel::start(dir).await?;
-            let result = host::run(&app, args).await;
+            let result = host::run(&app, args, password).await;
             app.shutdown().await;
             result
         }
@@ -146,8 +164,9 @@ async fn main() -> Result<()> {
             password,
             relay_only,
         } => {
+            let password = password.read()?;
             let app = GameTunnel::start_with(dir, *relay_only).await?;
-            let result = join::run(&app, *host_id, password.as_deref()).await;
+            let result = join::run(&app, *host_id, password).await;
             app.shutdown().await;
             result
         }
@@ -163,7 +182,38 @@ async fn main() -> Result<()> {
 pub(crate) async fn home_relay(endpoint: &iroh::Endpoint) -> String {
     let online = tokio::time::timeout(std::time::Duration::from_secs(10), endpoint.online()).await;
     match (online, endpoint.addr().relay_urls().next()) {
-        (Ok(()), Some(url)) => url.to_string(),
+        (Ok(()), Some(url)) => terminal::safe_text(url.as_str()),
         _ => "keins erreichbar (nur direkte Wege)".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        parse_cli(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn old_plaintext_arguments_are_rejected_without_echoing_them() {
+        let id = iroh::SecretKey::generate().public().to_string();
+        for args in [
+            vec!["gametunnel", "host", "--password", "test-secret"],
+            vec!["gametunnel", "join", &id, "--password=test-secret"],
+        ] {
+            let error = parse(&args).unwrap_err();
+            assert!(error.use_stderr());
+            assert!(!error.to_string().contains("test-secret"));
+        }
+    }
+
+    #[test]
+    fn password_sources_are_optional_and_mutually_exclusive() {
+        let id = iroh::SecretKey::generate().public().to_string();
+        assert!(parse(&["gametunnel", "join", &id]).is_ok());
+        assert!(parse(&["gametunnel", "join", &id, "--password"]).is_ok());
+        assert!(parse(&["gametunnel", "host", "--password-stdin"]).is_ok());
+        assert!(parse(&["gametunnel", "host", "--password", "--password-stdin"]).is_err());
     }
 }

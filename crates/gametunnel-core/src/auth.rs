@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use thiserror::Error;
+use zeroize::Zeroize;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -25,6 +26,12 @@ const HOST_CONFIRM: &[u8] = b"gametunnel/1 host confirm";
 /// nie das Passwort selbst.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PasswordKey(#[serde(with = "hex32")] pub [u8; 32]);
+
+impl Drop for PasswordKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
 
 impl std::fmt::Debug for PasswordKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

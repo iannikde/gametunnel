@@ -8,11 +8,11 @@ import { Button } from "../ui/button";
 import { Code } from "../ui/code";
 import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
-import { Input } from "../ui/input";
 import { Swap } from "../ui/motion/swap";
 import { Notice } from "../ui/notice";
 import { StatusText } from "../ui/status-text";
 import { formatPath, passwordReason, serverStatus, sessionStatus } from "./format";
+import { PasswordInput } from "./password-input";
 
 interface HostCardProps {
   host: HostView;
@@ -55,7 +55,7 @@ export function HostCard({ host, copiedKey, passwordError, busy, onCopy, onSubmi
             label="Passwort"
             description="Das Passwort bekommst du vom Host."
             error={passwordError ?? passwordReason(host.state.reason)}
-            input={(wiring) => <Input {...wiring} name="password" type="text" autoComplete="off" spellCheck={false} />}
+            input={(wiring) => <PasswordInput {...wiring} autoComplete="current-password" required />}
           />
           <Button type="submit" disabled={busy} className="self-end">
             <Icon icon={KeyRound} size={16} />
@@ -99,7 +99,7 @@ function ServerRow({ server, copied, onCopy }: { server: ServerView; copied: boo
           </div>
           <Code className="text-muted">{server.address}</Code>
         </div>
-        <Button onClick={onCopy} aria-label={`Adresse von ${server.name} kopieren`}>
+        <Button onClick={onCopy} disabled={server.conflicts.length > 0} aria-label={`Adresse von ${server.name} kopieren`}>
           <Swap swapKey={copied ? "kopiert" : "kopieren"}>
             <Icon icon={copied ? Check : Copy} size={16} />
             {copied ? "Kopiert" : "Kopieren"}

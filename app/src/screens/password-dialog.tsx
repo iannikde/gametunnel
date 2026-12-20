@@ -4,8 +4,8 @@ import type { FormEvent } from "react";
 import { useHostStore } from "../store/host-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
-import { Input } from "../ui/input";
 import { Dialog, DialogActions, DialogClose } from "../ui/motion/dialog";
+import { PasswordInput } from "./password-input";
 
 export function PasswordDialog({ hasPassword }: { hasPassword: boolean }) {
   const open = useHostStore((s) => s.dialog === "password");
@@ -32,7 +32,7 @@ export function PasswordDialog({ hasPassword }: { hasPassword: boolean }) {
           label="Neues Passwort"
           description="Am besten ein paar Wörter, z. B. „Gras-Tisch-42“."
           error={formError}
-          input={(wiring) => <Input {...wiring} name="password" type="text" autoComplete="off" spellCheck={false} required />}
+          input={(wiring) => <PasswordInput {...wiring} autoComplete="new-password" required />}
         />
         <DialogActions>
           <DialogClose>Abbrechen</DialogClose>

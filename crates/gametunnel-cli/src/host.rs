@@ -5,15 +5,15 @@ use gametunnel_core::app::GameTunnel;
 use gametunnel_core::control::ServerStatus;
 use gametunnel_core::host::HostStatus;
 
-use crate::{HostArgs, ProfileArg, home_relay};
+use crate::{HostArgs, ProfileArg, home_relay, password::Password, terminal::safe_text};
 
-pub async fn run(app: &GameTunnel, args: &HostArgs) -> Result<()> {
+pub async fn run(app: &GameTunnel, args: &HostArgs, password: Option<Password>) -> Result<()> {
     let host = &app.host;
     if let Some(name) = &args.name {
         host.set_name(name)?;
     }
-    if let Some(password) = &args.password {
-        host.set_password(password)?;
+    if let Some(password) = password {
+        host.set_password(&password)?;
     }
     if args.target_ip.is_some() {
         host.set_target_ip(args.target_ip)?;
@@ -41,7 +41,7 @@ pub async fn run(app: &GameTunnel, args: &HostArgs) -> Result<()> {
 
     let relay = home_relay(&app.endpoint).await;
     let status = host.snapshot();
-    println!("GameTunnel – Host „{}“", status.name);
+    println!("GameTunnel – Host „{}“", safe_text(&status.name));
     println!("  Host-ID: {}", status.host_id);
     println!(
         "  Ziel:    Spielserver auf {}",
@@ -50,7 +50,7 @@ pub async fn run(app: &GameTunnel, args: &HostArgs) -> Result<()> {
     println!("  Relay:   {relay}");
     println!();
     println!(
-        "Freund startet: gametunnel join {} --password <Passwort>",
+        "Freund startet: gametunnel join {} --password",
         status.host_id
     );
     println!("Beenden mit Strg+C.");
@@ -84,14 +84,14 @@ impl Summary {
             servers: status
                 .servers
                 .iter()
-                .map(|s| (s.name.clone(), s.status))
+                .map(|s| (safe_text(&s.name), s.status))
                 .collect(),
             friends: status
                 .friends
                 .iter()
                 .map(|f| {
                     (
-                        f.name.clone(),
+                        safe_text(&f.name),
                         f.online,
                         f.path.as_ref().map(|p| p.kind.to_string()),
                     )
