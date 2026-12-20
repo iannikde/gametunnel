@@ -1,10 +1,17 @@
 //! Kern von GameTunnel: Weiterleitung von TCP und UDP über iroh,
-//! Spielprofile, Relays und Messung der Wege.
+//! Anmeldung, Server-Liste, Spielprofile, Relays und Messung der Wege.
 //!
-//! Die Oberfläche (Tauri) und die Kommandozeile bauen beide auf diesem Kern auf.
+//! Die Oberfläche (Tauri) und die Kommandozeile bauen beide auf diesem Kern
+//! auf, Einstieg ist [`app::GameTunnel`].
 
+pub mod app;
+pub mod auth;
+pub mod config;
+pub mod control;
 pub mod endpoint;
 pub mod forward;
+pub mod friend;
+pub mod host;
 pub mod net;
 pub mod paths;
 pub mod profile;

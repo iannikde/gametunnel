@@ -1,18 +1,21 @@
 //! Kommandozeile von GameTunnel.
 //!
-//! `gametunnel host` bietet Spielserver an, `gametunnel join <ID>` öffnet sie
-//! beim Freund auf 127.0.0.N. Dazu Prüfungen für die Prüfpunkte 2 und 4.
+//! `gametunnel host` bietet Spielserver an, `gametunnel join <ID>` tritt einem
+//! Host bei und öffnet dessen Server auf 127.0.0.N. Dazu Prüfungen für die
+//! Prüfpunkte 2 und 4. Die Oberfläche nutzt denselben Kern.
 
 mod checks;
 mod host;
 mod join;
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
-use gametunnel_core::profile::{self, GameProfile, PortList};
+use gametunnel_core::app::GameTunnel;
+use gametunnel_core::config::ConfigDir;
+use gametunnel_core::profile::{CUSTOM_PROFILE_ID, PortList};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -36,22 +39,14 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Spielserver dieses Rechners für Freunde anbieten.
-    Host {
-        #[command(flatten)]
-        game: GameArgs,
-        /// Adresse des Spielservers. Standard: LAN-Adresse dieses Rechners.
-        #[arg(long)]
-        target_ip: Option<IpAddr>,
-    },
+    Host(HostArgs),
     /// Einem Host beitreten und seine Server lokal öffnen.
     Join {
         /// Host-ID (Endpoint-ID des Hosts).
         host_id: iroh::EndpointId,
-        #[command(flatten)]
-        game: GameArgs,
-        /// Lokale Adresse der Listener.
-        #[arg(long, default_value = "127.0.0.2")]
-        ip: Ipv4Addr,
+        /// Passwort des Hosts, nur beim ersten Mal nötig.
+        #[arg(long)]
+        password: Option<String>,
         /// Nur über Relays verbinden (Prüfpunkt 4: Geschwindigkeit der Relays).
         #[arg(long)]
         relay_only: bool,
@@ -65,7 +60,27 @@ enum Command {
     Relays,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, clap::Args)]
+pub struct HostArgs {
+    /// Spielprofil eines Servers, der angeboten werden soll (wiederholbar).
+    /// Ohne Angabe gelten die gespeicherten Server.
+    #[arg(long, value_enum)]
+    profile: Vec<ProfileArg>,
+    /// Ports für `--profile custom`, z. B. `tcp:25565,udp:2456-2457`.
+    #[arg(long)]
+    ports: Option<PortList>,
+    /// Passwort für neue Freunde festlegen.
+    #[arg(long)]
+    password: Option<String>,
+    /// Anzeigename, den Freunde sehen.
+    #[arg(long)]
+    name: Option<String>,
+    /// Adresse des Spielservers. Standard: LAN-Adresse dieses Rechners.
+    #[arg(long)]
+    target_ip: Option<IpAddr>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum ProfileArg {
     Satisfactory,
     Minecraft,
@@ -76,50 +91,30 @@ enum ProfileArg {
     Custom,
 }
 
-#[derive(Debug, clap::Args)]
-struct GameArgs {
-    /// Spielprofil.
-    #[arg(long, value_enum, default_value = "satisfactory")]
-    profile: ProfileArg,
-    /// Ports für `--profile custom`, z. B. `tcp:25565,udp:2456-2457`.
-    #[arg(long)]
-    ports: Option<PortList>,
-}
-
-impl GameArgs {
-    fn resolve(&self) -> Result<GameProfile> {
-        let id = match self.profile {
-            ProfileArg::Satisfactory => "satisfactory",
-            ProfileArg::Minecraft => "minecraft",
-            ProfileArg::Valheim => "valheim",
-            ProfileArg::Factorio => "factorio",
-            ProfileArg::Terraria => "terraria",
-            ProfileArg::Zomboid => "zomboid",
-            ProfileArg::Custom => {
-                let Some(ports) = &self.ports else {
-                    bail!("--profile custom braucht --ports, z. B. --ports tcp:25565");
-                };
-                return Ok(profile::custom_profile("Eigenes", ports.0.clone()));
-            }
-        };
-        if self.ports.is_some() {
-            bail!("--ports gilt nur mit --profile custom");
+impl ProfileArg {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Satisfactory => "satisfactory",
+            Self::Minecraft => "minecraft",
+            Self::Valheim => "valheim",
+            Self::Factorio => "factorio",
+            Self::Terraria => "terraria",
+            Self::Zomboid => "zomboid",
+            Self::Custom => CUSTOM_PROFILE_ID,
         }
-        profile::find_builtin(id).context("Profil fehlt")
     }
 }
 
-fn config_dir(cli: &Cli) -> Result<PathBuf> {
-    if let Some(dir) = &cli.config_dir {
-        return Ok(dir.clone());
+fn config_dir(cli: &Cli) -> Result<ConfigDir> {
+    match &cli.config_dir {
+        Some(dir) => Ok(ConfigDir::new(dir)),
+        None => ConfigDir::default_location().context("kein Konfigurationsordner gefunden"),
     }
-    let base = dirs::config_dir().context("kein Konfigurationsordner gefunden")?;
-    Ok(base.join("GameTunnel"))
 }
 
 fn init_logging(verbose: u8) {
     let default = match verbose {
-        0 => "warn,gametunnel=info",
+        0 => "warn",
         1 => "info,gametunnel_core=debug",
         _ => "debug",
     };
@@ -137,42 +132,31 @@ async fn main() -> Result<()> {
     init_logging(cli.verbose);
     let dir = config_dir(&cli)?;
     match &cli.command {
-        Command::Host { game, target_ip } => host::run(&dir, game.resolve()?, *target_ip).await,
+        Command::Host(args) => {
+            if args.ports.is_some() && !args.profile.contains(&ProfileArg::Custom) {
+                bail!("--ports gilt nur mit --profile custom");
+            }
+            let app = GameTunnel::start(dir).await?;
+            let result = host::run(&app, args).await;
+            app.shutdown().await;
+            result
+        }
         Command::Join {
             host_id,
-            game,
-            ip,
+            password,
             relay_only,
-        } => join::run(&dir, *host_id, game.resolve()?, *ip, *relay_only).await,
+        } => {
+            let app = GameTunnel::start_with(dir, *relay_only).await?;
+            let result = join::run(&app, *host_id, password.as_deref()).await;
+            app.shutdown().await;
+            result
+        }
         Command::CheckLoopback { last } => {
             checks::loopback(*last).await;
             Ok(())
         }
-        Command::Relays => checks::relays(&dir).await,
+        Command::Relays => checks::relays(dir.path()).await,
     }
-}
-
-/// Öffnet den Endpoint mit dem Schlüssel und den Relays aus `dir`.
-pub(crate) async fn open_endpoint(
-    dir: &std::path::Path,
-    accept: bool,
-    relay_only: bool,
-) -> Result<iroh::Endpoint> {
-    use gametunnel_core::endpoint::{EndpointOptions, bind_endpoint, load_or_create_secret_key};
-    use gametunnel_core::relays::RelaySettings;
-
-    let secret_key = load_or_create_secret_key(&dir.join("key"))
-        .with_context(|| format!("Schlüssel in {} nicht lesbar", dir.display()))?;
-    let relays = RelaySettings::load_or_create(&dir.join("relays.toml"))?;
-    let endpoint = bind_endpoint(EndpointOptions {
-        secret_key,
-        relay_mode: relays.relay_mode()?,
-        accept,
-        relay_only,
-    })
-    .await
-    .context("Netzwerk-Endpoint nicht startbar")?;
-    Ok(endpoint)
 }
 
 /// Wartet kurz, bis der Endpoint ein Heimat-Relay hat, und nennt es.
@@ -182,14 +166,4 @@ pub(crate) async fn home_relay(endpoint: &iroh::Endpoint) -> String {
         (Ok(()), Some(url)) => url.to_string(),
         _ => "keins erreichbar (nur direkte Wege)".to_owned(),
     }
-}
-
-/// Ports eines Profils als Text, z. B. „UDP 7777, TCP 7777“.
-pub(crate) fn ports_text(profile: &GameProfile) -> String {
-    profile
-        .ports
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }

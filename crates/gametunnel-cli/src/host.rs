@@ -1,81 +1,124 @@
 //! `gametunnel host`: Spielserver anbieten.
 
-use std::collections::BTreeSet;
-use std::net::IpAddr;
-use std::path::Path;
+use anyhow::{Result, bail};
+use gametunnel_core::app::GameTunnel;
+use gametunnel_core::control::ServerStatus;
+use gametunnel_core::host::HostStatus;
 
-use anyhow::{Context, Result};
-use gametunnel_core::forward::host::HostForwarder;
-use gametunnel_core::net::lan_ip;
-use gametunnel_core::paths::{current_path, watch_path_switches};
-use gametunnel_core::profile::GameProfile;
-use tokio::sync::watch;
+use crate::{HostArgs, ProfileArg, home_relay};
 
-use crate::{home_relay, open_endpoint, ports_text};
+pub async fn run(app: &GameTunnel, args: &HostArgs) -> Result<()> {
+    let host = &app.host;
+    if let Some(name) = &args.name {
+        host.set_name(name)?;
+    }
+    if let Some(password) = &args.password {
+        host.set_password(password)?;
+    }
+    if args.target_ip.is_some() {
+        host.set_target_ip(args.target_ip)?;
+    }
+    for profile in &args.profile {
+        let exists = host
+            .snapshot()
+            .servers
+            .iter()
+            .any(|s| s.profile_id == profile.id());
+        if exists && *profile != ProfileArg::Custom {
+            continue;
+        }
+        let ports = args.ports.as_ref().map(|p| p.0.clone()).unwrap_or_default();
+        host.add_server(None, profile.id(), ports)?;
+    }
+    let status = host.snapshot();
+    if status.servers.is_empty() {
+        bail!("Kein Server angegeben, z. B. --profile satisfactory");
+    }
+    if !status.has_password {
+        bail!("Noch kein Passwort festgelegt, bitte --password angeben");
+    }
+    host.set_enabled(true)?;
 
-pub async fn run(dir: &Path, profile: GameProfile, target_ip: Option<IpAddr>) -> Result<()> {
-    let target_ip = match target_ip {
-        Some(ip) => ip,
-        None => lan_ip().context("LAN-Adresse nicht gefunden, bitte --target-ip angeben")?,
-    };
-    let endpoint = open_endpoint(dir, true, false).await?;
-    let relay = home_relay(&endpoint).await;
-
-    println!("GameTunnel – Host");
-    println!("  Host-ID: {}", endpoint.id());
-    println!("  Spiel:   {} ({})", profile.name, ports_text(&profile));
-    println!("  Ziel:    Spielserver auf {target_ip}");
+    let relay = home_relay(&app.endpoint).await;
+    let status = host.snapshot();
+    println!("GameTunnel – Host „{}“", status.name);
+    println!("  Host-ID: {}", status.host_id);
+    println!(
+        "  Ziel:    Spielserver auf {}",
+        status.target_ip.as_deref().unwrap_or("?")
+    );
     println!("  Relay:   {relay}");
     println!();
     println!(
-        "Freund startet: gametunnel join {} --profile {}",
-        endpoint.id(),
-        profile.id
+        "Freund startet: gametunnel join {} --password <Passwort>",
+        status.host_id
     );
     println!("Beenden mit Strg+C.");
+    println!();
 
-    let allowed: BTreeSet<_> = profile.ports.iter().copied().collect();
-    let (_allowed_tx, allowed_rx) = watch::channel(allowed);
-    let forwarder = HostForwarder::new(target_ip, allowed_rx);
-
-    let accept_loop = async {
-        while let Some(incoming) = endpoint.accept().await {
-            let forwarder = forwarder.clone();
-            tokio::spawn(async move {
-                let conn = match incoming.await {
-                    Ok(conn) => conn,
-                    Err(e) => {
-                        println!("Verbindungsversuch gescheitert: {e}");
-                        return;
-                    }
-                };
-                let who = conn.remote_id().fmt_short().to_string();
-                let path = current_path(&conn)
-                    .map(|p| p.to_string())
-                    .unwrap_or_default();
-                println!("[{who}] verbunden ({path})");
-                let watcher = {
-                    let who = who.clone();
-                    tokio::spawn(watch_path_switches(conn.clone(), move |s| {
-                        println!(
-                            "[{who}] Wegwechsel nach {:.1} s → {} ({})",
-                            s.after.as_secs_f64(),
-                            s.to,
-                            s.remote
-                        );
-                    }))
-                };
-                let reason = forwarder.serve(conn).await;
-                watcher.abort();
-                println!("[{who}] getrennt: {reason}");
-            });
+    let mut rx = host.status();
+    let mut last = Summary::default();
+    loop {
+        let summary = Summary::of(&rx.borrow_and_update());
+        summary.print_changes(&last);
+        last = summary;
+        tokio::select! {
+            changed = rx.changed() => if changed.is_err() { break },
+            _ = tokio::signal::ctrl_c() => { println!("\nBeende …"); break; }
         }
-    };
-
-    tokio::select! {
-        _ = accept_loop => {}
-        _ = tokio::signal::ctrl_c() => println!("\nBeende …"),
     }
-    endpoint.close().await;
+    host.set_enabled(false)?;
     Ok(())
+}
+
+/// Was sich für die Ausgabe lohnt: Server-Status und Freunde.
+#[derive(Default, PartialEq)]
+struct Summary {
+    servers: Vec<(String, ServerStatus)>,
+    friends: Vec<(String, bool, Option<String>)>,
+}
+
+impl Summary {
+    fn of(status: &HostStatus) -> Self {
+        Self {
+            servers: status
+                .servers
+                .iter()
+                .map(|s| (s.name.clone(), s.status))
+                .collect(),
+            friends: status
+                .friends
+                .iter()
+                .map(|f| {
+                    (
+                        f.name.clone(),
+                        f.online,
+                        f.path.as_ref().map(|p| p.kind.to_string()),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn print_changes(&self, before: &Self) {
+        for server in &self.servers {
+            if !before.servers.contains(server) {
+                let state = match server.1 {
+                    ServerStatus::Online => "läuft",
+                    ServerStatus::Offline => "aus",
+                    ServerStatus::Unknown => "Status unbekannt (nur UDP)",
+                };
+                println!("Server {}: {state}", server.0);
+            }
+        }
+        for friend in &self.friends {
+            if !before.friends.contains(friend) {
+                match (&friend.1, &friend.2) {
+                    (true, Some(path)) => println!("Freund {} online ({path})", friend.0),
+                    (true, None) => println!("Freund {} online", friend.0),
+                    (false, _) => println!("Freund {} offline", friend.0),
+                }
+            }
+        }
+    }
 }

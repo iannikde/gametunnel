@@ -1,0 +1,224 @@
+//! Steuerkanal zwischen Freund und Host.
+//!
+//! Der Freund öffnet ihn als ersten bidirektionalen Stream (Art-Byte 0).
+//! Nachrichten sind JSON mit vorangestellter Länge (u32, Big Endian).
+//!
+//! Ablauf:
+//! 1. Freund → `Hello` (bekannt oder mit SPAKE2-Nachricht)
+//! 2. Host → `Challenge` (nur mit Passwort), Freund → `Confirm`
+//! 3. Host → `Welcome` mit Server-Liste oder `Denied`
+//! 4. danach: Host → `Servers` bei jeder Änderung, `Ping`/`Pong` als Lebenszeichen
+
+use iroh::endpoint::{RecvStream, SendStream};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::profile::PortSpec;
+
+/// Version des Steuerprotokolls.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Größte erlaubte Nachricht.
+const MAX_MESSAGE: usize = 256 * 1024;
+
+/// Nachrichten vom Freund an den Host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FriendMessage {
+    Hello {
+        version: u32,
+        /// Anzeigename des Freundes, z. B. sein Windows-Benutzername.
+        name: String,
+        auth: HelloAuth,
+    },
+    Confirm {
+        mac: Vec<u8>,
+    },
+    Ping,
+}
+
+/// Wie sich der Freund ausweist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum HelloAuth {
+    /// Der Freund war schon einmal da (steht in der Allowlist).
+    Known,
+    /// Erste Anmeldung mit Passwort.
+    Password { spake: Vec<u8> },
+}
+
+/// Nachrichten vom Host an den Freund.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HostMessage {
+    Challenge {
+        spake: Vec<u8>,
+    },
+    Welcome {
+        host_name: String,
+        servers: Vec<ServerInfo>,
+        /// Bestätigung des Hosts, nur nach einer Passwort-Anmeldung.
+        confirm: Option<Vec<u8>>,
+    },
+    Denied {
+        reason: DenyReason,
+    },
+    Servers {
+        servers: Vec<ServerInfo>,
+    },
+    Pong,
+    /// Der Host hat diesen Freund entfernt.
+    Removed,
+}
+
+/// Grund einer Abweisung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DenyReason {
+    /// Unbekannter Freund, Passwort nötig.
+    PasswordRequired,
+    WrongPassword,
+    /// Der Host hat noch kein Passwort festgelegt.
+    NoPassword,
+    /// Zu viele Fehlversuche, später erneut versuchen.
+    TooManyAttempts,
+    /// Der Host bietet gerade nichts an.
+    NotHosting,
+    /// Andere Protokollversion, App aktualisieren.
+    VersionMismatch,
+}
+
+impl DenyReason {
+    /// Erklärung für die Oberfläche.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::PasswordRequired => "Passwort nötig",
+            Self::WrongPassword => "Passwort falsch",
+            Self::NoPassword => "Der Host hat noch kein Passwort festgelegt",
+            Self::TooManyAttempts => "Zu viele Fehlversuche, bitte in 15 Minuten erneut versuchen",
+            Self::NotHosting => "Der Host bietet gerade keine Server an",
+            Self::VersionMismatch => "Andere App-Version, bitte beide aktualisieren",
+        }
+    }
+}
+
+/// Ein Server, den der Host anbietet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfo {
+    pub id: String,
+    pub name: String,
+    pub profile_id: String,
+    pub hint: String,
+    pub ports: Vec<PortSpec>,
+    pub status: ServerStatus,
+}
+
+impl ServerInfo {
+    pub fn main_port(&self) -> Option<u16> {
+        self.ports.first().map(|p| p.port)
+    }
+}
+
+/// Ob der Spielserver gerade läuft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerStatus {
+    Online,
+    Offline,
+    /// Nur UDP-Ports, lässt sich von außen nicht sicher prüfen.
+    Unknown,
+}
+
+#[derive(Debug, Error)]
+pub enum ControlError {
+    #[error("Steuerkanal geschlossen")]
+    Closed,
+    #[error("Steuerkanal: {0}")]
+    Io(String),
+    #[error("Nachricht zu groß ({0} Bytes)")]
+    TooLarge(usize),
+    #[error("Nachricht unlesbar: {0}")]
+    Decode(#[from] serde_json::Error),
+}
+
+/// Schreibt eine Nachricht.
+pub async fn write_message<T: Serialize>(
+    send: &mut SendStream,
+    msg: &T,
+) -> Result<(), ControlError> {
+    let body = serde_json::to_vec(msg)?;
+    if body.len() > MAX_MESSAGE {
+        return Err(ControlError::TooLarge(body.len()));
+    }
+    let len = (body.len() as u32).to_be_bytes();
+    send.write_all(&len)
+        .await
+        .map_err(|e| ControlError::Io(e.to_string()))?;
+    send.write_all(&body)
+        .await
+        .map_err(|e| ControlError::Io(e.to_string()))
+}
+
+/// Liest eine Nachricht.
+pub async fn read_message<T: DeserializeOwned>(recv: &mut RecvStream) -> Result<T, ControlError> {
+    let mut len = [0u8; 4];
+    recv.read_exact(&mut len).await.map_err(map_read_error)?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > MAX_MESSAGE {
+        return Err(ControlError::TooLarge(len));
+    }
+    let mut body = vec![0u8; len];
+    recv.read_exact(&mut body).await.map_err(map_read_error)?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+fn map_read_error(e: iroh::endpoint::ReadExactError) -> ControlError {
+    match e {
+        iroh::endpoint::ReadExactError::FinishedEarly(_) => ControlError::Closed,
+        other => ControlError::Io(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_use_readable_json() {
+        let hello = FriendMessage::Hello {
+            version: PROTOCOL_VERSION,
+            name: "Max".into(),
+            auth: HelloAuth::Known,
+        };
+        let json = serde_json::to_string(&hello).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"hello","version":1,"name":"Max","auth":{"mode":"known"}}"#
+        );
+        assert_eq!(serde_json::from_str::<FriendMessage>(&json).unwrap(), hello);
+    }
+
+    #[test]
+    fn welcome_roundtrip() {
+        let msg = HostMessage::Welcome {
+            host_name: "Alex".into(),
+            servers: vec![ServerInfo {
+                id: "s1".into(),
+                name: "Satisfactory".into(),
+                profile_id: "satisfactory".into(),
+                hint: "Server-Manager".into(),
+                ports: vec![PortSpec::udp(7777), PortSpec::tcp(7777)],
+                status: ServerStatus::Online,
+            }],
+            confirm: Some(vec![1, 2, 3]),
+        };
+        let json = serde_json::to_vec(&msg).unwrap();
+        assert_eq!(serde_json::from_slice::<HostMessage>(&json).unwrap(), msg);
+    }
+
+    #[test]
+    fn deny_reasons_have_german_text() {
+        assert_eq!(DenyReason::WrongPassword.message(), "Passwort falsch");
+    }
+}

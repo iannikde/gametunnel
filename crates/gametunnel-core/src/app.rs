@@ -1,0 +1,126 @@
+//! Die ganze App ohne Oberfläche: ein Endpoint, Host- und Freundes-Dienst,
+//! `relays.toml` zur Laufzeit. Oberfläche und Kommandozeile starten diese.
+
+use std::time::{Duration, SystemTime};
+
+use iroh::{Endpoint, EndpointId};
+use thiserror::Error;
+use tokio::task::JoinHandle;
+use tracing::{info, warn};
+
+use crate::config::{ConfigDir, ConfigError};
+use crate::endpoint::{EndpointOptions, bind_endpoint, load_or_create_secret_key};
+use crate::friend::{FriendError, FriendService};
+use crate::host::{HostError, HostService};
+use crate::relays::{self, RelaySettings, RelaysError};
+
+const RELAYS_CHECK_EVERY: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Error)]
+pub enum StartError {
+    #[error("Schlüssel nicht lesbar: {0}")]
+    Key(std::io::Error),
+    #[error(transparent)]
+    Relays(#[from] RelaysError),
+    #[error("Netzwerk nicht startbar: {0}")]
+    Bind(String),
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Host(#[from] HostError),
+    #[error(transparent)]
+    Friend(#[from] FriendError),
+}
+
+/// Laufende App: Endpoint und beide Dienste.
+pub struct GameTunnel {
+    pub endpoint: Endpoint,
+    pub host: HostService,
+    pub friend: FriendService,
+    pub dir: ConfigDir,
+    relays_task: JoinHandle<()>,
+}
+
+impl GameTunnel {
+    /// Startet alles aus dem Konfigurationsordner.
+    pub async fn start(dir: ConfigDir) -> Result<Self, StartError> {
+        Self::start_with(dir, false).await
+    }
+
+    /// Wie [`Self::start`], mit `relay_only` nur über Relays (zum Messen).
+    pub async fn start_with(dir: ConfigDir, relay_only: bool) -> Result<Self, StartError> {
+        let secret_key = load_or_create_secret_key(&dir.key()).map_err(StartError::Key)?;
+        let relay_settings = RelaySettings::load_or_create(&dir.relays())?;
+        let endpoint = bind_endpoint(EndpointOptions {
+            secret_key,
+            relay_mode: relay_settings.relay_mode()?,
+            accept: true,
+            relay_only,
+        })
+        .await
+        .map_err(|e| StartError::Bind(e.to_string()))?;
+        Self::with_endpoint(endpoint, dir, relay_settings)
+    }
+
+    /// Startet die Dienste auf einem fertigen Endpoint (auch für Tests).
+    pub fn with_endpoint(
+        endpoint: Endpoint,
+        dir: ConfigDir,
+        relay_settings: RelaySettings,
+    ) -> Result<Self, StartError> {
+        let host = HostService::start(endpoint.clone(), dir.clone())?;
+        let friend = FriendService::start(endpoint.clone(), dir.clone())?;
+        let relays_task = tokio::spawn(watch_relays(endpoint.clone(), dir.clone(), relay_settings));
+        Ok(Self {
+            endpoint,
+            host,
+            friend,
+            dir,
+            relays_task,
+        })
+    }
+
+    pub fn id(&self) -> EndpointId {
+        self.endpoint.id()
+    }
+
+    /// Trennt alle Verbindungen und schließt den Endpoint.
+    pub async fn shutdown(&self) {
+        self.relays_task.abort();
+        self.host.shutdown();
+        self.friend.shutdown();
+        self.endpoint.close().await;
+    }
+}
+
+/// Liest `relays.toml` neu, sobald sich die Datei ändert.
+async fn watch_relays(endpoint: Endpoint, dir: ConfigDir, mut current: RelaySettings) {
+    let path = dir.relays();
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut last: Option<SystemTime> = modified(&path);
+    loop {
+        tokio::time::sleep(RELAYS_CHECK_EVERY).await;
+        let now = modified(&path);
+        if now == last {
+            continue;
+        }
+        last = now;
+        let next = match std::fs::read_to_string(&path)
+            .map_err(RelaysError::from)
+            .and_then(|t| RelaySettings::parse(&t))
+        {
+            Ok(next) => next,
+            Err(e) => {
+                warn!("relays.toml nicht übernommen: {e}");
+                continue;
+            }
+        };
+        match relays::apply(&endpoint, &current, &next).await {
+            Ok(()) => {
+                info!("relays.toml neu geladen");
+                current = next;
+            }
+            Err(e) => warn!("relays.toml nicht übernommen: {e}"),
+        }
+    }
+}
