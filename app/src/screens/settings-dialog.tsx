@@ -10,6 +10,7 @@ import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Dialog, DialogActions, DialogClose } from "../ui/motion/dialog";
+import { UpdateSettings } from "./update-notice";
 
 export function SettingsDialog() {
   const open = useAppStore((s) => s.settingsOpen);
@@ -64,6 +65,7 @@ export function SettingsDialog() {
       </form>
 
       <div className="flex flex-col gap-3 border-t border-border pt-4 text-sm">
+        <UpdateSettings version={info?.version} />
         <div className="flex items-center justify-between gap-3">
           <p className="text-muted">Relays und Einstellungsdateien</p>
           <Button onClick={() => void openConfigDir()}>
@@ -77,9 +79,7 @@ export function SettingsDialog() {
             <Code className="text-xs break-all">{info.id}</Code>
           </div>
         )}
-        <p className="text-xs text-muted">
-          GameTunnel {info?.version}. Schließen lässt GameTunnel im Infobereich weiterlaufen. Beenden über das Symbol dort.
-        </p>
+        <p className="text-xs text-muted">Schließen lässt GameTunnel im Infobereich weiterlaufen. Beenden über das Symbol dort.</p>
       </div>
     </Dialog>
   );

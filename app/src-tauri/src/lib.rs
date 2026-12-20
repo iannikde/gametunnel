@@ -9,6 +9,7 @@ mod commands;
 mod factorio;
 mod state;
 mod tray;
+mod updates;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +32,7 @@ mod events {
     pub const HOST_STATUS: &str = "host-status";
     pub const FRIEND_STATUS: &str = "friend-status";
     pub const INVITE: &str = "invite";
+    pub const UPDATE_PROGRESS: &str = "update-progress";
 }
 
 pub fn run() {
@@ -75,6 +77,9 @@ pub fn run() {
 fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         commands::app_info,
+        updates::updates_enabled,
+        updates::check_update,
+        updates::install_update,
         commands::profiles,
         commands::host_status,
         commands::friend_status,
@@ -98,6 +103,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
 }
 
 fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    updates::setup(app)?;
     let started = match config_dir() {
         Ok(dir) => {
             tauri::async_runtime::block_on(GameTunnel::start(dir)).map_err(|e| e.to_string())
@@ -191,17 +197,19 @@ fn quit(app: &AppHandle) {
 
 fn shutdown_and_exit(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        if let Ok(tunnel) = app.state::<AppState>().tunnel() {
-            let tunnel = Arc::clone(tunnel);
-            if tokio::time::timeout(SHUTDOWN_TIMEOUT, tunnel.shutdown())
-                .await
-                .is_err()
-            {
-                warn!("Abmelden dauerte zu lange, beende trotzdem");
-            }
-        }
+        shutdown_tunnel(&app).await;
         app.exit(0);
     });
+}
+
+async fn shutdown_tunnel<R: Runtime>(app: &AppHandle<R>) {
+    if let Ok(tunnel) = app.state::<AppState>().tunnel()
+        && tokio::time::timeout(SHUTDOWN_TIMEOUT, tunnel.shutdown())
+            .await
+            .is_err()
+    {
+        warn!("Abmelden dauerte zu lange, beende trotzdem");
+    }
 }
 
 fn init_logging() {

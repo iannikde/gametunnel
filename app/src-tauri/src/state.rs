@@ -15,6 +15,8 @@ pub struct AppState {
     pending_invite: Mutex<Option<String>>,
     /// Beenden läuft schon: kein zweites Aufräumen.
     quitting: AtomicBool,
+    /// Nur das vom Updater geprüfte Manifest, nie URLs aus dem Webview.
+    pub update: tokio::sync::Mutex<Option<serde_json::Value>>,
 }
 
 impl AppState {
@@ -23,6 +25,7 @@ impl AppState {
             tunnel: tunnel.map(Arc::new),
             pending_invite: Mutex::new(None),
             quitting: AtomicBool::new(false),
+            update: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -48,6 +51,10 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
+    }
+
+    pub fn is_quitting(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst)
     }
 
     /// `true` beim ersten Aufruf, danach `false`.

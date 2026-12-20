@@ -7,3 +7,4 @@ export const onHostStatus = (handler: (status: HostStatus) => void) => subscribe
 export const onFriendStatus = (handler: (status: FriendStatus) => void) => subscribe<FriendStatus>("friend-status", handler);
 /** Ein Einladungslink wurde geöffnet. Die ID holt takeInvite() ab. */
 export const onInvite = (handler: () => void) => subscribe<null>("invite", () => handler());
+export const onUpdateProgress = (handler: (percent: number) => void) => subscribe<number>("update-progress", handler);

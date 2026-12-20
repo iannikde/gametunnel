@@ -5,6 +5,7 @@ import { copyText, getAppInfo, getProfiles, openConfigDir, setName, takeInvite, 
 import { onInvite } from "../requests/events";
 import { setTargetIp } from "../requests/host";
 import { useFriendStore } from "./friend-store";
+import { useUpdateStore } from "./update-store";
 
 export type Tab = "host" | "join";
 
@@ -36,12 +37,24 @@ export const useAppStore = create<AppState>()((set, get) => {
   let started = false;
   let tabChosen = false;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingInvite: string | null = null;
+
+  // Ein neuer Link darf die Rückfrage zum Update und den Neustart nicht überdecken.
+  function showPendingInvite() {
+    if (!pendingInvite) return;
+    const { phase } = useUpdateStore.getState();
+    if (phase === "confirming" || phase === "installing") return;
+    const hostId = pendingInvite;
+    pendingInvite = null;
+    get().setTab("join");
+    useFriendStore.getState().openAdd(hostId);
+  }
 
   async function receiveInvite() {
     const [hostId] = await takeInvite();
     if (!hostId) return;
-    get().setTab("join");
-    useFriendStore.getState().openAdd(hostId);
+    pendingInvite = hostId;
+    showPendingInvite();
   }
 
   return {
@@ -64,6 +77,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       set({ status: "ready", info, profiles: profiles ?? [] });
       if (info.start_error) return false;
+      useUpdateStore.subscribe(showPendingInvite);
       await onInvite(() => void receiveInvite());
       await receiveInvite();
       return true;

@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useAppStore, type Tab } from "../store/app-store";
 import { useFriendStore } from "../store/friend-store";
 import { useHostStore } from "../store/host-store";
+import { useUpdateStore } from "../store/update-store";
 import { BrandMark } from "../ui/brand-mark";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
@@ -15,6 +16,7 @@ import { ConfirmHost } from "./confirm-host";
 import { HostScreen } from "./host-screen";
 import { JoinScreen } from "./join-screen";
 import { SettingsDialog } from "./settings-dialog";
+import { UpdateNotice } from "./update-notice";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "host", label: "Hosten" },
@@ -36,15 +38,17 @@ export function AppShell() {
   const startFriend = useFriendStore((s) => s.start);
   const friendError = useFriendStore((s) => s.error);
   const dismissFriendError = useFriendStore((s) => s.dismissError);
+  const startUpdates = useUpdateStore((s) => s.start);
 
   useEffect(() => {
     void startApp().then((ok) => {
       if (!ok) return;
+      void startUpdates();
       void Promise.all([startHost(), startFriend()]).then(() => {
         if (useHostStore.getState().status?.enabled === false) useAppStore.getState().preferJoining();
       });
     });
-  }, [startApp, startHost, startFriend]);
+  }, [startApp, startHost, startFriend, startUpdates]);
 
   if (status === "loading") return null;
   if (status === "failed" || startError) {
@@ -69,6 +73,7 @@ export function AppShell() {
         <Tabs label="Bereich" items={TABS} value={tab} onChange={setTab} />
       </div>
       <div className="px-4">
+        <UpdateNotice />
         <Appear show={error !== null}>
           <div className="pb-3">
             <Notice

@@ -209,6 +209,23 @@ fn host_password_name_and_target() {
 }
 
 #[test]
+fn updater_requires_an_installed_build_and_a_previous_check() {
+    let app = TestApp::start();
+    assert_eq!(app.ok("updates_enabled", json!({})), false);
+    assert_eq!(app.err("check_update", json!({}))["kind"], "failed");
+    let error = app.err(
+        "install_update",
+        json!({
+            "version": "0.2.1",
+            "confirmMajor": true,
+            "confirmConnections": true,
+        }),
+    );
+    assert_eq!(error["kind"], "failed");
+    assert!(error["message"].as_str().unwrap().contains("erneut"));
+}
+
+#[test]
 fn friend_adds_host_from_invite_text() {
     let app = TestApp::start();
     let error = app.err(

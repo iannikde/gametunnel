@@ -5,6 +5,7 @@ import type { AppInfo } from "../requests/generated/AppInfo";
 import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
 import type { HostStatus } from "../requests/generated/HostStatus";
+import type { UpdateInfo } from "../requests/generated/UpdateInfo";
 
 const OWN_ID = "4f45862b5bb41ec2c6fd4a67404f1bcd35c5df5cba6da840a88b517b74d76771";
 const OTHER_ID = "d0c129aa082a9d91f58f0505872a9869df10f86ef3cc771c3755012c8c094946";
@@ -104,6 +105,9 @@ export function fakePlatform(): Platform {
   };
 
   const info: AppInfo = { version: "0.2.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
+  // Erst bei der nächsten Suche ein Beispiel zeigen. Die Vorschau lädt nichts herunter.
+  const update: UpdateInfo = { version: "1.0.0", major: true, notes: "Beispiel für eine neue Hauptversion in der Vorschau." };
+  let firstCheck = true;
   const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
   const changed = () => {
     emit("host-status", structuredClone(host));
@@ -112,6 +116,23 @@ export function fakePlatform(): Platform {
 
   const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => info,
+    updates_enabled: () => true,
+    check_update: () => {
+      const available = !firstCheck && info.version !== update.version;
+      firstCheck = false;
+      return available ? update : null;
+    },
+    install_update: async ({ version, confirmMajor, confirmConnections }) => {
+      const active = host.enabled || friend.hosts.some((h) => h.state.kind === "online");
+      if (version !== update.version || confirmMajor !== true || (active && confirmConnections !== true))
+        return invalid("Bestätigung fehlt.");
+      for (const percent of [0, 25, 50, 75, 100]) {
+        emit("update-progress", percent);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      info.version = update.version;
+      return null;
+    },
     profiles: () => profiles,
     host_status: () => structuredClone(host),
     friend_status: () => structuredClone(friend),

@@ -2,9 +2,13 @@
 
 ## Unveröffentlicht
 
-## 0.2.0 – 2026-12-20
-
 **Gemeinsam spielen mit 0.1.0** funktioniert in beiden Richtungen. Sowohl der Host als auch die mitspielende Person können zuerst aktualisieren. Für die Sicherheitskorrekturen empfehlen wir allen das Update.
+
+### Updates in der Windows-App
+
+- GameTunnel sucht beim Start und alle sechs Stunden im Hintergrund nach Updates. In den Einstellungen kannst du jederzeit selbst suchen.
+- „Jetzt aktualisieren“ lädt den passenden Installer und prüft Signatur und Version. Bei aktivem Hosten, einer laufenden Verbindung oder einer neuen Hauptversion fragt die App vor dem Neustart nach. Mit „Später“ spielst du weiter.
+- Wer noch 0.1.0 nutzt, muss die erste Version mit dieser Funktion einmal von Hand installieren.
 
 ### Einfacher einladen und mitspielen
 
