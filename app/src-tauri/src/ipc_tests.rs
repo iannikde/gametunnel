@@ -1,0 +1,211 @@
+//! Prüft die Befehle so, wie die Oberfläche sie aufruft: Name und Argumente
+//! als JSON in camelCase, Antworten und Fehler als JSON. Läuft mit Tauris
+//! Mock-Laufzeit und einem lokalen Endpoint ohne Internet.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use gametunnel_core::ALPN;
+use gametunnel_core::app::GameTunnel;
+use gametunnel_core::config::ConfigDir;
+use gametunnel_core::endpoint::transport_config;
+use gametunnel_core::relays::RelaySettings;
+use iroh::endpoint::presets;
+use iroh::{Endpoint, RelayMode, SecretKey};
+use serde_json::{Value, json};
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{
+    INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+};
+use tauri::webview::InvokeRequest;
+use tauri::{App, WebviewWindow, WebviewWindowBuilder};
+
+use crate::invoke_handler;
+use crate::state::AppState;
+
+/// Herkunft der eigenen Seiten, je nach System.
+const LOCAL_ORIGIN: &str = if cfg!(windows) {
+    "http://tauri.localhost"
+} else {
+    "tauri://localhost"
+};
+
+struct TestApp {
+    _app: App<MockRuntime>,
+    webview: WebviewWindow<MockRuntime>,
+    dir: PathBuf,
+}
+
+impl TestApp {
+    fn start() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gt-ipc-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let config = ConfigDir::new(&dir);
+        let tunnel = tauri::async_runtime::block_on(async move {
+            let endpoint = Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .alpns(vec![ALPN.to_vec()])
+                .transport_config(transport_config())
+                .bind()
+                .await
+                .expect("Endpoint bindet");
+            GameTunnel::with_endpoint(endpoint, config, RelaySettings::default())
+                .expect("GameTunnel startet")
+        });
+        let app = mock_builder()
+            .manage(AppState::new(Ok(tunnel)))
+            .invoke_handler(invoke_handler())
+            .build(mock_context(noop_assets()))
+            .expect("App baut");
+        let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("Fenster baut");
+        Self {
+            _app: app,
+            webview,
+            dir,
+        }
+    }
+
+    fn call(&self, cmd: &str, args: Value) -> Result<Value, Value> {
+        get_ipc_response(
+            &self.webview,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: LOCAL_ORIGIN.parse().expect("URL"),
+                body: InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|body| body.deserialize::<Value>().expect("JSON"))
+    }
+
+    fn ok(&self, cmd: &str, args: Value) -> Value {
+        self.call(cmd, args)
+            .unwrap_or_else(|e| panic!("{cmd} schlug fehl: {e}"))
+    }
+
+    fn err(&self, cmd: &str, args: Value) -> Value {
+        match self.call(cmd, args) {
+            Ok(v) => panic!("{cmd} sollte fehlschlagen, lieferte {v}"),
+            Err(e) => e,
+        }
+    }
+}
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn app_info_and_profiles() {
+    let app = TestApp::start();
+    let info = app.ok("app_info", json!({}));
+    let id = info["id"].as_str().expect("ID");
+    assert_eq!(info["invite_link"], format!("gametunnel://join/{id}"));
+    assert_eq!(info["start_error"], Value::Null);
+    let profiles = app.ok("profiles", json!({}));
+    assert!(
+        profiles
+            .as_array()
+            .expect("Liste")
+            .iter()
+            .any(|p| p["id"] == "satisfactory")
+    );
+    assert_eq!(app.ok("take_invite", json!({})), Value::Null);
+}
+
+#[test]
+fn host_adds_profile_and_custom_servers() {
+    let app = TestApp::start();
+    app.ok("host_add_server", json!({ "profileId": "minecraft" }));
+    app.ok(
+        "host_add_server",
+        json!({ "profileId": "custom", "name": "Mein Spiel", "ports": "tcp:1234, udp:5678" }),
+    );
+    let status = app.ok("host_status", json!({}));
+    let servers = status["servers"].as_array().expect("Server");
+    assert_eq!(servers.len(), 2);
+    assert_eq!(servers[0]["profile_id"], "minecraft");
+    assert_eq!(servers[1]["name"], "Mein Spiel");
+    assert_eq!(servers[1]["ports"].as_array().map(Vec::len), Some(2));
+
+    let error = app.err(
+        "host_add_server",
+        json!({ "profileId": "custom", "ports": "quatsch" }),
+    );
+    assert_eq!(error["kind"], "invalid");
+    let error = app.err("host_add_server", json!({ "profileId": "minecraft" }));
+    assert_eq!(error["kind"], "invalid", "Port schon belegt: {error}");
+}
+
+#[test]
+fn host_password_name_and_target() {
+    let app = TestApp::start();
+    assert_eq!(
+        app.err("host_set_password", json!({ "password": "  " }))["kind"],
+        "invalid"
+    );
+    app.ok("host_set_password", json!({ "password": "Gras-Tisch 42" }));
+    app.ok("set_name", json!({ "name": "Alex" }));
+    app.ok("host_set_enabled", json!({ "enabled": true }));
+    let error = app.err("host_set_target_ip", json!({ "ip": "keine" }));
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("keine IP-Adresse")
+    );
+    app.ok("host_set_target_ip", json!({ "ip": "192.168.178.50" }));
+
+    let status = app.ok("host_status", json!({}));
+    assert_eq!(status["has_password"], true);
+    assert_eq!(status["enabled"], true);
+    assert_eq!(status["name"], "Alex");
+    assert_eq!(status["target_ip"], "192.168.178.50");
+    assert_eq!(status["target_ip_fixed"], true);
+    assert_eq!(app.ok("friend_status", json!({}))["name"], "Alex");
+
+    app.ok("host_set_target_ip", json!({ "ip": null }));
+    assert_eq!(app.ok("host_status", json!({}))["target_ip_fixed"], false);
+}
+
+#[test]
+fn friend_adds_host_from_invite_text() {
+    let app = TestApp::start();
+    let error = app.err(
+        "friend_add_host",
+        json!({ "text": "hallo", "password": null }),
+    );
+    assert_eq!(error["kind"], "invalid");
+
+    let own = app.ok("app_info", json!({}))["id"].clone();
+    let error = app.err("friend_add_host", json!({ "text": own, "password": null }));
+    assert_eq!(error["message"], "Das ist die eigene ID");
+
+    let host = SecretKey::generate().public().to_string();
+    let invite = format!("Alex lädt dich ein.\nLink: gametunnel://join/{host}\n");
+    let added = app.ok(
+        "friend_add_host",
+        json!({ "text": invite, "password": "Gras-Tisch 42" }),
+    );
+    assert_eq!(added, host);
+    let status = app.ok("friend_status", json!({}));
+    assert_eq!(status["hosts"][0]["id"], host);
+
+    app.ok("friend_remove_host", json!({ "id": host }));
+    assert_eq!(app.ok("friend_status", json!({}))["hosts"], json!([]));
+    assert_eq!(
+        app.err("friend_remove_host", json!({ "id": "kaputt" }))["kind"],
+        "invalid"
+    );
+}

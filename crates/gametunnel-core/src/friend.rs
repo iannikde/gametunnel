@@ -55,6 +55,7 @@ pub enum FriendError {
 }
 
 /// Zustand des Freundes für die Oberfläche.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FriendStatus {
     pub name: String,
@@ -62,6 +63,7 @@ pub struct FriendStatus {
 }
 
 /// Ein Host aus Sicht des Freundes.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HostView {
     pub id: String,
@@ -76,6 +78,7 @@ pub struct HostView {
 }
 
 /// Verbindungszustand zu einem Host.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SessionState {
@@ -95,6 +98,7 @@ pub enum SessionState {
 }
 
 /// Ein Server des Hosts mit lokaler Adresse.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ServerView {
     pub id: String,

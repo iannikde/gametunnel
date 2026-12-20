@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Transportprotokoll eines Ports.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Protocol {
@@ -24,6 +25,7 @@ impl fmt::Display for Protocol {
 }
 
 /// Ein Port mit Protokoll, z. B. UDP 7777.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PortSpec {
     pub protocol: Protocol,
@@ -53,6 +55,7 @@ impl fmt::Display for PortSpec {
 }
 
 /// Ein Spiel mit seinen Ports.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameProfile {
     /// Kurzname, z. B. `satisfactory`.

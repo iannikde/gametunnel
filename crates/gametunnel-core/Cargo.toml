@@ -21,6 +21,11 @@ tokio = { version = "1.54.2", features = ["full"] }
 tokio-util = "0.7.20"
 toml = "1.2.3"
 tracing = "0.1.45"
+ts-rs = { version = "12.0.1", optional = true }
+
+[features]
+# TypeScript-Typen für die Oberfläche (`app/src/requests/generated`), erzeugt beim Testen.
+ts = ["dep:ts-rs"]
 
 [dev-dependencies]
 iroh = { version = "1.7.0", default-features = false, features = ["metrics", "tls-ring-ml-kem", "test-utils"] }

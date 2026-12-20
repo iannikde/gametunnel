@@ -104,6 +104,7 @@ impl DenyReason {
 }
 
 /// Ein Server, den der Host anbietet.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerInfo {
     pub id: String,
@@ -121,6 +122,7 @@ impl ServerInfo {
 }
 
 /// Ob der Spielserver gerade läuft.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerStatus {

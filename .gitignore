@@ -16,3 +16,5 @@ CLAUDE.local.md
 target/
 node_modules/
 dist/
+# Von Tauri beim Bauen erzeugt
+app/src-tauri/gen/

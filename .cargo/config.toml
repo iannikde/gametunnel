@@ -1,0 +1,3 @@
+# Ziel der von ts-rs erzeugten TypeScript-Typen (Feature `ts` von gametunnel-core).
+[env]
+TS_RS_EXPORT_DIR = { value = "app/src/requests/generated", relative = true }

@@ -12,6 +12,7 @@ use n0_future::StreamExt;
 use serde::Serialize;
 
 /// Art des gerade genutzten Wegs.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PathKind {
@@ -41,11 +42,13 @@ impl From<&TransportAddr> for PathKind {
 }
 
 /// Der gerade genutzte Weg einer Verbindung.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PathSnapshot {
     pub kind: PathKind,
     /// Gegenstelle, z. B. `1.2.3.4:5678` oder die Relay-URL.
     pub remote: String,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub rtt_ms: Option<u64>,
 }
 

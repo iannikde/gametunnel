@@ -1,6 +1,7 @@
 //! Die ganze App ohne Oberfläche: ein Endpoint, Host- und Freundes-Dienst,
 //! `relays.toml` zur Laufzeit. Oberfläche und Kommandozeile starten diese.
 
+use std::fs::{File, TryLockError};
 use std::time::{Duration, SystemTime};
 
 use iroh::{Endpoint, EndpointId};
@@ -18,6 +19,10 @@ const RELAYS_CHECK_EVERY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 pub enum StartError {
+    #[error("GameTunnel läuft schon (App oder Kommandozeile). Erst dort beenden.")]
+    AlreadyRunning,
+    #[error("Sperrdatei nicht anlegbar: {0}")]
+    Lock(std::io::Error),
     #[error("Schlüssel nicht lesbar: {0}")]
     Key(std::io::Error),
     #[error(transparent)]
@@ -39,6 +44,8 @@ pub struct GameTunnel {
     pub friend: FriendService,
     pub dir: ConfigDir,
     relays_task: JoinHandle<()>,
+    /// Hält die Sperre, solange die App läuft.
+    _lock: Option<File>,
 }
 
 impl GameTunnel {
@@ -49,6 +56,7 @@ impl GameTunnel {
 
     /// Wie [`Self::start`], mit `relay_only` nur über Relays (zum Messen).
     pub async fn start_with(dir: ConfigDir, relay_only: bool) -> Result<Self, StartError> {
+        let lock = lock_instance(&dir)?;
         let secret_key = load_or_create_secret_key(&dir.key()).map_err(StartError::Key)?;
         let relay_settings = RelaySettings::load_or_create(&dir.relays())?;
         let endpoint = bind_endpoint(EndpointOptions {
@@ -59,7 +67,9 @@ impl GameTunnel {
         })
         .await
         .map_err(|e| StartError::Bind(e.to_string()))?;
-        Self::with_endpoint(endpoint, dir, relay_settings)
+        let mut app = Self::with_endpoint(endpoint, dir, relay_settings)?;
+        app._lock = Some(lock);
+        Ok(app)
     }
 
     /// Startet die Dienste auf einem fertigen Endpoint (auch für Tests).
@@ -77,6 +87,7 @@ impl GameTunnel {
             friend,
             dir,
             relays_task,
+            _lock: None,
         })
     }
 
@@ -90,6 +101,23 @@ impl GameTunnel {
         self.host.shutdown();
         self.friend.shutdown();
         self.endpoint.close().await;
+    }
+}
+
+/// Zwei Programme mit demselben Schlüssel würden sich gegenseitig die
+/// Verbindungen wegnehmen. Die Sperre fällt mit dem Prozess, auch nach Absturz.
+fn lock_instance(dir: &ConfigDir) -> Result<File, StartError> {
+    std::fs::create_dir_all(dir.path()).map_err(StartError::Lock)?;
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.path().join("instance.lock"))
+        .map_err(StartError::Lock)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(StartError::AlreadyRunning),
+        Err(TryLockError::Error(e)) => Err(StartError::Lock(e)),
     }
 }
 
@@ -122,5 +150,24 @@ async fn watch_relays(endpoint: Endpoint, dir: ConfigDir, mut current: RelaySett
             }
             Err(e) => warn!("relays.toml nicht übernommen: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_instance_is_refused() {
+        let dir = std::env::temp_dir().join(format!("gt-lock-{}", std::process::id()));
+        let dir = ConfigDir::new(dir);
+        let first = lock_instance(&dir).unwrap();
+        assert!(matches!(
+            lock_instance(&dir),
+            Err(StartError::AlreadyRunning)
+        ));
+        drop(first);
+        assert!(lock_instance(&dir).is_ok());
+        std::fs::remove_dir_all(dir.path()).unwrap();
     }
 }

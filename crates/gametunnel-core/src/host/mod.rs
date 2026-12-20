@@ -67,6 +67,7 @@ pub enum HostError {
 }
 
 /// Zustand des Hosts für die Oberfläche.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HostStatus {
     pub host_id: String,
@@ -75,11 +76,14 @@ pub struct HostStatus {
     pub has_password: bool,
     /// Adresse, über die der Host die Spielserver erreicht.
     pub target_ip: Option<String>,
+    /// Die Adresse ist fest eingestellt, sonst die LAN-Adresse dieses PCs.
+    pub target_ip_fixed: bool,
     pub servers: Vec<ServerInfo>,
     pub friends: Vec<FriendView>,
 }
 
 /// Ein Freund aus Sicht des Hosts.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FriendView {
     pub id: String,
@@ -133,6 +137,7 @@ impl HostService {
             name: config.name.clone(),
             has_password: config.password_key.is_some(),
             target_ip: None,
+            target_ip_fixed: config.target_ip.is_some(),
             servers: Vec::new(),
             friends: Vec::new(),
         };
@@ -371,6 +376,7 @@ impl Inner {
             name: config.name.clone(),
             has_password: config.password_key.is_some(),
             target_ip: self.target_ip().map(|ip| ip.to_string()),
+            target_ip_fixed: config.target_ip.is_some(),
             servers: self.servers.borrow().clone(),
             friends,
         };
