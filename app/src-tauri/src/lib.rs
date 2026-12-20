@@ -58,12 +58,11 @@ pub fn run() {
         .expect("GameTunnel konnte nicht starten");
 
     app.run(|app, event| match event {
-        // Auch Beenden über das System (macOS: Cmd+Q) meldet erst ab.
-        RunEvent::ExitRequested { api, .. } => {
-            if app.state::<AppState>().begin_quit() {
-                api.prevent_exit();
-                shutdown_and_exit(app.clone());
-            }
+        // Auch Beenden über das System (macOS: Cmd+Q) meldet erst ab. Nur beim
+        // ersten Mal: Das zweite ExitRequested kommt vom eigenen `exit` danach.
+        RunEvent::ExitRequested { api, .. } if app.state::<AppState>().begin_quit() => {
+            api.prevent_exit();
+            shutdown_and_exit(app.clone());
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),

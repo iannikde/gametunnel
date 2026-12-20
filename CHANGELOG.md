@@ -1,0 +1,13 @@
+# Änderungen
+
+## 0.1.0 – unveröffentlicht
+
+Erste Fassung.
+
+- Desktop-App für Windows mit den Reitern „Hosten“ und „Mitspielen“, Symbol im Infobereich, hell und dunkel
+- Spielserver ohne Portfreigabe teilen: Satisfactory, Minecraft Java, Valheim, Factorio, Terraria, Project Zomboid oder eigene TCP- und UDP-Ports
+- Direkte Verbindung per Hole Punching, sonst über kostenlose Relays; Wechsel zwischen den Wegen ohne Abbruch
+- Anmeldung mit Host-ID und Passwort (SPAKE2), danach ohne Passwort; Freunde entfernen, Passwort ändern
+- Einladung als Text mit Link `gametunnel://join/<ID>`
+- Laufende Spielserver werden erkannt und mit einem Klick übernommen
+- Kommandozeile `gametunnel` mit `host`, `join`, `check-loopback` und `relays`

@@ -1,0 +1,137 @@
+# Aufbau
+
+So ist GameTunnel gebaut, Stand Version 0.1. Gründe stehen in [entscheidungen.md](entscheidungen.md), Anforderungen in [produkt.md](produkt.md#anforderungen), Belege im [Recherchebericht](<reports/Eigener Tunnel für Spielserver.md>).
+
+## Schichten
+
+```
+Spiel beim Freund ──► 127.0.0.N:<Originalport>
+                      │
+                      Weiterleitung   TCP: ein QUIC-Stream je Verbindung
+                                      UDP: QUIC-Datagramme mit 6-Byte-Kopf
+                      │
+                      Sitzung         eine iroh-QUIC-Verbindung je Host-Freund-Paar,
+                                      Ende-zu-Ende-verschlüsselt, Anmeldung per Schlüssel
+                      │
+                      ═══ Wege (iroh) ═══   misst und wechselt, die Sitzung bleibt bestehen
+                      │          │               │
+                    direkt     direkt          Gratis-Relays
+                    IPv6       IPv4            (n0 und eigene
+                               Hole Punching    aus relays.toml)
+                      │
+Host-App ──► Spielserver über die LAN-Adresse des Hosts (nicht 127.0.0.1)
+```
+
+Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der Weg. Weil die Sitzung über dem Weg liegt, überleben auch TCP-Verbindungen einen Wechsel: Es gehen höchstens ein paar Pakete verloren, die QUIC erneut sendet.
+
+## Pakete
+
+| Paket | Inhalt |
+|---|---|
+| `crates/gametunnel-core` | Kern ohne Oberfläche. `app.rs` startet alles auf einem Endpoint; `host/` und `friend.rs` sind die beiden Dienste; `forward/` leitet weiter; `control.rs` und `wire.rs` sind das Protokoll; `auth.rs` die Anmeldung; `config.rs`, `relays.rs`, `profile.rs` die Einstellungen; `detect.rs` erkennt laufende Server; `invite.rs` baut und liest Einladungen |
+| `crates/gametunnel-cli` | Programm `gametunnel`: `host`, `join`, `check-loopback`, `relays` |
+| `app/src-tauri` | Desktop-App `gametunnel-app`: Befehle für die Oberfläche (`commands.rs`), Symbol im Infobereich (`tray.rs`), Start und Ende (`lib.rs`) |
+| `app/src` | Oberfläche in React + TypeScript, Schichten `tokens/` → `ui/` → `ui/motion/` → `screens/` → `store/` → `requests/` |
+
+## Kern
+
+`GameTunnel` (in `app.rs`) besitzt einen iroh-Endpoint mit der gespeicherten Identität und startet darauf zwei Dienste. Beide geben ihren Zustand als `watch`-Kanal heraus, den CLI und App anzeigen.
+
+- **Host-Dienst** (`HostService`): nimmt Verbindungen an, prüft die Anmeldung, schickt die Server-Liste und leitet freigegebene Ports zum Spielserver weiter. Prüft alle 5 s per TCP-Verbindungsaufbau, ob ein Server läuft; reine UDP-Server zeigen „Status unbekannt“.
+- **Freundes-Dienst** (`FriendService`): hält je gespeichertem Host eine Sitzung, meldet sich an, öffnet die Listener und baut nach Abbrüchen neu auf.
+- **Sperre:** `instance.lock` im Konfigurationsordner. Läuft schon ein GameTunnel mit diesem Ordner, startet kein zweiter.
+
+## Identität und Anmeldung
+
+1. Jede Installation hat ein Ed25519-Schlüsselpaar (Datei `key`), das ist zugleich die iroh-Endpoint-ID und die Host-ID. iroh stellt sicher, dass am anderen Ende wirklich dieser Schlüssel sitzt.
+2. Beim ersten Kontakt läuft SPAKE2 im Steuerkanal. Der Host speichert nicht das Passwort, sondern einen Schlüssel daraus (Argon2id, Salz aus `gametunnel/1` und Host-ID). Beide Seiten bestätigen das Ergebnis per HMAC. Das Passwort geht nie über die Leitung.
+3. Bei Erfolg kommt die ID des Freundes in die Allowlist. Ab dann reicht `Hello { auth: known }`.
+4. Fehlversuche bremst `host/limiter.rs`: höchstens 5 je Freundes-ID und 30 insgesamt in 15 Minuten, dazu 1 s Pause nach jedem Fehlversuch.
+5. Ohne Allowlist-Eintrag oder gültigen Nachweis wird nichts weitergeleitet. Passwort ändern lässt die Allowlist stehen, „Freund entfernen“ löscht den Eintrag und trennt die Verbindung.
+
+## Protokoll
+
+ALPN `gametunnel/1`. Auf einer Verbindung:
+
+- **Steuerkanal:** der erste bidirektionale Stream (Art-Byte 0). JSON-Nachrichten mit 4-Byte-Längenpräfix, höchstens 256 KiB.
+  - Freund → Host: `Hello` (Version, Name, Anmeldung), `Confirm`, `Ping`
+  - Host → Freund: `Challenge`, `Welcome`, `Denied` (Grund), `Servers` (Liste mit Name, Profil, Ports, Status), `Pong`, `Removed`
+- **TCP:** je Verbindung ein bidirektionaler Stream, Art-Byte 1 und Ziel-Port (u16).
+- **UDP:** QUIC-Datagramme mit 6-Byte-Kopf aus Ziel-Port (u16) und Spieler-Kennung (u32). Pakete über der Datagramm-Grenze gehen über einen unidirektionalen Stream (Art-Byte 2) mit demselben Kopf.
+
+## Weiterleitung
+
+- **Freund:** je Host eine eigene Loopback-Adresse `127.0.0.N` (N ab 2) mit Listenern auf den **Originalportnummern**, weil Satisfactory das verlangt. Ist ein Port belegt, meldet die App den Konflikt am Server. macOS kennt ohne `sudo ifconfig lo0 alias` nur 127.0.0.1; dann fällt der Freund dorthin zurück und sagt das an.
+- **Host:** verbindet sich über die LAN-Adresse des Hosts, nicht über 127.0.0.1. Sonst bekämen Freunde am Server lokale Sonderrechte (Satisfactory: `AllowInsecureLocalAccess`). Laufen die Server auf einem anderen PC im Heimnetz, steht dessen Adresse in den Einstellungen.
+- **UDP beim Host:** ein eigener Socket je Spieler, gebunden an 0.0.0.0, verbunden mit dem Server, 120 s Leerlauf.
+- Nur die Ports der freigegebenen Server werden weitergeleitet, höchstens 20 Server.
+
+## Wege und Relays
+
+- iroh hält direkte Wege (IPv6, IPv4 per Hole Punching) und Relay-Wege in einer Verbindung und wechselt, ohne dass die QUIC-Verbindung abreißt.
+- UPnP, NAT-PMP und PCP sind aus (iroh ohne `portmapper`).
+- `relays.toml` im Konfigurationsordner, wird zur Laufzeit neu gelesen:
+
+  ```toml
+  use_defaults = true            # öffentliche n0-Relays (USA, EU, Asien)
+  prefer_region = "eu-central"   # nur ein Hinweis, siehe Roadmap
+
+  [[relay]]
+  url = "https://relay.example.org"
+  ```
+
+- iroh 1.7 kann eigene Transporte (`add_custom_transport`, Feature `unstable-custom-transports`). Weitere Gratis-Wege ließen sich also ohne eigene Schicht unter QUIC einhängen.
+
+## Einstellungen
+
+Konfigurationsordner: Windows `%APPDATA%\GameTunnel\`, macOS `~/Library/Application Support/GameTunnel/`. Die App nimmt mit `GAMETUNNEL_CONFIG_DIR` einen anderen Ordner, die CLI mit `--config-dir`.
+
+| Datei | Inhalt |
+|---|---|
+| `key` | geheimer Schlüssel dieser Installation |
+| `host.toml` | Name, Hosten an/aus, Passwort-Schlüssel, Server, Zieladresse |
+| `allowlist.toml` | angemeldete Freunde |
+| `friend.toml` | gespeicherte Hosts |
+| `relays.toml` | Relay-Liste |
+| `instance.lock` | Sperre gegen doppelten Start |
+
+Geschrieben wird atomar (temporäre Datei, dann umbenennen).
+
+## Spielprofile
+
+| Spiel | Ports |
+|---|---|
+| Satisfactory | UDP 7777, TCP 7777, TCP 8888 |
+| Minecraft Java | TCP 25565 |
+| Valheim | UDP 2456–2457 |
+| Factorio | UDP 34197 |
+| Terraria | TCP 7777 |
+| Project Zomboid | UDP 16261–16262 |
+| Eigener Server | frei wählbar, z. B. `tcp:1234, udp:5678` |
+
+Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App erkennt laufende Server eines Profils (TCP-Port offen bzw. UDP-Port belegt) und bietet sie zum Übernehmen an.
+
+## Desktop-App
+
+- **Tauri 2**, ein Fenster (420 × 600, mindestens 380 × 480) mit den Reitern „Hosten“ und „Mitspielen“ und Einstellungen.
+- **Befehle:** 18 Tauri-Befehle in `commands.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status` und `invite`.
+- **Typen:** `ts-rs` erzeugt beim `cargo test` die TypeScript-Typen nach `app/src/requests/generated/`.
+- **Infobereich:** Schließen versteckt das Fenster. Das Symbol zeigt grau (nichts aktiv), grün (hostet oder verbunden) oder orange (Passwort fehlt, Host weist ab). Beenden meldet bei Freunden und Hosts ab, höchstens 3 s.
+- **Einladung:** Text mit Link `gametunnel://join/<ID>` und der ID. Der Link öffnet die App mit ausgefülltem Dialog. Das Feld liest die ID aus jedem eingefügten Text.
+- **Oberfläche:** React + TypeScript, Zustand für den Zustand, Radix für Dialoge, Motion für Übergänge, Tailwind mit semantischen Tokens aus `tokens/tokens.css`, hell und dunkel nach System. Im Browser läuft sie mit Beispieldaten (`src/dev/fake-backend.ts`, nur beim Entwickeln).
+- **Sicherheit:** CSP ohne fremde Quellen, Fähigkeiten nur `core:default`. Zwischenablage und Ordner öffnen laufen über eigene Befehle in Rust.
+
+## Verteilung
+
+- Windows-Installer (NSIS, für den aktuellen Nutzer, ohne Admin-Rechte) und `gametunnel.exe` baut `.github/workflows/windows.yml`, sobald das Projekt auf GitHub liegt. Ablauf: [anleitungen/veroeffentlichen.md](anleitungen/veroeffentlichen.md).
+- Zuerst unsigniert (SmartScreen: „Weitere Informationen → Trotzdem ausführen“). Danach eine kostenlose Signatur über die SignPath Foundation oder den Microsoft Store.
+- Update-Funktion: Tauri-Updater mit GitHub Releases, eingerichtet sobald Repository und Signaturschlüssel stehen. Sie ist Pflicht, weil n0 auf den öffentlichen Relays nur die aktuelle iroh-Version zusichert.
+
+## Messwerte
+
+Gemessen 2026-12-20 auf einem Mac (M-Serie) an einem Heimanschluss in Deutschland. Was nur an Windows-PCs geht, steht in [anleitungen/pruefpunkte-windows.md](anleitungen/pruefpunkte-windows.md).
+
+- **Wegwechsel:** Automatischer Test mit lokalem Relay: Wechsel Relay → direkt nach 3 ms, eine TCP-Verbindung und ein UDP-Strom laufen durch, 0 % UDP-Verlust, längste TCP-Pause 12 ms. Echt über das Internet: Start über das Frankfurt-Relay, nach 0,1 s direkt.
+- **Relay-Antwortzeit** (TCP-Aufbau): Frankfurt 23 ms, US-Ost 109 ms, US-West 203 ms, Asien 204 ms. `euc1-1.relay.n0.iroh.link` ist Frankfurt.
+- **Über das Frankfurt-Relay:** UDP-Rundlauf Median 53 ms, 95 % unter 140 ms, kein Verlust. Durchsatz nur etwa 0,85 Mbit/s je Richtung; direkt ohne Grenze.
+- **Offen:** Satisfactory über `127.0.0.2:7777` unter Windows, `127.0.0.N` unter Windows, Wechsel direkt → Relay im laufenden Spiel, Anteil direkter Wege an echten, verschiedenen Anschlüssen.
