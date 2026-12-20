@@ -1,6 +1,6 @@
 # Aufbau
 
-So ist GameTunnel gebaut, Stand Version 0.1. Gründe stehen in [entscheidungen.md](entscheidungen.md), Anforderungen in [produkt.md](produkt.md#anforderungen), Belege im [Recherchebericht](<reports/Eigener Tunnel für Spielserver.md>).
+So ist GameTunnel gebaut, Stand Version 0.1.
 
 ## Schichten
 
@@ -74,7 +74,7 @@ ALPN `gametunnel/1`. Auf einer Verbindung:
 
   ```toml
   use_defaults = true            # öffentliche n0-Relays (USA, EU, Asien)
-  prefer_region = "eu-central"   # nur ein Hinweis, siehe Roadmap
+  prefer_region = "eu-central"   # nur ein Hinweis, iroh wählt nach Antwortzeit
 
   [[relay]]
   url = "https://relay.example.org"
@@ -123,13 +123,13 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 
 ## Verteilung
 
-- Windows-Installer (NSIS, für den aktuellen Nutzer, ohne Admin-Rechte) und `gametunnel.exe` baut `.github/workflows/windows.yml`, sobald das Projekt auf GitHub liegt. Ablauf: [anleitungen/veroeffentlichen.md](anleitungen/veroeffentlichen.md).
+- Windows-Installer (NSIS, für den aktuellen Nutzer, ohne Admin-Rechte) und `gametunnel.exe` baut `.github/workflows/windows.yml` bei jedem Push.
 - Zuerst unsigniert (SmartScreen: „Weitere Informationen → Trotzdem ausführen“). Danach eine kostenlose Signatur über die SignPath Foundation oder den Microsoft Store.
 - Update-Funktion: Tauri-Updater mit GitHub Releases, eingerichtet sobald Repository und Signaturschlüssel stehen. Sie ist Pflicht, weil n0 auf den öffentlichen Relays nur die aktuelle iroh-Version zusichert.
 
 ## Messwerte
 
-Gemessen 2026-12-20 auf einem Mac (M-Serie) an einem Heimanschluss in Deutschland. Was nur an Windows-PCs geht, steht in [anleitungen/pruefpunkte-windows.md](anleitungen/pruefpunkte-windows.md).
+Gemessen 2026-12-20 auf einem Mac (M-Serie) an einem Heimanschluss in Deutschland.
 
 - **Wegwechsel:** Automatischer Test mit lokalem Relay: Wechsel Relay → direkt nach 3 ms, eine TCP-Verbindung und ein UDP-Strom laufen durch, 0 % UDP-Verlust, längste TCP-Pause 12 ms. Echt über das Internet: Start über das Frankfurt-Relay, nach 0,1 s direkt.
 - **Relay-Antwortzeit** (TCP-Aufbau): Frankfurt 23 ms, US-Ost 109 ms, US-West 203 ms, Asien 204 ms. `euc1-1.relay.n0.iroh.link` ist Frankfurt.

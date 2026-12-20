@@ -73,7 +73,7 @@ pnpm --dir app tauri build --bundles nsis      # Windows-Installer
 cargo build --release -p gametunnel-cli        # Kommandozeile
 ```
 
-Prüfen: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`, `pnpm --dir app check`. Aufbau und Gründe stehen in [docs/architektur.md](docs/architektur.md) und [docs/entscheidungen.md](docs/entscheidungen.md).
+Prüfen: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`, `pnpm --dir app check`. Den Aufbau beschreibt [docs/architektur.md](docs/architektur.md).
 
 ## Lizenz
 

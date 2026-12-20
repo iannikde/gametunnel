@@ -6,11 +6,16 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Interne Dokumente und Arbeitsregeln, nur lokal
+AGENTS.md
+AGENTS.local.md
+CLAUDE.md
 CLAUDE.local.md
-.claude/settings.local.json
-.claude/*.local.*
-# Verweise in die Skill-Bibliothek (absolute Pfade), erzeugt von verlinken.py
-.claude/skills/
+docs/intern/
+.claude/
+.agents/
+.codex/
 
 # Build-Ausgaben
 target/
