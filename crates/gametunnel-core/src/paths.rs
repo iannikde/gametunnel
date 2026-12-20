@@ -96,8 +96,10 @@ pub struct PathSwitch {
 /// `on_switch` wird bei jedem neu ausgewählten Weg aufgerufen.
 pub async fn watch_path_switches(conn: Connection, mut on_switch: impl FnMut(PathSwitch)) {
     let start = Instant::now();
-    let mut last = current_path(&conn).map(|p| p.kind);
+    // Erst abonnieren, dann lesen: Ereignisse kommen erst ab dem Abonnieren,
+    // ein Wechsel dazwischen ginge sonst verloren.
     let mut events = conn.path_events();
+    let mut last = current_path(&conn).map(|p| p.kind);
     while let Some(event) = events.next().await {
         if let PathEvent::Selected { remote_addr, .. } = event {
             let to = PathKind::from(&remote_addr);

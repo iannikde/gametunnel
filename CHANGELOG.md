@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Die Anzeige des Wegs (direkt oder Relay) verpasst keinen Wechsel mehr, der genau beim Verbinden passiert
+
 ## 0.1.0 – 2026-12-20
 
 Erste Fassung.
