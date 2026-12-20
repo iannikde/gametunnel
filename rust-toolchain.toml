@@ -1,0 +1,5 @@
+# RustSec 2026-0620: Für die von spake2 verwendete Version ist Stable erforderlich.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
