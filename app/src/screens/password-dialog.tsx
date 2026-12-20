@@ -25,12 +25,16 @@ export function PasswordDialog({ hasPassword }: { hasPassword: boolean }) {
       open={open}
       onOpenChange={(next) => !next && closeDialog()}
       title={hasPassword ? "Passwort ändern" : "Passwort festlegen"}
-      description="Freunde brauchen es nur beim ersten Verbinden. Wer schon dabei ist, bleibt dabei."
+      description={
+        hasPassword
+          ? "Deine bisherigen Freunde behalten ihren Zugang. Neue Freunde brauchen das neue Passwort."
+          : "Deine Freunde brauchen dieses Passwort beim ersten Beitritt. Teile es getrennt von der Einladung."
+      }
     >
       <form className="flex flex-col gap-4" onSubmit={onSubmit}>
         <Field
-          label="Neues Passwort"
-          description="Am besten ein paar Wörter, z. B. „Gras-Tisch-42“."
+          label="GameTunnel-Passwort"
+          description="Nimm mehrere zufällige Wörter. Verwende dieses Passwort nur hier."
           error={formError}
           input={(wiring) => <PasswordInput {...wiring} autoComplete="new-password" required />}
         />

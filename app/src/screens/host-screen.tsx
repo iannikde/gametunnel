@@ -1,39 +1,155 @@
-// Reiter „Hosten“: an/aus, Passwort, Einladung, Server und Freunde.
-import { Check, Copy, KeyRound, Plus, Radar, Trash2, TriangleAlert, UserMinus } from "lucide-react";
+// Reiter „Hosten“: Vom Spiel zur Einladung, dann Server und Freunde verwalten.
+import { Check, Copy, Gamepad2, KeyRound, Play, Plus, Settings, Trash2, TriangleAlert, UserMinus } from "lucide-react";
 
+import type { HostStatus, NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
 import { useConfirm } from "../store/confirm-store";
-import { useHostStore } from "../store/host-store";
+import { hostStep, useHostStore } from "../store/host-store";
 import { Button } from "../ui/button";
 import { Code } from "../ui/code";
-import { EmptyState } from "../ui/empty-state";
+import { GameIcon } from "../ui/game-icon";
 import { Icon } from "../ui/icon";
 import { Item, ItemGroup } from "../ui/item";
-import { Appear } from "../ui/motion/appear";
 import { Swap } from "../ui/motion/swap";
 import { Notice } from "../ui/notice";
 import { Section } from "../ui/section";
 import { StatusDot, StatusText } from "../ui/status-text";
-import { Switch } from "../ui/switch";
 import { AddServerDialog } from "./add-server-dialog";
-import { formatPath, formatPorts, serverStatus, shortId } from "./format";
+import { formatPath, formatPorts, serverStatus } from "./format";
 import { PasswordDialog } from "./password-dialog";
+
+type AddServer = (server: NewServer, label: string) => void;
 
 export function HostScreen() {
   const status = useHostStore((s) => s.status);
-  const detected = useHostStore((s) => s.detected);
-  const inviteCopied = useHostStore((s) => s.inviteCopied);
-  const setEnabled = useHostStore((s) => s.setEnabled);
-  const openDialog = useHostStore((s) => s.openDialog);
   const addServer = useHostStore((s) => s.addServer);
-  const removeServer = useHostStore((s) => s.removeServer);
-  const removeFriend = useHostStore((s) => s.removeFriend);
-  const copyInvite = useHostStore((s) => s.copyInvite);
-  const profiles = useAppStore((s) => s.profiles);
   const confirm = useConfirm();
 
   if (!status) return null;
-  const detectedProfiles = profiles.filter((p) => detected.includes(p.id));
+
+  const onAdd: AddServer = (server, label) => {
+    void addServer(server, () =>
+      confirm({
+        title: "Server jetzt freigeben?",
+        description: `Du hostest bereits. Alle deine Freunde bekommen sofort Zugriff auf „${label}“.`,
+        confirmLabel: "Freigeben",
+      }),
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <HostGuide status={status} onAdd={onAdd} />
+      {status.servers.length > 0 && <Servers servers={status.servers} />}
+      {(status.has_password || status.friends.length > 0) && <Friends status={status} />}
+      {(status.servers.length > 0 || status.friends.length > 0) && <ConnectionDetails status={status} />}
+      <PasswordDialog hasPassword={status.has_password} />
+      <AddServerDialog onAdd={onAdd} />
+    </div>
+  );
+}
+
+function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) {
+  const detected = useHostStore((s) => s.detected);
+  const profiles = useAppStore((s) => s.profiles);
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const openDialog = useHostStore((s) => s.openDialog);
+  const setEnabled = useHostStore((s) => s.setEnabled);
+  const inviteCopied = useHostStore((s) => s.inviteCopied);
+  const copyInvite = useHostStore((s) => s.copyInvite);
+  const busy = useHostStore((s) => s.busy);
+
+  const step = hostStep(status);
+  const suggestion = step === "game" && detected.length === 1 ? profiles.find((p) => p.id === detected[0]) : undefined;
+  const offline = step === "invite" && status.servers.every((server) => server.status === "offline");
+  const chooseGame = () => openDialog("add-server");
+  const next = {
+    game: {
+      title: suggestion ? `${suggestion.name} erkannt` : detected.length > 1 ? "Mehrere Spiele erkannt" : "Was spielt ihr?",
+      hint: suggestion
+        ? "Ist das dein Spielserver? Übernimm ihn oder wähle ein anderes Spiel."
+        : "Wähle euer Spiel aus. Den Spielserver startest du selbst.",
+      label: suggestion ? "Server übernehmen" : "Spiel auswählen",
+      icon: Gamepad2,
+      run: suggestion ? () => onAdd({ profileId: suggestion.id }, suggestion.name) : chooseGame,
+    },
+    password: {
+      title: "Wer darf mitspielen?",
+      hint: "Lege ein gemeinsames Passwort fest, damit deine Freunde beitreten können.",
+      label: "Passwort festlegen",
+      icon: KeyRound,
+      run: () => openDialog("password"),
+    },
+    start: {
+      title: "Bereit zum Hosten",
+      hint: "Beim Start gibst du alle aufgeführten Server für deine Freunde frei.",
+      label: "Hosten starten",
+      icon: Play,
+      run: () => void setEnabled(true),
+    },
+    invite: {
+      title: "Hosten aktiv",
+      hint: inviteCopied
+        ? "Einladung kopiert. Füge sie in euren Chat ein und teile das Passwort getrennt."
+        : "Schick deinen Freunden die Einladung und teile das Passwort getrennt.",
+      label: inviteCopied ? "Kopiert" : "Einladung kopieren",
+      icon: inviteCopied ? Check : Copy,
+      run: () => void copyInvite(),
+    },
+    network: {
+      title: status.enabled ? "Hosten pausiert" : "Verbindung fehlt",
+      hint: status.target_ip_fixed
+        ? "Die gespeicherte Adresse ist gesperrt. Prüfe in den Einstellungen die Adresse deiner Spielserver."
+        : "Prüfe deine Netzwerkverbindung oder lege in den Einstellungen die Adresse des Spielservers fest.",
+      label: "Einstellungen öffnen",
+      icon: Settings,
+      run: () => setSettingsOpen(true),
+    },
+  }[step];
+
+  return (
+    <section className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-xl font-semibold">
+          {suggestion && <GameIcon profileId={suggestion.id} size={36} />}
+          {step === "invite" && <StatusDot tone="success" />}
+          {next.title}
+        </h2>
+        {status.enabled && (
+          <Button disabled={busy} onClick={() => void setEnabled(false)} aria-label="Hosten beenden">
+            Beenden
+          </Button>
+        )}
+      </div>
+      {status.enabled && (step === "game" || step === "password") && <StatusText tone="success">Hosten aktiv</StatusText>}
+      <p className="text-sm text-muted" role="status">
+        {next.hint}
+      </p>
+      <Button variant="action" disabled={busy} onClick={next.run}>
+        <Swap swapKey={step === "invite" && inviteCopied ? "copied" : "action"}>
+          <Icon icon={next.icon} size={16} />
+          {next.label}
+        </Swap>
+      </Button>
+      {suggestion && (
+        <Button variant="ghost" disabled={busy} onClick={chooseGame}>
+          Anderes Spiel wählen
+        </Button>
+      )}
+      {offline && (
+        <Notice tone="warning" icon={TriangleAlert}>
+          Noch kein Spielserver online. Du kannst schon einladen und den Server vor dem Spielen starten.
+        </Notice>
+      )}
+    </section>
+  );
+}
+
+function Servers({ servers }: Pick<HostStatus, "servers">) {
+  const openDialog = useHostStore((s) => s.openDialog);
+  const removeServer = useHostStore((s) => s.removeServer);
+  const busy = useHostStore((s) => s.busy);
+  const confirm = useConfirm();
 
   async function askRemoveServer(id: string, name: string) {
     const ok = await confirm({
@@ -44,6 +160,54 @@ export function HostScreen() {
     });
     if (ok) await removeServer(id);
   }
+
+  return (
+    <Section
+      title="Meine Server"
+      action={
+        <Button variant="ghost" disabled={busy} onClick={() => openDialog("add-server")}>
+          <Icon icon={Plus} size={16} />
+          Server hinzufügen
+        </Button>
+      }
+    >
+      <ItemGroup label="Meine Server">
+        {servers.map((server) => {
+          const state = serverStatus(server.status);
+          return (
+            <Item
+              key={server.id}
+              leading={<GameIcon profileId={server.profile_id} size={36} />}
+              title={server.name}
+              description={<StatusText tone={state.tone}>{server.status === "offline" ? "offline" : state.label}</StatusText>}
+              trailing={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`${server.name} entfernen`}
+                  onClick={() => void askRemoveServer(server.id, server.name)}
+                >
+                  <Icon icon={Trash2} />
+                </Button>
+              }
+            />
+          );
+        })}
+      </ItemGroup>
+      {servers.some((server) => server.profile_id === "valheim") && (
+        <Notice tone="warning" icon={TriangleAlert}>
+          Valheim funktioniert über GameTunnel nur ohne Crossplay. Mit Crossplay teilst du den Beitrittscode aus dem Spiel.
+        </Notice>
+      )}
+    </Section>
+  );
+}
+
+function Friends({ status }: { status: HostStatus }) {
+  const openDialog = useHostStore((s) => s.openDialog);
+  const removeFriend = useHostStore((s) => s.removeFriend);
+  const busy = useHostStore((s) => s.busy);
+  const confirm = useConfirm();
 
   async function askRemoveFriend(id: string, name: string) {
     const ok = await confirm({
@@ -57,143 +221,70 @@ export function HostScreen() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <ItemGroup label="Hosten">
-          <Item
-            title="Hosten"
-            description={
-              !status.enabled ? "Aus – niemand kann sich verbinden" : status.target_ip ? "Freunde können sich verbinden" : "Pausiert"
-            }
-            trailing={<Switch checked={status.enabled} onCheckedChange={(on) => void setEnabled(on)} label="Hosten" />}
-          />
-          <Item
-            title="Passwort"
-            description={status.has_password ? "Festgelegt" : "Noch keins festgelegt"}
-            trailing={
-              <Button onClick={() => openDialog("password")}>
-                <Icon icon={KeyRound} size={16} />
-                {status.has_password ? "Ändern" : "Festlegen"}
-              </Button>
-            }
-          />
-          <Item
-            title="Deine ID"
-            description={<Code>{shortId(status.host_id)}</Code>}
-            trailing={
-              <Button onClick={() => void copyInvite()} aria-label={inviteCopied ? "Einladung kopiert" : "Einladung kopieren"}>
-                <Swap swapKey={inviteCopied ? "kopiert" : "kopieren"}>
-                  <Icon icon={inviteCopied ? Check : Copy} size={16} />
-                  {inviteCopied ? "Kopiert" : "Einladung kopieren"}
-                </Swap>
-              </Button>
-            }
-          />
-        </ItemGroup>
-        <Appear show={(status.enabled || status.target_ip_fixed) && !status.target_ip}>
-          <Notice tone="warning" icon={TriangleAlert}>
-            {status.target_ip_fixed
-              ? "Die gespeicherte Adresse ist gesperrt. Wähle in den Einstellungen die LAN-Adresse des Spielservers."
-              : "GameTunnel findet keine LAN-Adresse. Prüfe deine Netzwerkverbindung oder lege in den Einstellungen die Adresse des Spielservers fest."}
-          </Notice>
-        </Appear>
-        <Appear show={status.enabled && !status.has_password}>
-          <Notice tone="warning" icon={TriangleAlert}>
-            Ohne Passwort kann niemand Neues beitreten.
-          </Notice>
-        </Appear>
-        <p className="px-1 text-xs text-muted">Die Einladung enthält Link und ID. Das Passwort sagst du deinen Freunden getrennt.</p>
-      </div>
-
-      <Section
-        title="Server"
-        action={
-          <Button variant="action" onClick={() => openDialog("add-server")}>
-            <Icon icon={Plus} size={16} />
-            Server
+    <Section
+      title="Freunde"
+      action={
+        status.has_password && (
+          <Button variant="ghost" disabled={busy} onClick={() => openDialog("password")}>
+            <Icon icon={KeyRound} size={16} />
+            Passwort ändern
           </Button>
-        }
-      >
-        {detectedProfiles.map((profile) => (
-          <Notice
-            key={profile.id}
-            icon={Radar}
-            action={
-              <Button onClick={() => void addServer({ profileId: profile.id })} className="-my-1">
-                Übernehmen
-              </Button>
-            }
-          >
-            {profile.name} läuft auf diesem PC.
-          </Notice>
-        ))}
-        {status.servers.length === 0 ? (
-          <EmptyState title="Noch kein Server">Wähle ein Spiel aus der Liste. Die Ports kennt GameTunnel.</EmptyState>
-        ) : (
-          <ItemGroup label="Server">
-            {status.servers.map((server) => {
-              const state = serverStatus(server.status);
-              return (
-                <Item
-                  key={server.id}
-                  leading={<StatusDot tone={state.tone} />}
-                  title={server.name}
-                  description={`${state.label} · ${formatPorts(server.ports)}`}
-                  trailing={
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`${server.name} entfernen`}
-                      onClick={() => void askRemoveServer(server.id, server.name)}
-                    >
-                      <Icon icon={Trash2} />
-                    </Button>
-                  }
-                />
-              );
-            })}
-          </ItemGroup>
-        )}
+        )
+      }
+    >
+      {status.friends.length === 0 ? (
+        <p className="text-sm text-muted">Hier siehst du, wer deiner Einladung folgt.</p>
+      ) : (
+        <ItemGroup label="Freunde">
+          {status.friends.map((friend) => (
+            <Item
+              key={friend.id}
+              title={friend.name}
+              description={<StatusText tone={friend.online ? "success" : "muted"}>{friend.online ? "online" : "offline"}</StatusText>}
+              trailing={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`${friend.name} entfernen`}
+                  onClick={() => void askRemoveFriend(friend.id, friend.name)}
+                >
+                  <Icon icon={UserMinus} />
+                </Button>
+              }
+            />
+          ))}
+        </ItemGroup>
+      )}
+    </Section>
+  );
+}
+
+function ConnectionDetails({ status }: { status: HostStatus }) {
+  return (
+    <details className="text-sm text-muted">
+      <summary className="py-2">Verbindungsdetails</summary>
+      <div className="flex flex-col gap-2 wrap-anywhere">
+        <p>
+          Deine ID <Code>{status.host_id}</Code>
+        </p>
         {status.target_ip && (
-          <p className="px-1 text-xs text-muted">
-            GameTunnel erreicht die Server über <Code className="text-xs">{status.target_ip}</Code>
-            {status.target_ip_fixed ? " (fest eingestellt)." : " (dieser PC)."}
+          <p>
+            Serveradresse <Code>{status.target_ip}</Code> {status.target_ip_fixed ? "(fest eingestellt)" : "(dieser PC)"}
           </p>
         )}
-      </Section>
-
-      <Section title="Freunde">
-        {status.friends.length === 0 ? (
-          <EmptyState title="Noch niemand dabei">Schick deinen Freunden die Einladung und sag ihnen das Passwort.</EmptyState>
-        ) : (
-          <ItemGroup label="Freunde">
-            {status.friends.map((friend) => (
-              <Item
-                key={friend.id}
-                title={friend.name}
-                description={
-                  <StatusText tone={friend.online ? "success" : "muted"}>
-                    {friend.online ? ["online", formatPath(friend.path)].filter(Boolean).join(" · ") : "offline"}
-                  </StatusText>
-                }
-                trailing={
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`${friend.name} entfernen`}
-                    onClick={() => void askRemoveFriend(friend.id, friend.name)}
-                  >
-                    <Icon icon={UserMinus} />
-                  </Button>
-                }
-              />
-            ))}
-          </ItemGroup>
+        {status.servers.map((server) => (
+          <p key={server.id}>
+            {server.name} · <Code>{formatPorts(server.ports)}</Code>
+          </p>
+        ))}
+        {status.friends.map((friend) =>
+          friend.online && friend.path ? (
+            <p key={friend.id}>
+              {friend.name} · {formatPath(friend.path)}
+            </p>
+          ) : null,
         )}
-      </Section>
-
-      <PasswordDialog hasPassword={status.has_password} />
-      <AddServerDialog />
-    </div>
+      </div>
+    </details>
   );
 }

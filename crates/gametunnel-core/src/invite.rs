@@ -21,10 +21,10 @@ pub fn invite_link(id: &EndpointId) -> String {
 /// Text zum Einfügen in einen Chat.
 pub fn invite_text(host_name: &str, id: &EndpointId) -> String {
     format!(
-        "{host_name} lädt dich zu GameTunnel ein.\n\
-         Link: {link}\n\
-         Oder in GameTunnel unter „Mitspielen“ diese ID eingeben: {id}\n\
-         Das Passwort bekommst du von {host_name}.",
+        "{host_name} lädt dich zum Spielen ein.\n\
+         {link}\n\
+         Öffne den Link oder füge diese Nachricht in GameTunnel unter „Mitspielen“ ein. \
+         Das Passwort bekommst du separat.",
         link = invite_link(id),
     )
 }
@@ -66,6 +66,10 @@ mod tests {
     fn reads_whole_invite_text() {
         let id = id();
         assert_eq!(parse_host_id(&invite_text("Alex", &id)), Some(id));
+        let legacy = format!(
+            "Alex lädt dich zu GameTunnel ein.\nLink: gametunnel://join/{id}\nOder in GameTunnel unter „Mitspielen“ diese ID eingeben: {id}"
+        );
+        assert_eq!(parse_host_id(&legacy), Some(id));
     }
 
     #[test]
@@ -79,7 +83,7 @@ mod tests {
     fn invite_never_contains_more_than_the_id() {
         let id = id();
         let text = invite_text("Alex", &id);
-        assert!(text.contains(&id.to_string()));
+        assert_eq!(text.matches(&id.to_string()).count(), 1);
         assert!(!text.to_lowercase().contains("passwort:"));
     }
 }

@@ -97,7 +97,7 @@ pub fn builtin_profiles() -> Vec<GameProfile> {
                 PortSpec::tcp(7777),
                 PortSpec::tcp(8888),
             ],
-            "Server-Manager → Server hinzufügen. Nicht über „Spiel beitreten“.",
+            "Server-Manager → Server hinzufügen. Adresse und Port getrennt einfügen.",
         ),
         profile(
             "minecraft",
@@ -109,25 +109,25 @@ pub fn builtin_profiles() -> Vec<GameProfile> {
             "valheim",
             "Valheim",
             vec![PortSpec::udp(2456), PortSpec::udp(2457)],
-            "Spiel starten → Beitreten → IP hinzufügen.",
+            "Steam: Spiel beitreten → Server hinzufügen. Bei Crossplay den Beitrittscode aus Valheim nutzen.",
         ),
         profile(
             "factorio",
             "Factorio",
             vec![PortSpec::udp(34197)],
-            "Mehrspieler → Über Adresse verbinden.",
+            "Mehrspieler → Mit Adresse verbinden.",
         ),
         profile(
             "terraria",
             "Terraria",
             vec![PortSpec::tcp(7777)],
-            "Mehrspieler → Über IP beitreten.",
+            "Mehrspieler → Beitreten → Server hinzufügen. Adresse und Port getrennt einfügen.",
         ),
         profile(
             "zomboid",
             "Project Zomboid",
             vec![PortSpec::udp(16261), PortSpec::udp(16262)],
-            "Beitreten → Server hinzufügen, IP und Port eintragen.",
+            "Beitreten → Favoriten → Server hinzufügen. IP und Port getrennt einfügen.",
         ),
     ]
 }

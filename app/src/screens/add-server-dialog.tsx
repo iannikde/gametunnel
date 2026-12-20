@@ -2,21 +2,22 @@
 import { ChevronRight, TriangleAlert } from "lucide-react";
 import type { FormEvent } from "react";
 
+import type { NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
 import { useHostStore } from "../store/host-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
+import { GameIcon } from "../ui/game-icon";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { ItemGroup, PressableItem } from "../ui/item";
 import { Dialog, DialogActions } from "../ui/motion/dialog";
 import { Notice } from "../ui/notice";
 import { StatusText } from "../ui/status-text";
-import { formatPorts } from "./format";
 
 const CUSTOM = "custom";
 
-export function AddServerDialog() {
+export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: string) => void }) {
   const open = useHostStore((s) => s.dialog === "add-server");
   const step = useHostStore((s) => s.addStep);
   const detected = useHostStore((s) => s.detected);
@@ -25,17 +26,13 @@ export function AddServerDialog() {
   const busy = useHostStore((s) => s.busy);
   const closeDialog = useHostStore((s) => s.closeDialog);
   const setAddStep = useHostStore((s) => s.setAddStep);
-  const addServer = useHostStore((s) => s.addServer);
   const profiles = useAppStore((s) => s.profiles);
 
   function onSubmitCustom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    void addServer({
-      profileId: CUSTOM,
-      name: String(form.get("name") ?? "").trim() || undefined,
-      ports: String(form.get("ports") ?? ""),
-    });
+    const name = String(form.get("name") ?? "").trim();
+    onAdd({ profileId: CUSTOM, name: name || undefined, ports: String(form.get("ports") ?? "") }, name || "Eigener Server");
   }
 
   const onOpenChange = (next: boolean) => !next && closeDialog();
@@ -45,7 +42,10 @@ export function AddServerDialog() {
     return (
       <Dialog open={open} onOpenChange={onOpenChange} title="Eigener Server" description="Für Spiele, die nicht in der Liste stehen.">
         <form className="flex flex-col gap-4" onSubmit={onSubmitCustom}>
-          <Field label="Name" input={(wiring) => <Input {...wiring} name="name" placeholder="Mein Server" autoComplete="off" />} />
+          <Field
+            label="Name"
+            input={(wiring) => <Input {...wiring} name="name" placeholder="Mein Server" maxLength={32} autoComplete="off" />}
+          />
           <Field
             label="Ports"
             description="Wie in der Anleitung des Spiels, z. B. tcp:25565 oder udp:2456-2457. Mehrere mit Komma."
@@ -66,7 +66,12 @@ export function AddServerDialog() {
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Server hinzufügen" description="Welches Spiel läuft auf deinem Server?">
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Spiel auswählen"
+      description="GameTunnel übernimmt die Standardeinstellungen für dein Spiel."
+    >
       {formError && (
         <Notice tone="danger" icon={TriangleAlert}>
           {formError}
@@ -78,17 +83,20 @@ export function AddServerDialog() {
           return (
             <PressableItem
               key={profile.id}
+              leading={<GameIcon profileId={profile.id} size={36} />}
               title={profile.name}
-              description={added ? "schon hinzugefügt" : formatPorts(profile.ports)}
+              description={added ? "Bereits hinzugefügt" : profile.id === "valheim" ? "Nur ohne Crossplay" : undefined}
               disabled={added || busy}
-              onPress={() => void addServer({ profileId: profile.id })}
-              trailing={detected.includes(profile.id) ? <StatusText tone="success">läuft</StatusText> : undefined}
+              onPress={() => onAdd({ profileId: profile.id }, profile.name)}
+              trailing={!added && detected.includes(profile.id) ? <StatusText tone="success">erkannt</StatusText> : undefined}
             />
           );
         })}
         <PressableItem
           title="Eigener Server"
-          description="Ports selbst angeben"
+          leading={<GameIcon profileId={CUSTOM} size={36} />}
+          description="Andere Spiele oder eigene Ports"
+          disabled={busy}
           onPress={() => setAddStep("custom")}
           trailing={<Icon icon={ChevronRight} className="text-muted" />}
         />

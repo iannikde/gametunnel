@@ -18,6 +18,15 @@ import {
 export type HostDialog = "password" | "add-server" | null;
 export type AddStep = "pick" | "custom";
 
+/** Den nächsten Schritt immer aus dem bestätigten Zustand des Dienstes ableiten. */
+export function hostStep(status: HostStatus) {
+  if (!status.target_ip && (status.enabled || status.target_ip_fixed)) return "network";
+  if (status.servers.length === 0) return "game";
+  if (!status.has_password) return "password";
+  if (!status.target_ip) return "network";
+  return status.enabled ? "invite" : "start";
+}
+
 interface HostState {
   status: HostStatus | null;
   /** Profil-IDs von Servern, die laufen, aber noch nicht eingetragen sind. */
@@ -34,7 +43,7 @@ interface HostState {
   closeDialog: () => void;
   setAddStep: (step: AddStep) => void;
   savePassword: (password: string) => Promise<boolean>;
-  addServer: (server: NewServer) => Promise<boolean>;
+  addServer: (server: NewServer, confirmSharing?: () => Promise<boolean>) => Promise<boolean>;
   removeServer: (id: string) => Promise<boolean>;
   removeFriend: (id: string) => Promise<boolean>;
   detect: () => Promise<boolean>;
@@ -42,11 +51,22 @@ interface HostState {
   dismissError: () => void;
 }
 
-const INVITE_COPIED_MS = 1500;
+const INVITE_COPIED_MS = 3000;
 
 export const useHostStore = create<HostState>()((set, get) => {
   let started = false;
+  let detection = 0;
   let inviteTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Ein Vorschlag vom bisherigen Server-PC gilt am neuen Ziel nicht. */
+  function applyStatus(status: HostStatus) {
+    if (get().status?.target_ip === status.target_ip) {
+      set({ status });
+      return;
+    }
+    set({ status, detected: [] });
+    void get().detect();
+  }
 
   /** Führt einen Befehl aus und legt einen Fehler in `error`. */
   async function run(action: () => Promise<[unknown, { message: string } | null]>) {
@@ -55,11 +75,17 @@ export const useHostStore = create<HostState>()((set, get) => {
     return !error;
   }
 
-  /** Wie `run`, aber für Formulare: Fehler in `formError`, Dialog zu bei Erfolg. */
+  /** Eine erkannte Auswahl kann auch direkt im Reiter erfolgen. Dort Fehler sichtbar melden. */
   async function submit(action: () => Promise<[unknown, { message: string } | null]>) {
-    set({ busy: true, formError: null });
+    if (get().busy) return false;
+    const dialog = get().dialog;
+    set({ busy: true, formError: null, error: null });
     const [, error] = await action();
-    set({ busy: false, formError: error?.message ?? null, dialog: error ? get().dialog : null });
+    if (dialog && get().dialog === dialog) {
+      set({ busy: false, formError: error?.message ?? null, dialog: error ? dialog : null });
+    } else {
+      set({ busy: false, error: error?.message ?? null });
+    }
     return !error;
   }
 
@@ -76,14 +102,22 @@ export const useHostStore = create<HostState>()((set, get) => {
     start: async () => {
       if (started) return true;
       started = true;
-      await onHostStatus((status) => set({ status }));
+      await onHostStatus(applyStatus);
       const [status, error] = await getHostStatus();
-      set(status ? { status } : { error: error.message });
-      void get().detect();
+      if (get().status) return true;
+      if (status) applyStatus(status);
+      else set({ error: error.message });
       return status !== null;
     },
 
-    setEnabled: (enabled) => run(() => setHostingEnabled(enabled)),
+    setEnabled: async (enabled) => {
+      const { status, busy } = get();
+      if (busy || (enabled && (!status || hostStep(status) !== "start"))) return false;
+      set({ busy: true, inviteCopied: false });
+      const ok = await run(() => setHostingEnabled(enabled));
+      set({ busy: false });
+      return ok;
+    },
 
     openDialog: (dialog) => {
       set({ dialog, addStep: "pick", formError: null });
@@ -96,7 +130,10 @@ export const useHostStore = create<HostState>()((set, get) => {
 
     savePassword: (password) => submit(() => setHostPassword(password)),
 
-    addServer: async (server) => {
+    addServer: async (server, confirmSharing) => {
+      if (get().busy) return false;
+      // Bei aktivem Hosten würde der Dienst den Server sofort für alle Freunde freigeben.
+      if (get().status?.enabled && !(await confirmSharing?.())) return false;
       const ok = await submit(() => addServer(server));
       if (ok) void get().detect();
       return ok;
@@ -111,12 +148,16 @@ export const useHostStore = create<HostState>()((set, get) => {
     removeFriend: (id) => run(() => removeFriend(id)),
 
     detect: async () => {
+      const current = ++detection;
       const [detected] = await detectServers();
-      if (detected) set({ detected });
+      if (current !== detection) return false;
+      set({ detected: detected ?? [] });
       return detected !== null;
     },
 
     copyInvite: async () => {
+      const { status, busy } = get();
+      if (busy || !status || hostStep(status) !== "invite") return false;
       const ok = await run(copyInvite);
       if (ok) {
         clearTimeout(inviteTimer);
