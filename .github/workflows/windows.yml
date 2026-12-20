@@ -1,5 +1,6 @@
-# Prüft und baut GameTunnel auf Windows: Tests, Installer (NSIS) und Kommandozeile.
-# Die fertigen Dateien liegen danach als Artefakt am Lauf. Veröffentlichen geschieht von Hand.
+# Prüft und baut GameTunnel auf Windows: Tests, Installer (EXE und MSI) und Kommandozeile.
+# Bei jedem Lauf liegen die Dateien als Artefakt am Lauf. Ein Tag v* (z. B. v0.1.0) legt
+# zusätzlich ein Release auf GitHub an, mit dem Abschnitt aus CHANGELOG.md als Text.
 name: Windows
 
 on:
@@ -57,16 +58,71 @@ jobs:
       - name: Oberfläche prüfen
         run: pnpm --dir app check
 
-      - name: Installer bauen
-        run: pnpm --dir app tauri build --bundles nsis
+      - name: Installer bauen (EXE und MSI)
+        run: pnpm --dir app tauri build --bundles nsis,msi
 
       - name: Kommandozeile bauen
         run: cargo build --release -p gametunnel-cli
 
+      - name: Dateien zum Herunterladen sammeln
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          mkdir release
+          cp target/release/bundle/nsis/*.exe target/release/bundle/msi/*.msi release/
+          cp target/release/gametunnel.exe "release/gametunnel-cli_${version}_x64.exe"
+          ls -l release
+
       - uses: actions/upload-artifact@v7
         with:
           name: gametunnel-windows
-          path: |
-            target/release/bundle/nsis/*.exe
-            target/release/gametunnel.exe
+          path: release/
           if-no-files-found: error
+
+  release:
+    # Nur bei einem Tag v*. Eigener Job, damit nur dieser Schritt Schreibrechte hat.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: gametunnel-windows
+          path: release
+
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME passt nicht zur Version $cargo_version in Cargo.toml"
+            exit 1
+          fi
+
+          awk -v v="$version" '
+            /^## / { if (found) exit; found = index($0, "## " v " ") == 1 || $0 == "## " v; next }
+            found
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::In CHANGELOG.md fehlt der Abschnitt „## $version“"
+            exit 1
+          fi
+
+          cat >> notes.md <<EOF
+
+          ### Herunterladen
+
+          - **GameTunnel_${version}_x64-setup.exe**: Installer für Windows 10 und 11, für die meisten die richtige Wahl. Braucht keine Admin-Rechte.
+          - **GameTunnel_${version}_x64_en-US.msi**: dasselbe als MSI-Paket, etwa zum Verteilen. Installiert für alle Nutzer des PCs und braucht Admin-Rechte.
+          - **gametunnel-cli_${version}_x64.exe**: nur die Kommandozeile, ohne Fenster.
+
+          Windows warnt beim ersten Start, weil die Dateien noch nicht signiert sind: **Weitere Informationen → Trotzdem ausführen**.
+          EOF
+
+          gh release create "$GITHUB_REF_NAME" release/* --title "GameTunnel $version" --notes-file notes.md --verify-tag

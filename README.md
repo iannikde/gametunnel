@@ -6,9 +6,11 @@ Du hostest Satisfactory, Minecraft oder ein anderes Spiel auf deinem PC. Deine F
 
 ## Installieren
 
-Den Installer `GameTunnel_<Version>_x64-setup.exe` von der Seite **Releases** dieses Projekts laden und starten. Admin-Rechte braucht er nicht.
+Auf der Seite [**Releases**](https://github.com/iannikde/gametunnel/releases/latest) die Datei `GameTunnel_<Version>_x64-setup.exe` laden und starten. Admin-Rechte braucht sie nicht.
 
-Windows warnt beim ersten Start, weil der Installer noch nicht signiert ist: **Weitere Informationen → Trotzdem ausführen**.
+Daneben liegen ein MSI-Paket (`.msi`, installiert für alle Nutzer des PCs und braucht Admin-Rechte) und die reine Kommandozeile (`gametunnel-cli_<Version>_x64.exe`).
+
+Windows warnt beim ersten Start, weil die Dateien noch nicht signiert sind: **Weitere Informationen → Trotzdem ausführen**.
 
 ## Server teilen (Host)
 

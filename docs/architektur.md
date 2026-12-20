@@ -123,7 +123,8 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 
 ## Verteilung
 
-- Windows-Installer (NSIS, für den aktuellen Nutzer, ohne Admin-Rechte) und `gametunnel.exe` baut `.github/workflows/windows.yml` bei jedem Push.
+- `.github/workflows/windows.yml` baut bei jedem Push den Installer als EXE (NSIS, für den aktuellen Nutzer, ohne Admin-Rechte), als MSI (WiX, für alle Nutzer, mit Admin-Rechten) und die Kommandozeile `gametunnel-cli_<Version>_x64.exe`.
+- Ein Tag `v<Version>` legt ein Release mit diesen drei Dateien an. Der Text kommt aus dem passenden Abschnitt in `CHANGELOG.md`; passt der Tag nicht zur Version in `Cargo.toml`, bricht der Lauf ab. Nur dieser Schritt hat Schreibrechte.
 - Zuerst unsigniert (SmartScreen: „Weitere Informationen → Trotzdem ausführen“). Danach eine kostenlose Signatur über die SignPath Foundation oder den Microsoft Store.
 - Update-Funktion: Tauri-Updater mit GitHub Releases, eingerichtet sobald Repository und Signaturschlüssel stehen. Sie ist Pflicht, weil n0 auf den öffentlichen Relays nur die aktuelle iroh-Version zusichert.
 
