@@ -67,6 +67,14 @@ Beim ersten Öffnen fragt GameTunnel, ob es ein eigenes lokales HTTPS-Zertifikat
 
 Am besten funktionieren Spiele mit einer HTML-Startseite unter `/`, relativen URLs und WebSockets am selben Port. Feste Verweise auf `http://localhost:…` zeigen beim Freund auf dessen PC. Nutze dafür relative Pfade und für WebSockets den Host der aktuellen Seite mit `wss:`. Das Spiel selbst muss den Mehrspielermodus bereitstellen.
 
+### Zu zweit ausprobieren mit Sternenjagd
+
+Im Ordner [scripts/sternenjagd](scripts/sternenjagd) liegt ein kleines Spiel für zwei Personen. Nur der Host braucht Node.js ab Version 22. Starte im Projektordner einmalig `cd scripts/sternenjagd` und `npm ci`. Im Spielordner startet dann `npm run dev` den Server.
+
+Öffne [das Spiel auf deinem PC](http://127.0.0.1:5173/) in **einem Tab** und teile diese Adresse über GameTunnel wie oben beschrieben. Dein Freund öffnet die Einladung. Jeder Tab belegt einen Platz. Mit einem zweiten Tab kannst du auch allein den Beitritt testen.
+
+Fliege mit **WASD** oder den **Pfeiltasten** und drücke die **Leertaste** für einen kurzen Schub. Sobald beide da sind, beginnt die Runde bei 0:0. Wer zuerst sieben Sterne sammelt, gewinnt. Zum Beenden entferne die Freigabe und drücke im Terminal **Strg+C**.
+
 ## Häufige Fragen
 
 **Müssen alle dieselbe GameTunnel-Version haben?** Für normale Spielserver könnt ihr mit 0.1.0, 0.2.0 und 0.3.0 in beiden Rollen zusammenspielen. Browser-Spiele benötigen auf beiden Seiten mindestens 0.3.0. Für die Sicherheitskorrekturen empfehlen wir allen die aktuelle Version. Die Spielversionen selbst müssen zueinander passen.

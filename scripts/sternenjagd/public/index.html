@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#070a1b">
+    <title>Sternenjagd · GameTunnel</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ffcb43' d='M12 0l4 8h8l-6 6 1 9-7-4-7 4 1-9-6-6h8z'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/game.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 aria-label="Sternenjagd"><canvas id="logo" width="370" height="56" aria-hidden="true"></canvas></h1>
+        <div class="tools">
+          <div class="connection" title="Laufzeit zum Spielserver und zurück">
+            <svg viewBox="0 0 20 18" fill="currentColor" aria-hidden="true"><path d="M1 12h3v5H1zm5-4h3v9H6zm5-4h3v13h-3zm5-4h3v17h-3z"/></svg>
+            <span id="ping">Verbinde…</span>
+          </div>
+          <button id="sound" type="button" aria-label="Ton" aria-pressed="true" title="Ton ausschalten">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 9h4l5-4v14l-5-4H3z"/>
+              <path class="waves" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+              <path class="muted" d="m16 10 5 5m0-5-5 5"/>
+            </svg>
+          </button>
+          <button id="expand" type="button" aria-label="Vollbild" aria-pressed="false" title="Vollbild">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path class="expand" d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>
+              <path class="shrink" d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="console" aria-label="Spiel">
+        <div class="scores">
+          <div class="pilot cyan">
+            <canvas width="48" height="48" id="pilot0" aria-hidden="true"></canvas>
+            <span>Spieler 1</span><strong id="me0" hidden>Du</strong>
+            <output id="score0" aria-label="Sterne von Spieler 1">0</output>
+          </div>
+          <div class="goal"><canvas width="30" height="30" id="goal" aria-hidden="true"></canvas>7 Sterne<span> zum Sieg</span></div>
+          <div class="pilot coral">
+            <canvas width="48" height="48" id="pilot1" aria-hidden="true"></canvas>
+            <span>Spieler 2</span><strong id="me1" hidden>Du</strong>
+            <output id="score1" aria-label="Sterne von Spieler 2">0</output>
+          </div>
+        </div>
+
+        <div class="arena">
+          <canvas id="space" width="960" height="504" role="img"
+            aria-label="Sammle mit deinem Schiff die goldenen Sterne. Fliege um die Asteroiden herum."
+            aria-describedby="controls">Zum Spielen brauchst du einen Browser mit Canvas.</canvas>
+          <div class="message" id="message" role="status" aria-atomic="true">
+            <div class="notice">
+              <div id="heading">Verbindung wird aufgebaut…</div>
+              <p id="detail" hidden></p>
+              <button type="button" id="again" hidden>Revanche</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer id="controls">
+        <div class="keys">
+          <span class="keyboard">
+            <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
+            <span class="or">oder</span>
+            <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd>
+          </span>
+          <span class="touch">Zum Steuern ziehen</span>
+          <span class="keyboard">Steuern</span>
+        </div>
+        <button id="boost" type="button" title="Kurzer Schub in Flugrichtung">
+          <kbd class="keyboard">Leertaste</kbd>
+          <svg viewBox="0 0 16 20" fill="currentColor" aria-hidden="true"><path d="M8 1h7L9 8h6L4 20l2-9H1z"/></svg>
+          Boost
+          <meter id="power" min="0" max="2" value="2" aria-label="Boost-Ladung"></meter>
+        </button>
+      </footer>
+      <noscript>Bitte aktiviere JavaScript, um Sternenjagd zu spielen.</noscript>
+    </main>
+  </body>
+</html>

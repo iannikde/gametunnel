@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Mit dem Beispielspiel [Sternenjagd](scripts/sternenjagd) könnt ihr Browser-Einladungen und den gemeinsamen Spielstand zu zweit ausprobieren. Nur der Host startet den Spielserver.
+
 ## 0.3.0 – 2026-12-22
 
 Spiele jetzt Browser-Spiele mit Freunden. Starte dein Spiel lokal und wähle unter „Hosten“ die Option „Browser-Spiel hinzufügen“. Über die drei Punkte neben einem verbundenen Freund kannst du ihn einladen.
