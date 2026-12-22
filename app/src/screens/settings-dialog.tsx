@@ -16,6 +16,7 @@ import { Input } from "../ui/input";
 import { Dialog, DialogActions, DialogClose } from "../ui/motion/dialog";
 import { Switch } from "../ui/switch";
 import { HttpsSettings } from "./browser-play";
+import { RelaySettings } from "./relay-settings";
 import { UpdateSettings } from "./update-notice";
 
 export function SettingsDialog() {
@@ -74,6 +75,7 @@ export function SettingsDialog() {
       <div className="flex flex-col gap-3 border-t border-border pt-4 text-sm">
         <UpdateSettings version={info?.version} />
         <PreferenceSwitch label="Versionen anderer anzeigen" store={useDisplayStore} />
+        <RelaySettings />
         <div className="flex items-center justify-between gap-3">
           <p className="text-muted">Relays und Einstellungsdateien</p>
           <Button onClick={() => void openConfigDir()}>

@@ -124,6 +124,14 @@ Das Spiel muss schon lokalen Mehrspielerbetrieb mit einem zweiten Controller unt
 
 Die Ausschnitte bleiben auch in Menüs und Zwischensequenzen an derselben Stelle. Bei einer Größenänderung stoppt die Übertragung. Beende die Runde und richte die Ausschnitte neu ein. Die Vorschau des ganzen Fensters bleibt auf deinem PC.
 
+## Eigenes Relay verbinden (optional)
+
+Spielt ihr **direkt**, braucht ihr dafür keinen Server. Nur wenn die Verbindung über ein Relay läuft und das Bild stockt, kann ein eigener Server in eurer Nähe helfen. Die öffentlichen [iroh-Relays haben variable Durchsatzgrenzen](https://docs.iroh.computer/relays/rate-limiting).
+
+1. Eine Person richtet ein [iroh-Relay](https://docs.iroh.computer/iroh-services/relays/self-hosted) mit öffentlichem Hostnamen und gültigem HTTPS-Zertifikat ein. Wer einen Server mietet, bezahlt ihn beim Anbieter. Beschränkt den Zugang über die [Freigabeliste des Relays](https://github.com/n0-computer/iroh/blob/main/iroh-relay/README.md) auf eure vollständigen GameTunnel-IDs aus den Einstellungen.
+2. Unter **Einstellungen → Eigenes Relay verbinden** auf beiden PCs denselben Hostnamen eingeben und **Verbinden** wählen. Eine Adresse wie `relay.example.org` genügt. Die Anmeldeseite des Anbieters, Zugangsdaten und TURN-Server eignen sich dafür nicht.
+3. **Trennen** stellt die bisherige Relay-Auswahl wieder her. Ein gemieteter Server läuft beim Anbieter weiter. Auch bei Ausfall fällt GameTunnel auf die bisherige Auswahl zurück. Die gespeicherte Adresse kannst du erneut verbinden oder entfernen.
+
 ## Häufige Fragen
 
 **Müssen alle dieselbe GameTunnel-Version haben?** Für normale Spielserver könnt ihr mit 0.1.0, 0.2.0 und 0.3.0 in beiden Rollen zusammenspielen. Browser-Spiele benötigen auf beiden Seiten mindestens 0.3.0. Für die Sicherheitskorrekturen empfehlen wir allen die aktuelle Version. Die Spielversionen selbst müssen zueinander passen.

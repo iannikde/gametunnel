@@ -68,6 +68,13 @@ pub struct EndpointOptions {
 
 /// Baut den Endpoint mit n0-Adresssuche und den gewählten Relays.
 pub async fn bind_endpoint(options: EndpointOptions) -> Result<Endpoint, BindError> {
+    bind_with_dns(options, None).await
+}
+
+pub(crate) async fn bind_with_dns(
+    options: EndpointOptions,
+    resolver: Option<iroh::dns::DnsResolver>,
+) -> Result<Endpoint, BindError> {
     let alpns = if options.accept {
         vec![ALPN.to_vec()]
     } else {
@@ -81,6 +88,9 @@ pub async fn bind_endpoint(options: EndpointOptions) -> Result<Endpoint, BindErr
         // Anforderung 2: keine Portfreigabe am Router, auch kein UPnP/NAT-PMP/PCP.
         // Das `portmapper`-Feature ist zusätzlich beim Bauen abgeschaltet.
         .portmapper_config(PortmapperConfig::Disabled);
+    if let Some(resolver) = resolver {
+        builder = builder.dns_resolver(resolver);
+    }
     if options.relay_only {
         builder = builder.clear_ip_transports();
     }

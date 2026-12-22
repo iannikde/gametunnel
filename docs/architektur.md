@@ -112,6 +112,10 @@ Der Browser bekommt JPEG-Einzelbilder über einen WebSocket und liefert die Bele
 
 ## Wege und Relays
 
+Das optionale eigene Heimat-Relay aus der App steht getrennt in `own-relay.toml`. Für diese Auswahl akzeptiert die App nur öffentliche HTTPS-Ziele ohne Pfad oder Zugangsdaten. Ein DNS-Filter prüft auch künftige Auflösungen. Ein kurzlebiger iroh-Endpoint mit derselben ID testet die Freigabe. Erst nach erfolgreicher Verbindung am regulären Endpoint wird gespeichert. Die Verbindung des PCs zum eigenen Relay sagt noch nichts über den tatsächlichen Weg zu einem bestimmten Freund aus.
+
+Fällt das eigene Relay aus, kehrt die App zur jeweils aktuellen Basisliste zurück. Die gespeicherte Auswahl lässt sich erneut verbinden und wird beim nächsten Programmstart geprüft. Eine absichtlich leere Basisliste deaktiviert die Auswahl.
+
 - iroh hält direkte Wege (IPv6, IPv4 per Hole Punching) und Relay-Wege in einer Verbindung und wechselt, ohne dass die QUIC-Verbindung abreißt.
 - UPnP, NAT-PMP und PCP sind aus (iroh ohne `portmapper`).
 - `relays.toml` im Konfigurationsordner, wird zur Laufzeit neu gelesen:

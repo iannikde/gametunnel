@@ -133,6 +133,7 @@ export function fakePlatform(): Platform {
   };
   let experimental = false;
   let showPeerVersions = false;
+  let relay: string | null = null;
   let pongEnabled = false;
   let localHttps: HttpsStatus = "missing";
   // ?driver=missing zeigt im Browser die Einrichtung ohne einen echten Download.
@@ -169,6 +170,15 @@ export function fakePlatform(): Platform {
 
   const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => info,
+    relay_status: () => ({ url: relay, connected: !!relay }),
+    relay_connect: ({ url }) => {
+      relay = new URL(String(url).includes("://") ? String(url) : "https://" + String(url)).href;
+      return { url: relay, connected: true };
+    },
+    relay_disconnect: () => {
+      relay = null;
+      return { url: null, connected: false };
+    },
     show_peer_versions: () => showPeerVersions,
     set_show_peer_versions: ({ enabled }) => {
       showPeerVersions = enabled === true;

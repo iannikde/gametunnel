@@ -9,6 +9,7 @@ mod chat;
 mod commands;
 mod couch;
 mod factorio;
+mod relay;
 mod state;
 mod tray;
 mod updates;
@@ -87,6 +88,9 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         commands::app_info,
         commands::show_peer_versions,
         commands::set_show_peer_versions,
+        relay::relay_status,
+        relay::relay_connect,
+        relay::relay_disconnect,
         updates::updates_enabled,
         updates::experimental_updates,
         updates::set_experimental_updates,

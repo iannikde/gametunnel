@@ -2,21 +2,16 @@
 //! `relays.toml` zur Laufzeit. Oberfläche und Kommandozeile starten diese.
 
 use std::fs::{File, TryLockError};
-use std::time::{Duration, SystemTime};
 
 use iroh::{Endpoint, EndpointId};
 use thiserror::Error;
-use tokio::task::JoinHandle;
-use tracing::{info, warn};
 
 use crate::chat::Chat;
 use crate::config::{ConfigDir, ConfigError, create_config_dir};
-use crate::endpoint::{EndpointOptions, bind_endpoint, load_or_create_secret_key};
+use crate::endpoint::{EndpointOptions, bind_with_dns, load_or_create_secret_key};
 use crate::friend::{FriendError, FriendService};
 use crate::host::{HostError, HostService};
-use crate::relays::{self, RelaySettings, RelaysError};
-
-const RELAYS_CHECK_EVERY: Duration = Duration::from_secs(5);
+use crate::relays::{RelayControl, RelayDns, RelayError, RelaySettings, RelaysError};
 
 #[derive(Debug, Error)]
 pub enum StartError {
@@ -45,7 +40,7 @@ pub struct GameTunnel {
     pub chat: Chat,
     pub friend: FriendService,
     pub dir: ConfigDir,
-    relays_task: JoinHandle<()>,
+    relays: RelayControl,
     /// Hält die Sperre, solange die App läuft.
     _lock: Option<File>,
 }
@@ -74,12 +69,16 @@ impl GameTunnel {
         let lock = lock_instance(&dir)?;
         let secret_key = load_or_create_secret_key(&dir.key()).map_err(StartError::Key)?;
         let relay_settings = RelaySettings::load_or_create(&dir.relays())?;
-        let endpoint = bind_endpoint(EndpointOptions {
-            secret_key,
-            relay_mode: relay_settings.relay_mode()?,
-            accept: true,
-            relay_only,
-        })
+        let dns = RelayDns::default();
+        let endpoint = bind_with_dns(
+            EndpointOptions {
+                secret_key,
+                relay_mode: relay_settings.relay_mode()?,
+                accept: true,
+                relay_only,
+            },
+            Some(dns.resolver()),
+        )
         .await
         .map_err(|e| StartError::Bind(e.to_string()))?;
         let chat = Chat::new(dir.clone(), desktop);
@@ -89,6 +88,7 @@ impl GameTunnel {
             relay_settings,
             desktop && cfg!(windows),
             chat,
+            Some(dns),
         )?;
         app._lock = Some(lock);
         Ok(app)
@@ -111,7 +111,7 @@ impl GameTunnel {
         web_supported: bool,
     ) -> Result<Self, StartError> {
         let chat = Chat::new(dir.clone(), false);
-        Self::configured(endpoint, dir, relay_settings, web_supported, chat)
+        Self::configured(endpoint, dir, relay_settings, web_supported, chat, None)
     }
 
     /// Desktop-Funktionen mit einem lokalen Test-Endpoint ohne Internet prüfen.
@@ -122,7 +122,7 @@ impl GameTunnel {
         web_supported: bool,
     ) -> Result<Self, StartError> {
         let chat = Chat::for_test_endpoint(dir.clone());
-        Self::configured(endpoint, dir, relay_settings, web_supported, chat)
+        Self::configured(endpoint, dir, relay_settings, web_supported, chat, None)
     }
 
     fn configured(
@@ -131,10 +131,12 @@ impl GameTunnel {
         relay_settings: RelaySettings,
         web_supported: bool,
         chat: Chat,
+        dns: Option<RelayDns>,
     ) -> Result<Self, StartError> {
         // Erst alle fehleranfälligen Lesevorgänge abschließen. Nach dem Start
         // der Host-Aufgaben darf kein Fehler einen unsichtbaren Host hinterlassen.
         let friend_config = dir.load_friend().map_err(FriendError::from)?;
+        let relay_urls = relay_settings.urls()?;
         let host = HostService::start_with_chat(endpoint.clone(), dir.clone(), chat.clone())?;
         let friend = FriendService::from_config(
             endpoint.clone(),
@@ -143,14 +145,14 @@ impl GameTunnel {
             web_supported,
             chat.clone(),
         );
-        let relays_task = tokio::spawn(watch_relays(endpoint.clone(), dir.clone(), relay_settings));
+        let relays = RelayControl::start(endpoint.clone(), dir.clone(), relay_urls, dns);
         Ok(Self {
             endpoint,
             host,
             chat,
             friend,
             dir,
-            relays_task,
+            relays,
             _lock: None,
         })
     }
@@ -159,9 +161,22 @@ impl GameTunnel {
         self.endpoint.id()
     }
 
+    /// Die eigene Auswahl und ihre tatsächliche Verbindung auf diesem Rechner.
+    pub fn relay_status(&self) -> (Option<String>, bool) {
+        self.relays.status(&self.endpoint)
+    }
+
+    pub async fn connect_relay(&self, url: &str) -> Result<(), RelayError> {
+        self.relays.connect(url).await
+    }
+
+    pub async fn disconnect_relay(&self) -> Result<(), RelayError> {
+        self.relays.disconnect().await
+    }
+
     /// Trennt alle Verbindungen und schließt den Endpoint.
     pub async fn shutdown(&self) {
-        self.relays_task.abort();
+        self.relays.stop();
         self.host.shutdown();
         self.friend.shutdown();
         self.endpoint.close().await;
@@ -185,40 +200,10 @@ fn lock_instance(dir: &ConfigDir) -> Result<File, StartError> {
     }
 }
 
-/// Liest `relays.toml` neu, sobald sich die Datei ändert.
-async fn watch_relays(endpoint: Endpoint, dir: ConfigDir, mut current: RelaySettings) {
-    let path = dir.relays();
-    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut last: Option<SystemTime> = modified(&path);
-    loop {
-        tokio::time::sleep(RELAYS_CHECK_EVERY).await;
-        let now = modified(&path);
-        if now == last {
-            continue;
-        }
-        last = now;
-        let next = match std::fs::read_to_string(&path)
-            .map_err(RelaysError::from)
-            .and_then(|t| RelaySettings::parse(&t))
-        {
-            Ok(next) => next,
-            Err(e) => {
-                warn!("relays.toml nicht übernommen: {e}");
-                continue;
-            }
-        };
-        match relays::apply(&endpoint, &current, &next).await {
-            Ok(()) => {
-                info!("relays.toml neu geladen");
-                current = next;
-            }
-            Err(e) => warn!("relays.toml nicht übernommen: {e}"),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[tokio::test]

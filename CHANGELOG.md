@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Über **Einstellungen → Eigenes Relay verbinden** kannst du ein eingerichtetes iroh-Relay angeben und jederzeit wieder trennen. Die App prüft die Verbindung, bevor sie die Adresse speichert. Die kostenlose Grundeinstellung bleibt erhalten.
+
 - Unter **Einstellungen → Versionen anderer anzeigen** kannst du die GameTunnel-Version verbundener Freunde und Hosts einblenden. Bei älteren Apps ohne Versionsangabe bleibt der gewohnte Status stehen.
 
 ## 0.3.1-experimental.2 – Vorabversion

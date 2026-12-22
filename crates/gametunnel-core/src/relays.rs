@@ -1,7 +1,13 @@
 //! Relay-Liste aus `relays.toml` und Messung der Antwortzeiten.
 //!
 //! Die Datei liegt im Konfigurationsordner und lässt sich nach der
-//! Installation ändern. Nur kostenlose Relays eintragen (Anforderung 5).
+//! Installation ändern. Eine eigene Auswahl bleibt davon getrennt.
+
+mod address;
+pub(crate) use address::RelayDns;
+mod own;
+pub(crate) use own::RelayControl;
+pub use own::RelayError;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -142,15 +148,20 @@ pub async fn apply(
 ) -> Result<(), RelaysError> {
     let before = old.urls()?;
     let after = new.urls()?;
-    for url in before.difference(&after) {
-        endpoint.remove_relay(url).await;
-    }
-    for url in after.difference(&before) {
+    replace(endpoint, &before, &after).await;
+    Ok(())
+}
+
+async fn replace(endpoint: &Endpoint, before: &BTreeSet<RelayUrl>, after: &BTreeSet<RelayUrl>) {
+    // Beim Wechsel immer zuerst den neuen Weg verfügbar machen.
+    for url in after.difference(before) {
         endpoint
             .insert_relay(url.clone(), Arc::new(RelayConfig::from(url.clone())))
             .await;
     }
-    Ok(())
+    for url in before.difference(after) {
+        endpoint.remove_relay(url).await;
+    }
 }
 
 /// Antwortzeit eines Relays (TCP-Verbindungsaufbau zu Port 443, bester von drei).
