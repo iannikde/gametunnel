@@ -117,10 +117,10 @@ export function fakePlatform(): Platform {
   const info: AppInfo = { version: "0.3.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
   // Das Beispielangebot erscheint erst nach Aktivierung. Die Vorschau lädt nichts herunter.
   const update: UpdateInfo = {
-    version: "0.3.1-experimental.1",
+    version: "0.3.1-experimental.2",
     experimental: true,
     major: false,
-    notes: "In dieser Testversion kannst du den direkten Chat und Couch-Koop ausprobieren.",
+    notes: "Der Chat speichert Nachrichten automatisch verschlüsselt. Den Controller-Treiber kannst du direkt in GameTunnel einrichten.",
   };
   let experimental = false;
   let pongEnabled = false;
