@@ -9,15 +9,12 @@ import { Input } from "../ui/input";
 
 interface PasswordInputProps extends FieldWiring {
   autoComplete: "new-password" | "current-password";
-  name?: "password" | "repeat";
   autoFocus?: boolean;
-  pattern?: string;
-  title?: string;
   disabled?: boolean;
   required?: boolean;
 }
 
-export function PasswordInput({ id, name = "password", ...props }: PasswordInputProps) {
+export function PasswordInput({ id, ...props }: PasswordInputProps) {
   const visible = usePasswordStore((s) => s.visibleId === id);
   const toggle = usePasswordStore((s) => s.toggle);
   const hide = usePasswordStore((s) => s.hide);
@@ -41,7 +38,7 @@ export function PasswordInput({ id, name = "password", ...props }: PasswordInput
       <Input
         {...props}
         id={id}
-        name={name}
+        name="password"
         type={visible ? "text" : "password"}
         spellCheck={false}
         autoCapitalize="none"

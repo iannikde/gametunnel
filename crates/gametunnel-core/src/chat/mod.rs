@@ -1,8 +1,9 @@
 //! Optionaler Direktchat für angemeldete Freunde. Der Steuerkanal trägt nur
 //! die Aushandlung, der separate Nachrichtenkanal hat keine Relay-Transporte.
 
+mod cipher;
+mod device;
 mod history;
-mod password;
 mod transport;
 
 use std::collections::HashMap;
@@ -12,9 +13,8 @@ use std::time::Duration;
 use iroh::{EndpointId, endpoint::Connection};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::{Notify, RwLock, broadcast, mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-use zeroize::Zeroizing;
 
 use crate::config::ConfigDir;
 use crate::paths::watch_path_switches;
@@ -33,15 +33,6 @@ pub enum ChatStatus {
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ChatProtection {
-    Plain,
-    Locked,
-    Unlocked,
-}
-
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: String,
@@ -55,7 +46,6 @@ pub struct ChatMessage {
 #[derive(Clone, Serialize)]
 pub struct ChatView {
     pub status: ChatStatus,
-    pub protection: ChatProtection,
     pub messages: Vec<ChatMessage>,
 }
 
@@ -69,24 +59,12 @@ pub struct ChatChanged {
 
 #[derive(Debug, Error)]
 pub enum ChatError {
-    #[error("Entsperre deine Chats, um Nachrichten zu schreiben und zu empfangen.")]
-    Locked,
-    #[error("Die andere Person hat ihre Chats gesperrt. Sende die Nachricht später erneut.")]
+    #[error("Die andere Person kann gerade keine Chats empfangen.")]
     PeerLocked,
-    #[error("Wähle für den Chat ein Passwort mit 12 bis 256 Zeichen.")]
-    PasswordLength,
-    #[error("Das Passwort ist falsch oder die lokale Schutzdatei ist beschädigt.")]
-    WrongPassword,
     #[error(
-        "Die Schutzdatei fehlt. Stelle den vollständigen Ordner chats aus deiner Sicherung wieder her."
+        "Der lokale Chat-Schlüssel ist nicht verfügbar. Prüfe dein Benutzerkonto und den Schlüsselspeicher."
     )]
-    MissingHeader,
-    #[error("Deine Chats sind bereits mit einem Passwort geschützt.")]
-    AlreadyProtected,
-    #[error(
-        "Die Umstellung ist unvollständig. Dateien können noch lesbar sein. Prüfe den Speicherplatz und entsperre erneut."
-    )]
-    Migration,
+    DeviceKey,
     #[error("Schreibe 1 bis 1.000 Zeichen ohne Steuerzeichen.")]
     Invalid,
     #[error("Zum Schreiben braucht ihr beide eine direkte Verbindung und eine Version mit Chat.")]
@@ -149,17 +127,23 @@ type Peers = HashMap<usize, Peer>;
 pub struct Chat {
     pub(crate) enabled: bool,
     history: History,
-    delivery: Arc<RwLock<()>>,
     peers: Arc<Mutex<Peers>>,
     events: broadcast::Sender<ChatChanged>,
 }
 
 impl Chat {
     pub(crate) fn new(dir: ConfigDir, enabled: bool) -> Self {
+        Self::with_history(enabled, History::new(dir, false))
+    }
+
+    pub(crate) fn for_test_endpoint(dir: ConfigDir) -> Self {
+        Self::with_history(true, History::new(dir, true))
+    }
+
+    fn with_history(enabled: bool, history: History) -> Self {
         Self {
             enabled,
-            history: History::new(dir),
-            delivery: Arc::default(),
+            history,
             peers: Arc::default(),
             events: broadcast::channel(128).0,
         }
@@ -196,24 +180,9 @@ impl Chat {
             self.notify(id, false);
         }
         Ok(ChatView {
-            protection: saved.protection,
             status: self.status(id),
-            messages: saved.messages,
+            messages: saved,
         })
-    }
-
-    pub async fn protect(&self, id: EndpointId, password: String) -> Result<ChatView, ChatError> {
-        self.edit(id, Edit::Protect(Zeroizing::new(password))).await
-    }
-
-    pub async fn unlock(&self, id: EndpointId, password: String) -> Result<ChatView, ChatError> {
-        self.edit(id, Edit::Unlock(Zeroizing::new(password))).await
-    }
-
-    pub async fn lock(&self, id: EndpointId) -> Result<ChatView, ChatError> {
-        // Erst nach der letzten ausstehenden Zustellung den Schlüssel verwerfen.
-        let _guard = self.delivery.write().await;
-        self.edit(id, Edit::Lock).await
     }
 
     pub async fn view(&self, id: EndpointId) -> Result<ChatView, ChatError> {
@@ -238,16 +207,15 @@ impl Chat {
 
     pub async fn send(&self, id: EndpointId, text: String) -> Result<ChatView, ChatError> {
         let text = clean(&text)?.to_owned();
-        let _guard = self.delivery.read().await;
-        if self.view(id).await?.protection == ChatProtection::Locked {
-            return Err(ChatError::Locked);
-        }
         let out = self
             .peers()
             .values()
             .find(|p| p.conn.remote_id() == id && p.status() == ChatStatus::Direct)
             .map(|p| p.out.clone())
             .ok_or(ChatError::Unavailable)?;
+        // Vor dem ersten Senden sicherstellen, dass der eigene Verlauf
+        // verschlüsselt gespeichert werden kann.
+        self.history.apply(id, Edit::Prepare).await?;
         let (reply, rx) = oneshot::channel();
         out.try_send(Outgoing { text, reply })
             .map_err(|e| match e {
@@ -259,9 +227,8 @@ impl Chat {
             .map_err(|_| ChatError::Unconfirmed)?
             .map_err(|_| ChatError::Unconfirmed)??;
         Ok(ChatView {
-            protection: saved.protection,
             status: self.status(id),
-            messages: saved.messages,
+            messages: saved,
         })
     }
 

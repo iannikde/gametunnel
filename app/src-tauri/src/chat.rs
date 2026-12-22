@@ -13,9 +13,7 @@ use crate::state::AppState;
 impl From<ChatError> for CommandError {
     fn from(error: ChatError) -> Self {
         match error {
-            ChatError::Invalid | ChatError::Unavailable | ChatError::PasswordLength => {
-                Self::invalid(error.to_string())
-            }
+            ChatError::Invalid | ChatError::Unavailable => Self::invalid(error.to_string()),
             _ => Self::failed(error.to_string()),
         }
     }
@@ -66,32 +64,6 @@ pub fn forward_changes(app: &AppHandle, chat: &Chat) {
 pub async fn chat_status(state: State<'_, AppState>, id: String) -> Result<ChatView, CommandError> {
     let (chat, id) = contact(&state, &id)?;
     Ok(chat.view(id).await?)
-}
-
-#[tauri::command]
-pub async fn chat_protect(
-    state: State<'_, AppState>,
-    id: String,
-    password: String,
-) -> Result<ChatView, CommandError> {
-    let (chat, id) = contact(&state, &id)?;
-    Ok(chat.protect(id, password).await?)
-}
-
-#[tauri::command]
-pub async fn chat_unlock(
-    state: State<'_, AppState>,
-    id: String,
-    password: String,
-) -> Result<ChatView, CommandError> {
-    let (chat, id) = contact(&state, &id)?;
-    Ok(chat.unlock(id, password).await?)
-}
-
-#[tauri::command]
-pub async fn chat_lock(state: State<'_, AppState>, id: String) -> Result<ChatView, CommandError> {
-    let (chat, id) = contact(&state, &id)?;
-    Ok(chat.lock(id).await?)
 }
 
 #[tauri::command]

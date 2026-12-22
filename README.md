@@ -87,15 +87,11 @@ Fliege mit **WASD** oder den **Pfeiltasten** und drücke die **Leertaste** für 
 
 Klicke neben einem Freund oder Host auf die Sprechblase. Beide brauchen eine App mit Chat. Ihr könnt schreiben, solange beide online sind und sich direkt erreichen. Bei einer reinen Relay-Verbindung bleibt der Chat gesperrt. Auch bei einer direkten Spielverbindung können Router oder Firewalls den zusätzlichen UDP-Weg blockieren. Es gibt keinen Nachrichtendienst und keine Zustellung an abwesende Personen.
 
-Die Übertragung ist Ende-zu-Ende verschlüsselt. Jede Seite speichert bis zu 200 Nachrichten pro Kontakt unter `chats/<ID>.txt` im GameTunnel-Konfigurationsordner. Über **Bearbeiten** löschst du einzelne Nachrichten oder den Verlauf auf deinem Gerät, auch offline. Wenn du den letzten Eintrag der Person aus beiden Reitern entfernst, löscht die App den lokalen Verlauf ebenfalls. Die Kopie deines Freundes und vorhandene Backups bleiben erhalten.
+Die Übertragung ist Ende-zu-Ende verschlüsselt. GameTunnel speichert auf diesem PC bis zu 200 Nachrichten pro Kontakt automatisch verschlüsselt. Du brauchst kein Chat-Passwort. Damit beide Kopien so geschützt sind, verwendet auf beiden PCs mindestens 0.3.1-experimental.2.
 
-### Lokalen Verlauf mit Passwort schützen
+Der Schlüssel gehört zu deinem Windows-Benutzerkonto. Wer dein angemeldetes Konto nutzen kann, kann auch deinen Chat in GameTunnel öffnen. Wenn der Schlüssel fehlt, klappt die Zustellung nicht. Die Dateien unter `chats/<ID>.gtchat` allein reichen zur Wiederherstellung auf einem neuen PC nicht aus. Die Kontakt-ID im Dateinamen bleibt sichtbar. Alte `.txt`-Verläufe aus der ersten Vorabversion bleiben unverändert und werden nicht eingelesen.
 
-Ohne Passwort stehen die Nachrichten auf diesem PC im Klartext. Öffne eine Unterhaltung, wähle **Alle Chats schützen** und gib zweimal ein eigenes Passwort mit mindestens zwölf Zeichen ein. **Alle verschlüsseln** schützt sämtliche bisherigen und neuen Unterhaltungen auf diesem PC. Dein Freund kann auf seinem Gerät ein anderes Passwort wählen.
-
-- Bewahre das Passwort im Passwortmanager auf. Es lässt sich aktuell weder ändern noch wiederherstellen. Der Schutz lässt sich nach dem Einschalten nicht abschalten. Sichere immer den ganzen Ordner `chats` einschließlich der Datei `protection`. Die Dateinamen mit den Kontakt-IDs bleiben sichtbar.
-- **Alle Chats sperren** oder das vollständige Beenden von GameTunnel sperrt den Verlauf. Ein Schließen in den Infobereich lässt ihn entsperrt. Zum Entsperren genügt das Passwort in einer beliebigen Unterhaltung.
-- Während der Sperre kannst du keine Nachrichten senden oder empfangen. Versucht dein Freund zu schreiben, erfährt er, dass er die Nachricht später noch einmal senden muss. Die Spielverbindung läuft weiter.
+Über **Bearbeiten** löschst du einzelne Nachrichten oder den Verlauf auf deinem Gerät, auch offline. Wenn du den letzten Eintrag der Person aus beiden Reitern entfernst, löscht die App den lokalen Verlauf ebenfalls. Die Kopie deines Freundes und vorhandene Backups bleiben erhalten.
 
 ## Couch-Koop (experimentell)
 

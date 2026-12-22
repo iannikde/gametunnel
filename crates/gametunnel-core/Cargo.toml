@@ -35,6 +35,12 @@ tracing = "0.1.45"
 ts-rs = { version = "12.0.1", optional = true }
 zeroize = "1.9.2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
 [features]
 # TypeScript-Typen für die Oberfläche (`app/src/requests/generated`), erzeugt beim Testen.
 ts = ["dep:ts-rs"]

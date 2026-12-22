@@ -82,12 +82,13 @@ impl GameTunnel {
         })
         .await
         .map_err(|e| StartError::Bind(e.to_string()))?;
+        let chat = Chat::new(dir.clone(), desktop);
         let mut app = Self::configured(
             endpoint,
             dir,
             relay_settings,
             desktop && cfg!(windows),
-            desktop,
+            chat,
         )?;
         app._lock = Some(lock);
         Ok(app)
@@ -109,7 +110,8 @@ impl GameTunnel {
         relay_settings: RelaySettings,
         web_supported: bool,
     ) -> Result<Self, StartError> {
-        Self::configured(endpoint, dir, relay_settings, web_supported, false)
+        let chat = Chat::new(dir.clone(), false);
+        Self::configured(endpoint, dir, relay_settings, web_supported, chat)
     }
 
     /// Desktop-Funktionen mit einem lokalen Test-Endpoint ohne Internet prüfen.
@@ -119,7 +121,8 @@ impl GameTunnel {
         relay_settings: RelaySettings,
         web_supported: bool,
     ) -> Result<Self, StartError> {
-        Self::configured(endpoint, dir, relay_settings, web_supported, true)
+        let chat = Chat::for_test_endpoint(dir.clone());
+        Self::configured(endpoint, dir, relay_settings, web_supported, chat)
     }
 
     fn configured(
@@ -127,12 +130,11 @@ impl GameTunnel {
         dir: ConfigDir,
         relay_settings: RelaySettings,
         web_supported: bool,
-        chat_enabled: bool,
+        chat: Chat,
     ) -> Result<Self, StartError> {
         // Erst alle fehleranfälligen Lesevorgänge abschließen. Nach dem Start
         // der Host-Aufgaben darf kein Fehler einen unsichtbaren Host hinterlassen.
         let friend_config = dir.load_friend().map_err(FriendError::from)?;
-        let chat = Chat::new(dir.clone(), chat_enabled);
         let host = HostService::start_with_chat(endpoint.clone(), dir.clone(), chat.clone())?;
         let friend = FriendService::from_config(
             endpoint.clone(),

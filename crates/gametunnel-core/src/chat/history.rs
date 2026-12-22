@@ -1,5 +1,5 @@
-//! Eine UTF-8-Textdatei pro Gegenstelle. Auf Wunsch verschlüsselt ein eigenes
-//! Passwort alle lokalen Verläufe. Alte Nachrichten verlassen diesen PC nie.
+//! Eine verschlüsselte Textdatei je Kontakt. Nur der aktuelle Benutzer
+//! kann den zufälligen lokalen Schlüssel über den Systemspeicher laden.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,34 +10,29 @@ use iroh::EndpointId;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::password::{self, Key};
-use super::{ChatError, ChatMessage, ChatProtection, clean};
+use super::{ChatError, ChatMessage, cipher::Key, clean, device};
 use crate::config::{ConfigDir, create_config_dir};
 
 const MAX_MESSAGES: usize = 200;
 const MAX_BYTES: usize = 1_200_000;
-// Base64, Versionskennung, Nonce und Authentifizierungstag.
 const MAX_FILE: usize = MAX_BYTES * 4 / 3 + 128;
-const HEADER: &str = "protection";
-const PENDING: &str = "protection.pending";
+const MAX_KEY: usize = 16 * 1024;
+const KEY_FILE: &str = "device.key";
 
 #[derive(Clone)]
 pub(super) struct History(Arc<Mutex<Files>>);
 
 struct Files {
     dir: PathBuf,
-    protected: bool,
-    checked: bool,
-    key: Option<Key>,
+    temporary: bool,
+    key: Option<(Vec<u8>, Key)>,
 }
 
-pub(super) struct Saved {
-    pub messages: Vec<ChatMessage>,
-    pub protection: ChatProtection,
-}
+pub(super) type Saved = Vec<ChatMessage>;
 
 pub(super) enum Edit {
     Read,
+    Prepare,
     Append {
         text: String,
         mine: bool,
@@ -46,17 +41,13 @@ pub(super) enum Edit {
     Delete(String),
     Clear,
     Forget,
-    Protect(Zeroizing<String>),
-    Unlock(Zeroizing<String>),
-    Lock,
 }
 
 impl History {
-    pub fn new(dir: ConfigDir) -> Self {
+    pub fn new(dir: ConfigDir, temporary: bool) -> Self {
         Self(Arc::new(Mutex::new(Files {
             dir: dir.path().join("chats"),
-            protected: false,
-            checked: false,
+            temporary,
             key: None,
         })))
     }
@@ -64,8 +55,6 @@ impl History {
     pub async fn apply(&self, id: EndpointId, edit: Edit) -> Result<Saved, ChatError> {
         let files = self.0.clone();
         tokio::task::spawn_blocking(move || {
-            // Entsperren, Umstellung, Schreiben und Löschen teilen dieselbe
-            // Sperre. Nur der blockierende Arbeitsthread berührt die Platte.
             files
                 .lock()
                 .map_err(|_| ChatError::Storage)?
@@ -78,60 +67,67 @@ impl History {
 
 impl Files {
     fn path(&self, id: EndpointId) -> PathBuf {
-        self.dir.join(format!("{id}.txt"))
+        // Eigener Dateityp. Frühere .txt-Dateien bleiben unberührt.
+        self.dir.join(format!("{id}.gtchat"))
     }
 
-    fn protection(&self) -> ChatProtection {
-        if self.key.is_some() {
-            ChatProtection::Unlocked
-        } else if self.protected {
-            ChatProtection::Locked
+    fn key(&mut self) -> Result<&Key, ChatError> {
+        let path = self.dir.join(KEY_FILE);
+        let blob = read_bytes(&path, MAX_KEY).map_err(|_| ChatError::DeviceKey)?;
+        if let Some((cached, _)) = &self.key {
+            if blob.as_deref() != Some(cached) {
+                return Err(ChatError::DeviceKey);
+            }
         } else {
-            ChatProtection::Plain
+            let item = match blob {
+                Some(blob) => {
+                    let secret = device::unwrap(&blob, self.temporary)?;
+                    (blob.to_vec(), Key::from_secret(&secret))
+                }
+                None => self.create_key(&path)?,
+            };
+            self.key = Some(item);
         }
+        self.key
+            .as_ref()
+            .map(|(_, key)| key)
+            .ok_or(ChatError::DeviceKey)
+    }
+
+    fn create_key(&self, path: &Path) -> Result<(Vec<u8>, Key), ChatError> {
+        create_config_dir(&self.dir)?;
+        // Bei verlorenem Schlüssel niemals einen vorhandenen Verlauf überschreiben.
+        for entry in std::fs::read_dir(&self.dir)? {
+            if entry?.path().extension().is_some_and(|ext| ext == "gtchat") {
+                return Err(ChatError::DeviceKey);
+            }
+        }
+        let mut secret = Zeroizing::new([0; 32]);
+        getrandom::fill(secret.as_mut()).map_err(|_| ChatError::DeviceKey)?;
+        let blob = device::wrap(&secret, self.temporary)?;
+        if let Err(error) = write(path, &blob, true) {
+            // Nach einem Fehler beim Verzeichnis-Sync könnte die Referenz bereits
+            // veröffentlicht sein. Nur ungenutzte Schlüsselbundeinträge aufräumen.
+            if let Ok(saved) = read_bytes(path, MAX_KEY)
+                && saved.as_deref() != Some(&blob)
+            {
+                let _ = device::remove(&blob, self.temporary);
+            }
+            return Err(error);
+        }
+        Ok((blob, Key::from_secret(&secret)))
     }
 
     fn apply(&mut self, id: EndpointId, edit: Edit) -> Result<Saved, ChatError> {
-        let path = self.path(id);
-        if matches!(edit, Edit::Lock) {
-            self.key = None;
-        }
-        // Fehlt die Datei während der Sitzung, nie auf Klartext zurückfallen.
-        if !self.protected {
-            self.protected =
-                self.dir.join(HEADER).try_exists()? || self.dir.join(PENDING).try_exists()?;
-            if !self.checked && !self.protected && self.dir.try_exists()? {
-                // Auch nach einer unvollständigen Wiederherstellung aus einem
-                // Backup dürfen neue Nachrichten nicht im Klartext landen.
-                for (_, file) in self.chat_files()? {
-                    if password::file_is_encrypted(&file)? {
-                        self.protected = true;
-                        break;
-                    }
-                }
-            }
-            self.checked = true;
-        }
         let messages = match edit {
-            Edit::Protect(password) => {
-                self.protect(&password)?;
-                self.read(id)?
-            }
-            Edit::Unlock(password) => {
-                self.unlock(&password)?;
-                self.read(id)?
-            }
-            Edit::Lock if !self.protected => return Err(ChatError::Unavailable),
-            Edit::Lock => Vec::new(),
-            Edit::Forget => {
-                remove(&path)?;
+            Edit::Read => self.read(id)?,
+            Edit::Prepare => {
+                self.key()?;
+                self.read(id)?;
                 Vec::new()
             }
-            Edit::Read if self.protection() == ChatProtection::Locked => Vec::new(),
-            _ if self.protection() == ChatProtection::Locked => return Err(ChatError::Locked),
-            Edit::Read => self.read(id)?,
-            Edit::Clear => {
-                remove(&path)?;
+            Edit::Forget | Edit::Clear => {
+                remove(&self.path(id))?;
                 Vec::new()
             }
             Edit::Delete(msg_id) => {
@@ -167,24 +163,17 @@ impl Files {
                 messages
             }
         };
-        Ok(Saved {
-            messages,
-            protection: self.protection(),
-        })
+        Ok(messages)
     }
 
-    fn read(&self, id: EndpointId) -> Result<Vec<ChatMessage>, ChatError> {
+    fn read(&mut self, id: EndpointId) -> Result<Vec<ChatMessage>, ChatError> {
         let Some(data) = read_bytes(&self.path(id), MAX_FILE)? else {
             return Ok(Vec::new());
         };
-        if let Some(key) = &self.key {
-            parse(&key.decrypt(id, &data)?)
-        } else {
-            parse(&data)
-        }
+        parse(&self.key()?.decrypt(id, &data)?)
     }
 
-    fn save(&self, id: EndpointId, messages: &[ChatMessage]) -> Result<(), ChatError> {
+    fn save(&mut self, id: EndpointId, messages: &[ChatMessage]) -> Result<(), ChatError> {
         let path = self.path(id);
         if messages.is_empty() {
             return remove(&path);
@@ -198,85 +187,7 @@ impl Files {
         if data.len() > MAX_BYTES {
             return Err(ChatError::Storage);
         }
-        if let Some(key) = &self.key {
-            write(&path, &key.encrypt(id, &data)?, false)
-        } else {
-            write(&path, &data, false)
-        }
-    }
-
-    fn protect(&mut self, password: &str) -> Result<(), ChatError> {
-        if self.protected {
-            return Err(ChatError::AlreadyProtected);
-        }
-        let (key, header) = Key::create(password)?;
-        create_config_dir(&self.dir)?;
-        // Alle Verläufe prüfen, bevor die erste Datei ersetzt wird.
-        for (_, path) in self.chat_files()? {
-            let bytes = read_bytes(&path, MAX_FILE)?.ok_or(ChatError::Storage)?;
-            parse(&bytes)?;
-        }
-        write(&self.dir.join(PENDING), &header, true)?;
-        self.protected = true;
-        self.migrate(&key)?;
-        self.key = Some(key);
-        Ok(())
-    }
-
-    fn unlock(&mut self, password: &str) -> Result<(), ChatError> {
-        let header = self.dir.join(HEADER);
-        let pending = self.dir.join(PENDING);
-        let resume = pending.try_exists()?;
-        if resume && header.try_exists()? {
-            return Err(ChatError::Storage);
-        }
-        let bytes = read_bytes(if resume { &pending } else { &header }, 128)?
-            .ok_or(ChatError::MissingHeader)?;
-        let key = Key::unlock(password, &bytes)?;
-        if resume {
-            self.migrate(&key)?;
-        }
-        self.key = Some(key);
-        Ok(())
-    }
-
-    fn chat_files(&self) -> Result<Vec<(EndpointId, PathBuf)>, ChatError> {
-        let mut files = Vec::new();
-        for entry in std::fs::read_dir(&self.dir)? {
-            let path = entry?.path();
-            let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let Ok(id) = name.parse::<EndpointId>() else {
-                continue;
-            };
-            if self.path(id) != path {
-                continue;
-            }
-            files.push((id, path));
-        }
-        Ok(files)
-    }
-
-    fn migrate(&self, key: &Key) -> Result<(), ChatError> {
-        // Nach einem Abbruch bleibt die Sperre aktiv. Erst mit dem richtigen
-        // Passwort prüfen wir fertige Dateien und setzen die Umstellung fort.
-        self.finish_migration(key).map_err(|_| ChatError::Migration)
-    }
-
-    fn finish_migration(&self, key: &Key) -> Result<(), ChatError> {
-        // Die Verzeichnisliste einlesen, bevor darin Dateien ersetzt werden.
-        for (id, path) in self.chat_files()? {
-            let data = read_bytes(&path, MAX_FILE)?.ok_or(ChatError::Storage)?;
-            if password::encrypted(&data) {
-                parse(&key.decrypt(id, &data)?)?;
-            } else {
-                parse(&data)?;
-                write(&path, &key.encrypt(id, &data)?, false)?;
-            }
-        }
-        std::fs::rename(self.dir.join(PENDING), self.dir.join(HEADER))?;
-        Ok(())
+        write(&path, &self.key()?.encrypt(id, &data)?, false)
     }
 }
 
@@ -353,8 +264,6 @@ mod tests {
     use super::*;
     use iroh::SecretKey;
 
-    const PASSWORD: &str = "  Mein Chatpasswort 🔒  ";
-
     fn append(text: &str) -> Edit {
         Edit::Append {
             text: text.into(),
@@ -364,145 +273,70 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn protection_covers_all_chats_and_survives_restart_and_deletion() {
+    async fn encrypted_history_reopens_and_binds_contact_and_device() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("chats");
-        let start = || History::new(ConfigDir::new(tmp.path()));
+        let start = || History::new(ConfigDir::new(tmp.path()), true);
         let a = SecretKey::generate().public();
         let b = SecretKey::generate().public();
-        let path = dir.join(format!("{a}.txt"));
-        let other = dir.join(format!("{b}.txt"));
-        let chat = start();
-        let first = chat
-            .apply(a, append("Privat 🌒"))
-            .await
-            .unwrap()
-            .messages
-            .remove(0);
-        chat.apply(b, append("Privat B")).await.unwrap();
-        let protect = || Edit::Protect(Zeroizing::new(PASSWORD.to_owned()));
-        let protected = chat.apply(a, protect()).await.unwrap();
-        assert_eq!(protected.protection, ChatProtection::Unlocked);
-        assert_eq!(protected.messages[0].id, first.id);
-        let bytes = std::fs::read(&path).unwrap();
-        chat.apply(a, append("Privat A")).await.unwrap();
-        assert_ne!(bytes, std::fs::read(&path).unwrap());
+        let dir = tmp.path().join("chats");
+        let text = "P2P-Nachricht 🌘, nur lokal verschlüsselt";
+        let history = start();
+        history.apply(a, append(text)).await.unwrap();
+        history.apply(b, append("Zweiter Kontakt")).await.unwrap();
+        let file = dir.join(format!("{a}.gtchat"));
+        let first = std::fs::read(&file).unwrap();
+        assert!(first.starts_with(b"GTCHAT2:"));
         for entry in std::fs::read_dir(&dir).unwrap() {
-            let file = std::fs::read_to_string(entry.unwrap().path()).unwrap();
-            assert!(password::encrypted(file.as_bytes()));
-            for secret in ["Privat", "Chatpasswort", &first.id] {
-                assert!(!file.contains(secret));
-            }
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            assert!(!bytes.windows(text.len()).any(|w| w == text.as_bytes()));
         }
-        drop(chat);
-        let chat = start();
-        let hidden = chat.apply(a, Edit::Read).await.unwrap();
-        assert_eq!(hidden.protection, ChatProtection::Locked);
-        assert!(hidden.messages.is_empty());
-        assert!(matches!(
-            chat.apply(b, protect()).await,
-            Err(ChatError::AlreadyProtected)
-        ));
-        assert!(matches!(
-            chat.apply(b, Edit::Clear).await,
-            Err(ChatError::Locked)
-        ));
-        let unlock = |s: &str| Edit::Unlock(Zeroizing::new(s.to_owned()));
-        assert!(matches!(
-            chat.apply(a, unlock(PASSWORD.trim())).await,
-            Err(ChatError::WrongPassword)
-        ));
-        assert!(matches!(
-            chat.apply(b, append("Privat")).await,
-            Err(ChatError::Locked)
-        ));
-        let opened = chat.apply(b, unlock(PASSWORD)).await.unwrap();
-        assert_eq!(opened.messages[0].text, "Privat B");
-        let after = chat.apply(a, Edit::Delete(first.id)).await.unwrap();
-        assert_eq!(after.messages.len(), 1);
-        assert_eq!(
-            chat.apply(a, Edit::Read).await.unwrap().messages[0].text,
-            "Privat A"
+        let reopened = start();
+        assert_eq!(reopened.apply(a, Edit::Read).await.unwrap()[0].text, text);
+        std::fs::copy(&file, dir.join(format!("{b}.gtchat"))).unwrap();
+        assert!(reopened.apply(b, Edit::Read).await.is_err());
+        let mut damaged = first.clone();
+        damaged[25] ^= 1;
+        std::fs::write(&file, &damaged).unwrap();
+        assert!(
+            reopened
+                .apply(a, append("niemals überschreiben"))
+                .await
+                .is_err()
         );
-        let data = std::fs::read(&path).unwrap();
-        std::fs::write(&other, &data).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), damaged);
+        std::fs::write(&file, &first).unwrap();
+        let key = dir.join(KEY_FILE);
+        let original = std::fs::read(&key).unwrap();
+        std::fs::write(&key, b"kaputt").unwrap();
         assert!(matches!(
-            chat.apply(b, Edit::Read).await,
-            Err(ChatError::Storage)
+            start().apply(a, append("kein Fallback")).await,
+            Err(ChatError::DeviceKey)
         ));
-        let mut tampered = data;
-        tampered[50] = if tampered[50] == b'A' { b'B' } else { b'A' };
-        std::fs::write(&path, &tampered).unwrap();
+        assert!(history.apply(a, append("im Cache")).await.is_err());
+        std::fs::remove_file(&key).unwrap();
         assert!(matches!(
-            chat.apply(a, append("Neu")).await,
-            Err(ChatError::Storage)
+            start().apply(b, append("kein Ersatz")).await,
+            Err(ChatError::DeviceKey)
         ));
-        assert_eq!(std::fs::read(&path).unwrap(), tampered);
-        chat.apply(b, Edit::Clear).await.unwrap();
-        chat.apply(a, Edit::Lock).await.unwrap();
-        chat.apply(a, Edit::Forget).await.unwrap();
-        assert!(!path.exists() && !other.exists());
-        assert_eq!(
-            start().apply(a, Edit::Read).await.unwrap().protection,
-            ChatProtection::Locked
-        );
+        assert!(!key.exists());
+        assert_eq!(std::fs::read(&file).unwrap(), first);
+        std::fs::write(&key, original).unwrap();
+        assert_eq!(start().apply(a, Edit::Read).await.unwrap()[0].text, text);
     }
 
     #[tokio::test]
-    async fn interrupted_migration_resumes_and_missing_header_never_creates_plaintext() {
+    async fn legacy_files_are_not_opened_or_replaced() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("chats");
-        let start = || History::new(ConfigDir::new(tmp.path()));
-        let a = SecretKey::generate().public();
-        let b = SecretKey::generate().public();
-        let chat = start();
-        chat.apply(a, append("Erster")).await.unwrap();
-        chat.apply(b, append("Zweiter")).await.unwrap();
-        let path = dir.join(format!("{a}.txt"));
-        let other = dir.join(format!("{b}.txt"));
-        let plaintext = std::fs::read(&other).unwrap();
-        chat.apply(a, Edit::Protect(Zeroizing::new(PASSWORD.to_owned())))
-            .await
-            .unwrap();
-        drop(chat);
-        // Der erste Kontakt ist bereits verschlüsselt, der zweite noch offen.
-        let encrypted = std::fs::read(&path).unwrap();
-        std::fs::rename(dir.join(HEADER), dir.join(PENDING)).unwrap();
-        std::fs::write(&other, &plaintext).unwrap();
-        let chat = start();
-        assert_eq!(
-            chat.apply(b, Edit::Read).await.unwrap().protection,
-            ChatProtection::Locked
-        );
-        assert!(matches!(
-            chat.apply(b, append("Nein")).await,
-            Err(ChatError::Locked)
-        ));
-        let view = chat
-            .apply(b, Edit::Unlock(Zeroizing::new(PASSWORD.to_owned())))
-            .await
-            .unwrap();
-        assert_eq!(view.messages[0].text, "Zweiter");
-        assert_ne!(std::fs::read(&other).unwrap(), plaintext);
-        assert_eq!(std::fs::read(&path).unwrap(), encrypted);
-        assert!(!dir.join(PENDING).exists());
-        std::fs::remove_file(dir.join(HEADER)).unwrap();
-        let c = SecretKey::generate().public();
-        assert!(matches!(
-            start().apply(c, append("Nein")).await,
-            Err(ChatError::Locked)
-        ));
-        assert!(!dir.join(format!("{c}.txt")).exists());
-    }
-
-    #[test]
-    fn password_limits_are_in_unicode_characters() {
-        for invalid in ["🌘".repeat(11), "a".repeat(257), " ".repeat(12)] {
-            assert!(matches!(
-                Key::create(&invalid),
-                Err(ChatError::PasswordLength)
-            ));
-        }
+        std::fs::create_dir(&dir).unwrap();
+        let id = SecretKey::generate().public();
+        let legacy = dir.join(format!("{id}.txt"));
+        std::fs::write(&legacy, b"alt").unwrap();
+        let history = History::new(ConfigDir::new(tmp.path()), true);
+        assert!(history.apply(id, Edit::Read).await.unwrap().is_empty());
+        history.apply(id, append("neu")).await.unwrap();
+        history.apply(id, Edit::Clear).await.unwrap();
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"alt");
     }
 
     #[test]
@@ -526,7 +360,7 @@ mod tests {
     #[tokio::test]
     async fn revoked_session_cannot_recreate_deleted_messages() {
         let tmp = tempfile::tempdir().unwrap();
-        let history = History::new(ConfigDir::new(tmp.path()));
+        let history = History::new(ConfigDir::new(tmp.path()), true);
         let peer = SecretKey::generate().public();
         let session = CancellationToken::new();
         let text = "Freund".to_string();
@@ -539,51 +373,28 @@ mod tests {
         session.cancel();
         history.apply(peer, Edit::Clear).await.unwrap();
         assert!(history.apply(peer, append()).await.is_err());
-        assert!(
-            history
-                .apply(peer, Edit::Read)
-                .await
-                .unwrap()
-                .messages
-                .is_empty()
-        );
+        assert!(history.apply(peer, Edit::Read).await.unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn history_is_bounded_and_clear_works_even_for_a_damaged_file() {
         let tmp = tempfile::tempdir().unwrap();
-        let history = History::new(ConfigDir::new(tmp.path()));
         let id = SecretKey::generate().public();
-        let dir = tmp.path().join("chats");
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join(format!("{id}.txt"));
-        let lines = (0..MAX_MESSAGES)
-            .map(|i| {
-                serde_json::to_string(&ChatMessage {
-                    id: format!("{i:032x}"),
-                    text: i.to_string(),
-                    timestamp: 1,
-                    mine: false,
-                })
-                .unwrap()
+        let history = History::new(ConfigDir::new(tmp.path()), true);
+        let path = tmp.path().join("chats").join(format!("{id}.gtchat"));
+        let messages = (0..MAX_MESSAGES)
+            .map(|i| ChatMessage {
+                id: format!("{i:032x}"),
+                text: i.to_string(),
+                timestamp: 1,
+                mine: false,
             })
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(&path, lines).unwrap();
-        let history_copy = History::new(ConfigDir::new(tmp.path()));
-        let messages = history_copy
-            .apply(
-                id,
-                Edit::Append {
-                    text: "Hallo\n🌗".to_owned(),
-                    mine: true,
-                    session: CancellationToken::new(),
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(messages.messages.len(), MAX_MESSAGES);
-        let messages = history.apply(id, Edit::Read).await.unwrap().messages;
+            .collect::<Vec<_>>();
+        history.0.lock().unwrap().save(id, &messages).unwrap();
+        let reopened = History::new(ConfigDir::new(tmp.path()), true);
+        let messages = reopened.apply(id, append("Hallo\n🌗")).await.unwrap();
+        assert_eq!(messages.len(), MAX_MESSAGES);
+        let messages = history.apply(id, Edit::Read).await.unwrap();
         assert_eq!(messages[0].text, "1");
         assert_eq!(messages.last().unwrap().text, "Hallo\n🌗");
         std::fs::write(&path, "kaputt").unwrap();

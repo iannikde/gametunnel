@@ -139,15 +139,12 @@ export function fakePlatform(): Platform {
     ],
     [THIRD_ID, [{ id: "3", mine: false, text: "Ich bin morgen wieder online.", timestamp: Date.now() - 86_400_000 }]],
   ]);
-  // Simuliert nur den Dialogablauf mit Beispieldaten. Der Browser speichert kein Passwort.
-  let protection: ChatView["protection"] = "plain";
   function conversation(id: string): ChatView {
     const online = host.enabled && host.friends.find((peer) => peer.id === id)?.online;
     const joined = friend.hosts.find((peer) => peer.id === id)?.state.kind === "online";
     return {
-      protection,
       status: online ? "direct" : joined ? "relay" : "offline",
-      messages: protection === "locked" ? [] : (conversations.get(id) ?? []),
+      messages: conversations.get(id) ?? [],
     };
   }
   function saveMessages(id: string, messages: ChatView["messages"]) {
@@ -195,18 +192,6 @@ export function fakePlatform(): Platform {
     factorio_available: () => false,
     take_invite: () => null,
     chat_status: ({ id }) => conversation(String(id)),
-    chat_protect: ({ id }) => {
-      protection = "unlocked";
-      return conversation(String(id));
-    },
-    chat_unlock: ({ id }) => {
-      protection = "unlocked";
-      return conversation(String(id));
-    },
-    chat_lock: ({ id }) => {
-      protection = "locked";
-      return conversation(String(id));
-    },
     chat_send: ({ id, text }) => {
       const current = conversation(String(id));
       if (current.status !== "direct") return invalid("Keine direkte Verbindung.");

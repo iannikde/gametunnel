@@ -2009,6 +2009,7 @@ dependencies = [
  "jpeg-encoder",
  "n0-future",
  "proptest",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2022,6 +2023,7 @@ dependencies = [
  "toml",
  "tracing",
  "ts-rs",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

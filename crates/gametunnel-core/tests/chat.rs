@@ -91,8 +91,18 @@ async fn direct_chat_delivers_both_ways_and_never_resyncs_deleted_text() {
     assert_eq!(second.messages[0].text, "Los! 🚀");
     assert!(!second.messages[0].mine);
     assert_eq!(second.messages[1].text, "Gerne");
-    let file = a.dir.path().join("chats").join(format!("{}.txt", b.id()));
-    assert!(std::fs::read_to_string(&file).unwrap().contains("Los! 🚀"));
+    let file = a
+        .dir
+        .path()
+        .join("chats")
+        .join(format!("{}.gtchat", b.id()));
+    for (app, peer) in [(&a, b.id()), (&b, a.id())] {
+        let data =
+            std::fs::read_to_string(app.dir.path().join("chats").join(format!("{peer}.gtchat")))
+                .unwrap();
+        assert!(data.starts_with("GTCHAT2:"));
+        assert!(!data.contains("Los!") && !data.contains("Gerne"));
+    }
     let deleted = a.chat.delete(b.id(), &first.messages[0].id).await.unwrap();
     assert_eq!(deleted.messages.len(), 1);
     assert!(!std::fs::read_to_string(&file).unwrap().contains("Los!"));
@@ -117,52 +127,28 @@ async fn direct_chat_delivers_both_ways_and_never_resyncs_deleted_text() {
 }
 
 #[tokio::test]
-async fn local_chat_lock_preserves_history_and_rejects_delivery_until_unlocked() {
-    use gametunnel_core::chat::ChatProtection;
-
+async fn a_missing_device_key_stops_delivery_without_plaintext_fallback() {
     let (a, b, _dir) = pair(true).await;
     wait_for(&a, b.id(), ChatStatus::Direct).await;
     wait_for(&b, a.id(), ChatStatus::Direct).await;
-    let before = a.chat.send(b.id(), "Vor der Sperre".into()).await.unwrap();
-    assert_eq!(before.protection, ChatProtection::Plain);
-    let password = "Mein lokales Chat-Passwort 42";
-    let protected = a.chat.protect(b.id(), password.into()).await.unwrap();
-    assert_eq!(protected.protection, ChatProtection::Unlocked);
-    assert_eq!(protected.messages[0].id, before.messages[0].id);
-
-    let locked = a.chat.lock(b.id()).await.unwrap();
-    assert_eq!(locked.protection, ChatProtection::Locked);
-    assert!(locked.messages.is_empty());
+    a.chat.send(b.id(), "Erste Nachricht".into()).await.unwrap();
+    let dir = a.dir.path().join("chats");
+    let file = dir.join(format!("{}.gtchat", b.id()));
+    let before = std::fs::read(&file).unwrap();
+    std::fs::remove_file(dir.join("device.key")).unwrap();
     assert!(matches!(
-        a.chat.send(b.id(), "Lokal gesperrt".into()).await,
-        Err(ChatError::Locked)
+        a.chat.send(b.id(), "Nicht zustellen".into()).await,
+        Err(ChatError::DeviceKey)
     ));
-    assert!(matches!(
-        b.chat.send(a.id(), "Empfänger gesperrt".into()).await,
-        Err(ChatError::PeerLocked)
-    ));
-    let hidden = a.chat.view(b.id()).await.unwrap();
-    assert_eq!(hidden.protection, ChatProtection::Locked);
-    assert!(hidden.messages.is_empty());
-    let other = b.chat.view(a.id()).await.unwrap();
-    assert_eq!(other.protection, ChatProtection::Plain);
-    assert_eq!(other.messages.len(), 1);
-    assert_eq!(other.messages[0].text, "Vor der Sperre");
-
-    let unlocked = a.chat.unlock(b.id(), password.into()).await.unwrap();
-    assert_eq!(unlocked.protection, ChatProtection::Unlocked);
-    assert_eq!(unlocked.messages.len(), 1);
-    assert_eq!(unlocked.messages[0].id, before.messages[0].id);
-    b.chat
-        .send(a.id(), "Wieder erreichbar".into())
-        .await
-        .unwrap();
-    a.chat.send(b.id(), "Ja!".into()).await.unwrap();
-    for (app, id) in [(&a, b.id()), (&b, a.id())] {
-        let view = app.chat.view(id).await.unwrap();
-        let texts: Vec<_> = view.messages.iter().map(|m| m.text.as_str()).collect();
-        assert_eq!(texts, ["Vor der Sperre", "Wieder erreichbar", "Ja!"]);
-    }
+    assert_eq!(b.chat.view(a.id()).await.unwrap().messages.len(), 1);
+    assert!(
+        b.chat
+            .send(a.id(), "Nicht bestätigen".into())
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(file).unwrap(), before);
+    assert!(!dir.join("device.key").exists());
     b.shutdown().await;
     a.shutdown().await;
 }

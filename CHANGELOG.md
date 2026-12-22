@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- Der Direktchat speichert neue Nachrichten automatisch verschlüsselt und öffnet sich ohne Chat-Passwort. Der Schlüssel ist an dein Benutzerkonto gebunden. Alte Textdateien bleiben unverändert. Aktualisiert beide PCs, damit beide lokalen Kopien geschützt sind.
 - Der Host kann den Controller-Treiber freiwillig im EXE-Setup oder in GameTunnel einrichten. Updates installieren keinen Treiber.
 - Die Fensterauswahl für Couch-Koop enthält auch minimierte Spiele. GameTunnel versucht, sie vor der Vorschau oder dem Start wiederherzustellen.
 

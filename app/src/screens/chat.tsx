@@ -13,7 +13,6 @@ import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Dialog } from "../ui/motion/dialog";
 import { Notice } from "../ui/notice";
-import { ChatPasswordForm, ChatProtectionControl } from "./chat-protection";
 import { displayName } from "./format";
 
 type Contact = { id: string; name: string };
@@ -71,7 +70,7 @@ function ChatStatus({ status }: { status?: ChatView["status"] }) {
   if (status !== "direct") return <span role="status">{unavailable[status]}</span>;
   return (
     <span role="status" className="inline-flex items-center gap-1.5 text-success">
-      <Icon icon={LockKeyhole} size={14} /> Direkt und Ende-zu-Ende verschlüsselt
+      <Icon icon={LockKeyhole} size={14} /> Direkt und verschlüsselt
     </span>
   );
 }
@@ -182,18 +181,13 @@ function History({ name, view }: { name: string; view: ChatView }) {
           </div>
         )}
       </div>
-      {!editing && (
-        <p className="-mb-2 text-xs text-muted">
-          Bis zu 200 Nachrichten pro Chat auf diesem PC {view.protection === "plain" ? "im Klartext." : "verschlüsselt."}
-        </p>
-      )}
       <div className="flex shrink-0 items-center justify-between gap-2">
         {editing ? (
           <Button variant="ghost" className="px-2 text-danger" onClick={() => askDelete()} disabled={busy}>
             <Icon icon={Trash2} size={16} /> Alle löschen
           </Button>
         ) : (
-          <ChatProtectionControl protection={view.protection} />
+          <p className="text-xs text-muted">GameTunnel speichert bis zu 200 Nachrichten pro Chat verschlüsselt auf diesem PC.</p>
         )}
         {!!messages.length && (
           <Button variant="ghost" className="px-2" onClick={() => setEditing(!editing)} disabled={busy}>
@@ -211,26 +205,22 @@ export function ChatDialog() {
   const close = useChatStore((s) => s.close);
   const view = useChatStore((s) => s.view);
   const editing = useChatStore((s) => s.editing);
-  const setup = useChatStore((s) => s.setup);
   const error = useChatStore((s) => s.error);
   const refresh = useChatStore((s) => s.refresh);
   const askDelete = useChatDeletion(peer?.name ?? "");
-  const locked = view?.protection === "locked";
   return (
     <Dialog
       open={!!peer}
       onOpenChange={(value) => !value && close()}
-      title={setup ? "Alle Chats schützen" : locked ? "Chats gesperrt" : `Chat mit ${peer?.name ?? ""}`}
-      description={setup || locked ? undefined : <ChatStatus status={view?.status} />}
+      title={`Chat mit ${peer?.name ?? ""}`}
+      description={<ChatStatus status={view?.status} />}
     >
       {error && (
         <Notice tone="danger" icon={TriangleAlert}>
           {error}
         </Notice>
       )}
-      {setup || locked ? (
-        <ChatPasswordForm key={setup ? "protect" : "unlock"} setup={setup} />
-      ) : peer && view ? (
+      {peer && view ? (
         <>
           <History name={peer.name} view={view} />
           {!editing && view.status === "direct" && <Composer />}

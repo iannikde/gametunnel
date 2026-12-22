@@ -206,7 +206,6 @@ impl Active<'_> {
                     self.chat.notify(id, true);
                     1
                 }
-                Err(ChatError::Locked) => 2,
                 Err(_) => 0,
             };
             send.write_all(&[ack]).await.ok()?;
@@ -248,6 +247,7 @@ impl Active<'_> {
         .await;
         match result.as_ref().ok().and_then(Option::as_deref) {
             Some([1]) => {}
+            // Experimental.1 kann den Empfang noch per Passwort sperren.
             Some([2]) => {
                 let _ = item.reply.send(Err(ChatError::PeerLocked));
                 return;
