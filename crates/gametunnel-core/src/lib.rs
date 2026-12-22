@@ -7,6 +7,7 @@
 pub mod app;
 pub mod auth;
 pub mod browser_proxy;
+pub mod chat;
 pub mod config;
 pub mod control;
 pub mod detect;

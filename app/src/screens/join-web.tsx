@@ -2,6 +2,7 @@ import { Globe } from "lucide-react";
 
 import type { HostView } from "../requests/friend";
 import { useAppStore } from "../store/app-store";
+import { useChatStore } from "../store/chat-store";
 import { useConfirmStore } from "../store/confirm-store";
 import { useFriendStore } from "../store/friend-store";
 import { sameTarget, useHttpsStore } from "../store/https-store";
@@ -16,7 +17,7 @@ import { displayName } from "./format";
 
 export function InvitedGames({ host }: { host: HostView }) {
   return (
-    <ItemGroup label="Browser-Spiele">
+    <ItemGroup label="Eingeladene Spiele">
       {host.web_invites.map((game) => {
         const invite = { hostId: host.id, inviteId: game.id };
         return (
@@ -24,7 +25,7 @@ export function InvitedGames({ host }: { host: HostView }) {
             key={game.id}
             leading={<Icon icon={Globe} />}
             title={game.name}
-            description="Browser-Spiel · HTTPS"
+            description="Im Browser · HTTPS"
             trailing={<PlayButton target={invite} label={`${game.name} im Browser öffnen`} />}
           >
             <OpenError target={invite} />
@@ -41,6 +42,7 @@ export function WebInvitation() {
   const invite = useFriendStore((s) => s.invitations[0]);
   const acknowledge = useFriendStore((s) => s.acknowledge);
   const adding = useFriendStore((s) => s.addOpen);
+  const chatting = useChatStore((s) => !!s.peer);
   const settings = useAppStore((s) => s.settingsOpen);
   const hostDialog = useHostStore((s) => s.dialog);
   const confirming = useConfirmStore((s) => s.pending !== null);
@@ -49,7 +51,16 @@ export function WebInvitation() {
   const opening = useHttpsStore((s) => s.opening);
   const dismissError = useHttpsStore((s) => s.dismissError);
 
-  if (!invite || !status || adding || settings || hostDialog || updating || ((confirming || busy) && !sameTarget(opening, invite)))
+  if (
+    !invite ||
+    !status ||
+    adding ||
+    chatting ||
+    settings ||
+    hostDialog ||
+    updating ||
+    ((confirming || busy) && !sameTarget(opening, invite))
+  )
     return null;
   const host = status.hosts.find((h) => h.id === invite.hostId);
   const game = host?.web_invites.find((item) => item.id === invite.inviteId);
@@ -73,7 +84,7 @@ export function WebInvitation() {
         <Icon icon={Globe} />
         <div>
           <p className="font-medium">{game.name}</p>
-          <p className="text-sm text-muted">Browser-Spiel · HTTPS</p>
+          <p className="text-sm text-muted">Im Browser · HTTPS</p>
         </div>
       </div>
       <OpenError target={invite} />

@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { StatusDot } from "../ui/status-text";
 import { AddHostDialog } from "./add-host-dialog";
+import { ChatButton } from "./chat";
 import { displayName, sessionStatus } from "./format";
 import { HostCard } from "./host-card";
 
@@ -56,12 +57,15 @@ export function JoinScreen() {
         <>
           <div className="flex items-center justify-between gap-2 pl-1">
             <Connection host={host} hosts={status.hosts} />
-            <Button variant="ghost" onClick={() => openAdd()} className="px-2" aria-label="Einladung öffnen">
-              <Icon icon={MailOpen} size={16} />
-              <span>
-                Einladung<span className="max-[410px]:sr-only"> öffnen</span>
-              </span>
-            </Button>
+            <div className="flex items-center">
+              <ChatButton id={host.id} name={displayName(host, status.hosts)} />
+              <Button variant="ghost" onClick={() => openAdd()} className="px-2" aria-label="Einladung öffnen">
+                <Icon icon={MailOpen} size={16} />
+                <span>
+                  Einladung<span className="sr-only"> öffnen</span>
+                </span>
+              </Button>
+            </div>
           </div>
           <HostCard key={host.id} host={host} name={displayName(host, status.hosts)} />
         </>

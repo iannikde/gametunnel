@@ -284,3 +284,39 @@ fn friend_adds_host_from_invite_text() {
         "invalid"
     );
 }
+
+#[test]
+fn chat_commands_require_a_saved_peer_and_only_remove_local_history() {
+    let app = TestApp::start();
+    let id = SecretKey::generate().public().to_string();
+    let peer = json!({"id":id});
+    assert_eq!(app.err("chat_status", peer.clone())["kind"], "invalid");
+    app.ok("friend_add_host", json!({"text":id,"password":null}));
+    assert_eq!(
+        app.ok("chat_status", peer.clone()),
+        json!({"status":"offline","messages":[]})
+    );
+    assert_eq!(
+        app.err("chat_send", json!({"id":id,"text":" "} ))["kind"],
+        "invalid"
+    );
+    assert_eq!(
+        app.err("chat_send", json!({"id":id,"text":"Hallo"} ))["kind"],
+        "invalid"
+    );
+    let path = app.dir.join("chats").join(format!("{id}.txt"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let msg_id = "b".repeat(32);
+    let msg = json!({"id":msg_id,"text":"Servus","mine":false,"timestamp":123});
+    std::fs::write(&path, msg.to_string()).unwrap();
+    assert_eq!(app.ok("chat_status", peer.clone())["messages"][0], msg);
+    app.ok("chat_delete", json!({"id":id,"messageId":msg_id}));
+    assert!(!path.exists());
+    std::fs::write(&path, "kaputt").unwrap();
+    assert_eq!(app.err("chat_status", peer.clone())["kind"], "failed");
+    app.ok("chat_clear", peer.clone());
+    assert!(!path.exists());
+    std::fs::write(&path, msg.to_string()).unwrap();
+    app.ok("friend_remove_host", peer);
+    assert!(!path.exists());
+}

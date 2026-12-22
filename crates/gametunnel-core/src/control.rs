@@ -36,6 +36,8 @@ pub enum FriendMessage {
         /// Vor der Einführung von Browser-Spielen fehlte dieses Feld.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         web_supported: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chat_supported: bool,
     },
     Confirm {
         mac: Vec<u8>,
@@ -65,6 +67,8 @@ pub enum HostMessage {
         servers: Vec<ServerInfo>,
         /// Bestätigung des Hosts, nur nach einer Passwort-Anmeldung.
         confirm: Option<Vec<u8>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chat_supported: bool,
     },
     Denied {
         reason: DenyReason,
@@ -201,6 +205,7 @@ mod tests {
             name: "Max".into(),
             auth: HelloAuth::Known,
             web_supported: false,
+            chat_supported: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(
@@ -208,6 +213,20 @@ mod tests {
             r#"{"type":"hello","version":1,"name":"Max","auth":{"mode":"known"}}"#
         );
         assert_eq!(serde_json::from_str::<FriendMessage>(&json).unwrap(), hello);
+    }
+
+    #[test]
+    fn old_welcome_does_not_open_a_chat_channel() {
+        let wire = r#"{"type":"welcome","host_name":"Alex","servers":[],"confirm":null}"#;
+        let msg = serde_json::from_str::<HostMessage>(wire).unwrap();
+        assert!(matches!(
+            msg,
+            HostMessage::Welcome {
+                chat_supported: false,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_string(&msg).unwrap(), wire);
     }
 
     #[test]
@@ -223,6 +242,7 @@ mod tests {
                 status: ServerStatus::Online,
             }],
             confirm: Some(vec![1, 2, 3]),
+            chat_supported: true,
         };
         let json = serde_json::to_vec(&msg).unwrap();
         assert_eq!(serde_json::from_slice::<HostMessage>(&json).unwrap(), msg);

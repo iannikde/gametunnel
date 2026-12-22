@@ -75,6 +75,12 @@ Im Ordner [scripts/sternenjagd](scripts/sternenjagd) liegt ein kleines Spiel fü
 
 Fliege mit **WASD** oder den **Pfeiltasten** und drücke die **Leertaste** für einen kurzen Schub. Sobald beide da sind, beginnt die Runde bei 0:0. Wer zuerst sieben Sterne sammelt, gewinnt. Zum Beenden entferne die Freigabe und drücke im Terminal **Strg+C**.
 
+## Direktchat (Entwicklungsstand)
+
+Klicke neben einem Freund oder Host auf die Sprechblase. Beide brauchen eine App mit Chat. Ihr könnt schreiben, solange beide online sind und sich direkt erreichen. Bei einer reinen Relay-Verbindung bleibt der Chat gesperrt. Auch bei einer direkten Spielverbindung können Router oder Firewalls den zusätzlichen UDP-Weg blockieren. Es gibt keinen Nachrichtendienst und keine Zustellung an abwesende Personen.
+
+Die Übertragung ist Ende-zu-Ende verschlüsselt. Jede Seite speichert die letzten 200 Nachrichten pro Kontakt **im Klartext** unter `chats/<ID>.txt` im GameTunnel-Konfigurationsordner. Über **Bearbeiten** kannst du einzelne Nachrichten oder den Verlauf auf deinem Gerät löschen, auch offline. Wenn du den letzten Eintrag der Person aus beiden Reitern entfernst, löscht die App den lokalen Verlauf ebenfalls. Die andere Kopie und etwaige Backups bleiben erhalten.
+
 ## Häufige Fragen
 
 **Müssen alle dieselbe GameTunnel-Version haben?** Für normale Spielserver könnt ihr mit 0.1.0, 0.2.0 und 0.3.0 in beiden Rollen zusammenspielen. Browser-Spiele benötigen auf beiden Seiten mindestens 0.3.0. Für die Sicherheitskorrekturen empfehlen wir allen die aktuelle Version. Die Spielversionen selbst müssen zueinander passen.

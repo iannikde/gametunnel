@@ -242,7 +242,9 @@ pub async fn host_remove_server(state: State<'_, AppState>, id: String) -> CmdRe
 #[tauri::command]
 pub async fn host_remove_friend(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     let id = endpoint_id(&id)?;
-    Ok(state.tunnel()?.host.remove_friend(&id)?)
+    let tunnel = state.tunnel()?;
+    tunnel.host.remove_friend(&id)?;
+    crate::chat::forget_if_removed(tunnel, id).await
 }
 
 /// Profile, deren Server gerade laufen und die noch nicht eingetragen sind.
@@ -309,7 +311,9 @@ pub async fn friend_add_host(
 #[tauri::command]
 pub async fn friend_remove_host(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     let id = endpoint_id(&id)?;
-    Ok(state.tunnel()?.friend.remove_host(&id)?)
+    let tunnel = state.tunnel()?;
+    tunnel.friend.remove_host(&id)?;
+    crate::chat::forget_if_removed(tunnel, id).await
 }
 
 /// Holt die Host-ID aus dem zuletzt geöffneten Einladungslink ab.

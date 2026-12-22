@@ -150,7 +150,7 @@ export function FriendActions({ status }: { status: HostStatus }) {
     const ok = await confirm({
       title: `${person.name} entfernen?`,
       description:
-        "Die Verbindung wird sofort getrennt. Wer das aktuelle Passwort kennt, kann erneut beitreten. Ändere es vorher, um das zu verhindern.",
+        "Die Verbindung endet sofort. Wenn dies der letzte Kontakt zu dieser Person ist, wird der Chat auf deinem PC gelöscht. Mit dem aktuellen Passwort ist ein erneuter Beitritt möglich.",
       confirmLabel: "Entfernen",
       tone: "danger",
     });

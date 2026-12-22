@@ -72,6 +72,14 @@ ALPN `gametunnel/1`. Auf einer Verbindung:
 - Eine UDP-Zuordnung bleibt bis zu 120 Sekunden ohne Verkehr bestehen. Je Verbindung sind es höchstens 64, auf dem Host insgesamt 256. Für große UDP-Pakete gilt eine Frist von 10 Sekunden.
 - Beide Seiten prüfen die Grenze von 20 Servern und 128 Port-Protokoll-Paaren je Host. Für alle Hosts zusammen öffnet der Freund bis zu 512 lokale Listener. Bei einem Konflikt bleibt die Kopierfunktion für den betroffenen Server gesperrt.
 
+### Direktchat
+
+Die Desktop-App handelt den Chat über das optionale Feld `chat_supported` in beiden Richtungen aus. Erst wenn beide Seiten zustimmen, öffnet der Host einen bidirektionalen Steuerstream. Ein Ausfall des Chats lässt die Spielverbindung weiterlaufen.
+
+Für den Text entsteht bei Bedarf eine zweite iroh-Verbindung ohne Relay, Adresssuche oder Portfreigabe. Die angemeldeten Teilnehmer tauschen temporäre Endpoint-IDs und UDP-Ports aus. Die Ziel-IP stammt vom direkten Pfad der Hauptverbindung. Der separate Kanal schützt vor einem Wechsel von Chatdaten auf ein Relay, wenn der Spieltunnel seinen Weg ändert. Bei restriktivem NAT kann der Aufbau scheitern. Die App weicht dann nicht auf ein Relay aus. Nach zwei Minuten ohne Nachricht schließt sie die Zusatzverbindung.
+
+Der Empfänger quittiert eine Nachricht nach dem Speichern. Es gibt keine zentrale Historie und keinen Austausch alter Nachrichten. Pro Endpoint-ID liegen bis zu 200 Nachrichten zu je 1.000 Zeichen in `chats/<ID>.txt`, je eine JSON-Zeile in UTF-8. Änderungen ersetzen die lokale Datei atomar. Eine leere Historie entfernt die Datei. Ereignisse an die Oberfläche enthalten nur die Kontakt-ID und die Information, ob eine Nachricht eingegangen ist.
+
 ### Browser-Spiele
 
 - Die Desktop-App prüft auf Wunsch typische lokale HTTP-Ports oder die eingegebene Adresse auf eine HTML-Startseite. Als Ziel kommen ausschließlich `127.0.0.1` und `::1` mit einem festen Port infrage. Die Auswahl gibt noch niemandem Zugriff. Der Host kann sein Spiel auch ohne laufendes Hosten im Browser öffnen.

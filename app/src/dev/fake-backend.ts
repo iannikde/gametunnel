@@ -1,6 +1,7 @@
 // Vorschau im Browser: spielt die Befehle der App mit Beispieldaten nach.
 // Nur für `pnpm dev` ohne Tauri, nie im fertigen Programm.
 import type { Platform } from "../requests/client";
+import type { ChatView } from "../requests/chat";
 import type { AppInfo } from "../requests/generated/AppInfo";
 import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
@@ -115,6 +116,26 @@ export function fakePlatform(): Platform {
   let localHttps: HttpsStatus = "missing";
   let inviteNumber = 0;
   const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
+  const conversations = new Map<string, ChatView["messages"]>([
+    [
+      OTHER_ID,
+      [
+        { id: "1", mine: false, text: "Noch eine Runde?", timestamp: Date.now() - 150_000 },
+        { id: "2", mine: true, text: "Bin dabei! Schickst du mir die Einladung?", timestamp: Date.now() - 85_000 },
+      ],
+    ],
+    [THIRD_ID, [{ id: "3", mine: false, text: "Ich bin morgen wieder online.", timestamp: Date.now() - 86_400_000 }]],
+  ]);
+  function conversation(id: string): ChatView {
+    const online = host.enabled && host.friends.find((peer) => peer.id === id)?.online;
+    const joined = friend.hosts.find((peer) => peer.id === id)?.state.kind === "online";
+    return { status: online ? "direct" : joined ? "relay" : "offline", messages: conversations.get(id) ?? [] };
+  }
+  function saveMessages(id: string, messages: ChatView["messages"]) {
+    conversations.set(id, messages.slice(-200));
+    emit("chat-changed", { id, incoming: false });
+    return conversation(id);
+  }
   const changed = () => {
     emit("host-status", structuredClone(host));
     emit("friend-status", structuredClone(friend));
@@ -144,7 +165,21 @@ export function fakePlatform(): Platform {
     friend_status: () => structuredClone(friend),
     factorio_available: () => false,
     take_invite: () => null,
-    host_detect_servers: () => (host.servers.some((s) => s.profile_id === "minecraft") ? [] : ["minecraft"]),
+    chat_status: ({ id }) => conversation(String(id)),
+    chat_send: ({ id, text }) => {
+      const current = conversation(String(id));
+      if (current.status !== "direct") return invalid("Keine direkte Verbindung.");
+      return saveMessages(String(id), [
+        ...current.messages,
+        { id: crypto.randomUUID(), text: String(text), mine: true, timestamp: Date.now() },
+      ]);
+    },
+    chat_delete: ({ id, messageId }) =>
+      saveMessages(
+        String(id),
+        conversation(String(id)).messages.filter((message) => message.id !== messageId),
+      ),
+    chat_clear: ({ id }) => saveMessages(String(id), []),
     web_detect: () => [5173, 3000],
     web_share: ({ name, address }) => {
       const port = Number(String(address).match(/^(?:http:\/\/)?(?:(?:localhost|127\.0\.0\.1|\[::1\]):)?(\d{1,5})\/?$/)?.[1]);

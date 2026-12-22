@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::auth::{AuthError, HostAuth, derive_password_key};
+use crate::chat::Chat;
 use crate::config::{
     Allowlist, ConfigDir, ConfigError, HostConfig, ServerConfig, load_toml, save_toml,
 };
@@ -115,6 +116,7 @@ pub struct HostService {
 }
 
 struct Inner {
+    chat: Chat,
     endpoint: Endpoint,
     dir: ConfigDir,
     access: Mutex<Access>,
@@ -226,6 +228,15 @@ impl HostService {
     ///
     /// Der Endpoint muss das GameTunnel-ALPN annehmen.
     pub fn start(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, HostError> {
+        let chat = Chat::new(dir.clone(), false);
+        Self::start_with_chat(endpoint, dir, chat)
+    }
+
+    pub(crate) fn start_with_chat(
+        endpoint: Endpoint,
+        dir: ConfigDir,
+        chat: Chat,
+    ) -> Result<Self, HostError> {
         let config = dir.load_host()?;
         validate_servers(&config.servers)?;
         // Ein früher gespeichertes Loopback-Ziel bleibt gesperrt. Die App
@@ -243,6 +254,7 @@ impl HostService {
             friends: Vec::new(),
         };
         let inner = Arc::new(Inner {
+            chat,
             endpoint,
             dir,
             access: Mutex::new(Access {
@@ -712,6 +724,7 @@ async fn accept_loop(inner: Arc<Inner>) {
 
 /// Der Nachweis bezieht sich nur auf den beim Start gelesenen Stand.
 struct Login {
+    chat_supported: bool,
     name: String,
     web_supported: bool,
     confirm: Option<Vec<u8>>,
@@ -759,6 +772,7 @@ impl Inner {
             host_name: access.config.name.clone(),
             servers: self.servers.borrow().clone(),
             confirm: login.confirm,
+            chat_supported: login.chat_supported && self.chat.enabled,
         };
         Ok((welcome, target, removed))
     }
@@ -808,6 +822,13 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemap
         result = tokio::time::timeout(LOGIN_TIMEOUT, write_message(&mut send, &welcome)) => matches!(result, Ok(Ok(()))),
     };
     if welcomed {
+        let chat_supported = matches!(
+            welcome,
+            HostMessage::Welcome {
+                chat_supported: true,
+                ..
+            }
+        );
         drop(slot);
         info!("[{}] verbunden", friend_id.fmt_short());
         let forwarder =
@@ -824,6 +845,7 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemap
             _ = removed.cancelled() => {}
             _ = forwarder.serve_until(conn.clone(), removed.clone()) => {}
             _ = control_loop(servers, web, send, recv) => {}
+            _ = inner.chat.run(&conn, true, chat_supported, &removed) => {}
             _ = paths => {}
         }
     }
@@ -866,6 +888,7 @@ async fn authenticate(
         name,
         auth,
         web_supported,
+        chat_supported,
     } = hello
     else {
         return Err(DenyReason::VersionMismatch);
@@ -883,6 +906,7 @@ async fn authenticate(
             return Ok(Login {
                 name,
                 web_supported,
+                chat_supported,
                 confirm: None,
                 revision: access.revision,
             });
@@ -914,6 +938,7 @@ async fn authenticate(
             Ok(Login {
                 name,
                 web_supported,
+                chat_supported,
                 confirm: Some(confirm),
                 revision,
             })
@@ -993,6 +1018,7 @@ mod tests {
             revision: 1,
         };
         let prior = Login {
+            chat_supported: false,
             name: "Alex".into(),
             web_supported: false,
             confirm: None,

@@ -9,6 +9,7 @@ use thiserror::Error;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use crate::chat::Chat;
 use crate::config::{ConfigDir, ConfigError, create_config_dir};
 use crate::endpoint::{EndpointOptions, bind_endpoint, load_or_create_secret_key};
 use crate::friend::{FriendError, FriendService};
@@ -41,6 +42,7 @@ pub enum StartError {
 pub struct GameTunnel {
     pub endpoint: Endpoint,
     pub host: HostService,
+    pub chat: Chat,
     pub friend: FriendService,
     pub dir: ConfigDir,
     relays_task: JoinHandle<()>,
@@ -54,7 +56,7 @@ impl GameTunnel {
         Self::start_with(dir, false).await
     }
 
-    /// Die Desktop-App kann Einladungen anzeigen und Browser-Spiele öffnen.
+    /// Die Desktop-App bietet Chat, unter Windows auch Browser-Spiele.
     pub async fn start_desktop(dir: ConfigDir) -> Result<Self, StartError> {
         Self::start_configured(dir, false, true).await
     }
@@ -67,7 +69,7 @@ impl GameTunnel {
     async fn start_configured(
         dir: ConfigDir,
         relay_only: bool,
-        web_supported: bool,
+        desktop: bool,
     ) -> Result<Self, StartError> {
         let lock = lock_instance(&dir)?;
         let secret_key = load_or_create_secret_key(&dir.key()).map_err(StartError::Key)?;
@@ -80,8 +82,13 @@ impl GameTunnel {
         })
         .await
         .map_err(|e| StartError::Bind(e.to_string()))?;
-        let mut app =
-            Self::with_endpoint_and_web_support(endpoint, dir, relay_settings, web_supported)?;
+        let mut app = Self::configured(
+            endpoint,
+            dir,
+            relay_settings,
+            desktop && cfg!(windows),
+            desktop,
+        )?;
         app._lock = Some(lock);
         Ok(app)
     }
@@ -102,16 +109,43 @@ impl GameTunnel {
         relay_settings: RelaySettings,
         web_supported: bool,
     ) -> Result<Self, StartError> {
+        Self::configured(endpoint, dir, relay_settings, web_supported, false)
+    }
+
+    /// Desktop-Funktionen mit einem lokalen Test-Endpoint ohne Internet prüfen.
+    pub fn with_desktop_endpoint(
+        endpoint: Endpoint,
+        dir: ConfigDir,
+        relay_settings: RelaySettings,
+        web_supported: bool,
+    ) -> Result<Self, StartError> {
+        Self::configured(endpoint, dir, relay_settings, web_supported, true)
+    }
+
+    fn configured(
+        endpoint: Endpoint,
+        dir: ConfigDir,
+        relay_settings: RelaySettings,
+        web_supported: bool,
+        chat_enabled: bool,
+    ) -> Result<Self, StartError> {
         // Erst alle fehleranfälligen Lesevorgänge abschließen. Nach dem Start
         // der Host-Aufgaben darf kein Fehler einen unsichtbaren Host hinterlassen.
         let friend_config = dir.load_friend().map_err(FriendError::from)?;
-        let host = HostService::start(endpoint.clone(), dir.clone())?;
-        let friend =
-            FriendService::from_config(endpoint.clone(), dir.clone(), friend_config, web_supported);
+        let chat = Chat::new(dir.clone(), chat_enabled);
+        let host = HostService::start_with_chat(endpoint.clone(), dir.clone(), chat.clone())?;
+        let friend = FriendService::from_config(
+            endpoint.clone(),
+            dir.clone(),
+            friend_config,
+            web_supported,
+            chat.clone(),
+        );
         let relays_task = tokio::spawn(watch_relays(endpoint.clone(), dir.clone(), relay_settings));
         Ok(Self {
             endpoint,
             host,
+            chat,
             friend,
             dir,
             relays_task,

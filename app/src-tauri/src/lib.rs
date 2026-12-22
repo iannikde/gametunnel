@@ -5,6 +5,7 @@
 //! die Oberfläche angebunden (Befehle und Ereignisse) und beim Beenden sauber
 //! heruntergefahren, damit Freunde sofort „offline“ sehen.
 
+mod chat;
 mod commands;
 mod factorio;
 mod state;
@@ -85,6 +86,10 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         commands::profiles,
         commands::host_status,
         commands::friend_status,
+        chat::chat_status,
+        chat::chat_send,
+        chat::chat_delete,
+        chat::chat_clear,
         commands::factorio_available,
         commands::start_factorio,
         commands::set_name,
@@ -116,14 +121,8 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
 fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     updates::setup(app)?;
     let started = match config_dir() {
-        Ok(dir) => tauri::async_runtime::block_on(async {
-            if cfg!(windows) {
-                GameTunnel::start_desktop(dir).await
-            } else {
-                GameTunnel::start(dir).await
-            }
-        })
-        .map_err(|e| e.to_string()),
+        Ok(dir) => tauri::async_runtime::block_on(GameTunnel::start_desktop(dir))
+            .map_err(|e| e.to_string()),
         Err(e) => Err(e.to_string()),
     };
     if let Err(reason) = &started {
@@ -132,6 +131,7 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(AppState::new(started));
     tray::create(app, show_main, quit)?;
     if let Ok(tunnel) = app.state::<AppState>().tunnel() {
+        chat::forward_changes(app, &tunnel.chat);
         forward_status(app, Arc::clone(tunnel));
     }
     setup_invites(app);

@@ -3,6 +3,7 @@ import { Settings, TriangleAlert, X } from "lucide-react";
 import { useEffect } from "react";
 
 import { useAppStore, type Tab } from "../store/app-store";
+import { useChatStore } from "../store/chat-store";
 import { useFriendStore } from "../store/friend-store";
 import { useHostStore } from "../store/host-store";
 import { useUpdateStore } from "../store/update-store";
@@ -12,6 +13,7 @@ import { Icon } from "../ui/icon";
 import { Appear } from "../ui/motion/appear";
 import { Notice } from "../ui/notice";
 import { panelId, tabId, Tabs } from "../ui/tabs";
+import { ChatDialog, UnreadChat } from "./chat";
 import { ConfirmHost } from "./confirm-host";
 import { HostScreen } from "./host-screen";
 import { JoinScreen } from "./join-screen";
@@ -32,6 +34,7 @@ export function AppShell() {
   const setTab = useAppStore((s) => s.setTab);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const startApp = useAppStore((s) => s.start);
+  const startChat = useChatStore((s) => s.start);
   const dismissAppError = useAppStore((s) => s.dismissError);
   const startHost = useHostStore((s) => s.start);
   const hostError = useHostStore((s) => s.error);
@@ -45,11 +48,12 @@ export function AppShell() {
     void startApp().then((ok) => {
       if (!ok) return;
       void startUpdates();
+      void startChat();
       void Promise.all([startHost(), startFriend(useAppStore.getState().info?.id)]).then(() => {
         if (useHostStore.getState().status?.enabled === false) useAppStore.getState().preferJoining();
       });
     });
-  }, [startApp, startHost, startFriend, startUpdates]);
+  }, [startApp, startHost, startFriend, startUpdates, startChat]);
 
   if (status === "loading") return null;
   if (status === "failed" || startError) {
@@ -66,9 +70,12 @@ export function AppShell() {
           <BrandMark />
           <h1 className="text-xl font-semibold">GameTunnel</h1>
         </div>
-        <Button variant="ghost" size="icon" aria-label="Einstellungen" onClick={() => setSettingsOpen(true)}>
-          <Icon icon={Settings} />
-        </Button>
+        <div className="flex min-w-0 items-center gap-1 pl-2">
+          <UnreadChat />
+          <Button variant="ghost" size="icon" aria-label="Einstellungen" onClick={() => setSettingsOpen(true)}>
+            <Icon icon={Settings} />
+          </Button>
+        </div>
       </header>
       <div className="px-4 pb-3">
         <Tabs label="Bereich" items={TABS} value={tab} onChange={setTab} />
@@ -102,6 +109,7 @@ export function AppShell() {
         {tab === "host" ? <HostScreen /> : <JoinScreen />}
       </main>
       <SettingsDialog />
+      <ChatDialog />
       <WebInvitation />
       <ConfirmHost />
     </div>

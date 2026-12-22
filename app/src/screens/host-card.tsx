@@ -117,7 +117,8 @@ function ConnectionDetails({ host, name, server }: HostProps & { server: ServerV
   async function askRemove() {
     const ok = await confirm({
       title: `„${name}“ entfernen?`,
-      description: "Du verlässt alle Spiele dieser Person. Zum Wiederkommen brauchst du die Einladung und eventuell das Passwort.",
+      description:
+        "Du verlässt alle Spiele dieser Person. Wenn dies euer letzter Kontakt ist, wird der Chat auf deinem PC gelöscht. Für die Rückkehr brauchst du die Einladung und eventuell das Passwort.",
       confirmLabel: "Entfernen",
       tone: "danger",
     });

@@ -15,6 +15,7 @@ import { Notice } from "../ui/notice";
 import { Section } from "../ui/section";
 import { StatusDot, StatusText } from "../ui/status-text";
 import { AddServerDialog } from "./add-server-dialog";
+import { ChatButton } from "./chat";
 import { displayName, formatPath, formatPorts, serverStatus } from "./format";
 import { FriendActions, WebGameRow } from "./host-web";
 import { PasswordDialog } from "./password-dialog";
@@ -262,16 +263,19 @@ function Friends({ status }: { status: HostStatus }) {
                   </StatusText>
                 }
                 trailing={
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Aktionen für ${name}`}
-                    aria-haspopup="dialog"
-                    disabled={busy}
-                    onClick={() => openFriend(friend.id)}
-                  >
-                    <Icon icon={Ellipsis} />
-                  </Button>
+                  <>
+                    <ChatButton id={friend.id} name={name} />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Aktionen für ${name}`}
+                      aria-haspopup="dialog"
+                      disabled={busy}
+                      onClick={() => openFriend(friend.id)}
+                    >
+                      <Icon icon={Ellipsis} />
+                    </Button>
+                  </>
                 }
               />
             );

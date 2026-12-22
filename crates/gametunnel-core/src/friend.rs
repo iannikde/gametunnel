@@ -22,6 +22,7 @@ use tracing::{debug, info, warn};
 
 use crate::ALPN;
 use crate::auth::{AuthError, FriendAuth, PasswordKey, derive_password_key};
+use crate::chat::Chat;
 use crate::config::{ConfigDir, ConfigError, FriendConfig, KnownHost, save_toml};
 use crate::control::{
     DenyReason, FriendMessage, HelloAuth, HostMessage, PROTOCOL_VERSION, ServerInfo, ServerStatus,
@@ -127,6 +128,7 @@ pub struct FriendService {
 }
 
 struct Inner {
+    chat: Chat,
     endpoint: Endpoint,
     dir: ConfigDir,
     web_supported: bool,
@@ -161,13 +163,25 @@ impl FriendService {
     /// Lädt die bekannten Hosts und verbindet sich mit allen.
     pub fn start(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, FriendError> {
         let config = dir.load_friend()?;
-        Ok(Self::from_config(endpoint, dir, config, false))
+        Ok(Self::from_config(
+            endpoint,
+            dir.clone(),
+            config,
+            false,
+            Chat::new(dir, false),
+        ))
     }
 
     /// Wie [`Self::start`], aber mit Empfang von Browser-Spiel-Einladungen.
     pub fn start_with_web(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, FriendError> {
         let config = dir.load_friend()?;
-        Ok(Self::from_config(endpoint, dir, config, true))
+        Ok(Self::from_config(
+            endpoint,
+            dir.clone(),
+            config,
+            true,
+            Chat::new(dir, false),
+        ))
     }
 
     pub(crate) fn from_config(
@@ -175,6 +189,7 @@ impl FriendService {
         dir: ConfigDir,
         config: FriendConfig,
         web_supported: bool,
+        chat: Chat,
     ) -> Self {
         let status = FriendStatus {
             name: config.name.clone(),
@@ -183,6 +198,7 @@ impl FriendService {
         let hosts = config.hosts.clone();
         let service = Self {
             inner: Arc::new(Inner {
+                chat,
                 endpoint,
                 dir,
                 web_supported,
@@ -540,10 +556,11 @@ impl Session {
                 &name,
                 key.as_ref(),
                 self.inner.web_supported,
+                self.inner.chat.enabled,
             ),
         )
         .await;
-        let (send, recv, host_name, servers) = match login {
+        let (send, recv, host_name, servers, chat_supported) = match login {
             Ok(Ok(welcome)) => welcome,
             Ok(Err(LoginError::Denied(reason))) => {
                 if reason == DenyReason::NotHosting {
@@ -579,7 +596,10 @@ impl Session {
             v.servers = views;
         });
         conn_tx.send_replace(Some(conn.clone()));
-        self.online(&conn, send, recv, tunnel, listeners).await
+        tokio::select! {
+            outcome = self.online(&conn, send, recv, tunnel, listeners) => outcome,
+            _ = self.inner.chat.run(&conn, false, chat_supported, &self.cancel) => Outcome::Disconnected,
+        }
     }
 
     async fn online(
@@ -692,7 +712,8 @@ async fn login(
     name: &str,
     password: Option<&PasswordKey>,
     web_supported: bool,
-) -> Result<(SendStream, RecvStream, String, Vec<ServerInfo>), LoginError> {
+    chat_supported: bool,
+) -> Result<(SendStream, RecvStream, String, Vec<ServerInfo>, bool), LoginError> {
     let failed = |e: &dyn std::fmt::Display| LoginError::Failed(format!("Anmeldung gestört: {e}"));
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| failed(&e))?;
     send.write_all(&[StreamKind::Control as u8])
@@ -710,6 +731,7 @@ async fn login(
         name: name.to_owned(),
         auth,
         web_supported,
+        chat_supported,
     };
     write_message(&mut send, &hello)
         .await
@@ -734,6 +756,7 @@ async fn login(
                 host_name,
                 servers,
                 confirm,
+                chat_supported,
             } => {
                 if let (Some(check), Some(confirm)) = (&check, &confirm) {
                     check
@@ -742,7 +765,7 @@ async fn login(
                 } else if check.is_some() {
                     return Err(failed(&"Host hat das Passwort nicht bestätigt"));
                 }
-                return Ok((send, recv, host_name, servers));
+                return Ok((send, recv, host_name, servers, chat_supported));
             }
             HostMessage::Denied { reason } => return Err(LoginError::Denied(reason)),
             _ => debug!("Nachricht vor dem Willkommen ignoriert"),

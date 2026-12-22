@@ -291,6 +291,7 @@ async fn web_invites_require_support_and_do_not_grant_raw_tcp() {
         name: "Älterer Client".into(),
         auth: HelloAuth::Password { spake },
         web_supported: false,
+        chat_supported: false,
     };
     write_message(&mut send, &hello).await.unwrap();
     let HostMessage::Challenge { spake } = read_message(&mut recv).await.unwrap() else {
@@ -443,6 +444,7 @@ async fn password_rotation_during_login_rejects_the_pending_confirmation() {
         name: "Testspieler".into(),
         auth: HelloAuth::Password { spake },
         web_supported: false,
+        chat_supported: false,
     };
     write_message(&mut send, &hello).await.unwrap();
     let HostMessage::Challenge { spake } = read_message(&mut recv).await.unwrap() else {
