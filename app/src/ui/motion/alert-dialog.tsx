@@ -43,7 +43,7 @@ export function AlertDialog({
             <div className="pointer-events-none fixed inset-0 flex items-center justify-center p-4">
               <RadixAlert.Content asChild forceMount>
                 <m.div
-                  className="pointer-events-auto flex w-full max-w-[360px] flex-col gap-4 rounded-lg bg-surface p-5 shadow-float"
+                  className="pointer-events-auto flex max-h-full w-full max-w-[360px] flex-col gap-4 overflow-y-auto overscroll-contain rounded-lg bg-surface p-5 wrap-anywhere shadow-float"
                   initial={{ opacity: 0, scale: 0.96 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.96 }}
@@ -53,7 +53,7 @@ export function AlertDialog({
                     <RadixAlert.Title className="text-xl font-semibold">{title}</RadixAlert.Title>
                     <RadixAlert.Description className="text-sm text-muted">{description}</RadixAlert.Description>
                   </div>
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     <RadixAlert.Cancel asChild>
                       <Button variant="secondary">{cancelLabel}</Button>
                     </RadixAlert.Cancel>

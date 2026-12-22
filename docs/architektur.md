@@ -118,7 +118,7 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 
 ## Desktop-App
 
-- **Tauri 2**, ein Fenster (420 × 600, mindestens 380 × 480) mit den Reitern „Hosten“ und „Mitspielen“ und Einstellungen.
+- **Tauri 2**, ein festes Fenster (420 × 600) mit den Reitern „Hosten“ und „Mitspielen“ und Einstellungen. Listen und Dialoge bleiben ohne sichtbare Scrollbalken bedienbar.
 - **Befehle:** 20 Tauri-Befehle in `commands.rs` und drei in `updates.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status`, `invite` und `update-progress`.
 - **Typen:** `ts-rs` erzeugt beim `cargo test` die TypeScript-Typen nach `app/src/requests/generated/`.
 - **Infobereich:** Schließen versteckt das Fenster. Das Symbol zeigt grau (nichts aktiv), grün (hostet oder verbunden) oder orange (Passwort fehlt, Host weist ab). Beenden meldet bei Freunden und Hosts ab, höchstens 3 s.

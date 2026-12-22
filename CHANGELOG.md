@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- Die Desktop-App hat eine feste Fenstergröße von 420 × 600. Listen und Dialoge lassen sich ohne sichtbare Scrollbalken weiter durchblättern.
 - Für Mitwirkende gibt es einen separaten [Controller-Test unter Windows](README.md#optionaler-controller-test-für-windows-11-x64). Er prüft lokal mit C-Dogs SDL, ob sich zwei Figuren unabhängig steuern lassen. Die normale App bleibt treiberfrei.
 
 ## 0.2.0 – 2026-12-20

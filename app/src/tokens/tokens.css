@@ -120,6 +120,15 @@ body,
   height: 100%;
 }
 
+/* Auch in langen Listen und Dialogen bleibt das Scrollen möglich. */
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+}
+
 body {
   margin: 0;
   background: var(--background);

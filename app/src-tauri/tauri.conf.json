@@ -15,8 +15,8 @@
         "title": "GameTunnel",
         "width": 420,
         "height": 600,
-        "minWidth": 380,
-        "minHeight": 480,
+        "resizable": false,
+        "maximizable": false,
         "center": true
       }
     ],

@@ -36,7 +36,7 @@ export function Dialog({ open, onOpenChange, title, description, children }: Dia
             <div className="pointer-events-none fixed inset-0 flex items-center justify-center p-4">
               <RadixDialog.Content asChild forceMount {...(description ? {} : { "aria-describedby": undefined })}>
                 <m.div
-                  className="pointer-events-auto flex max-h-full w-full max-w-[400px] flex-col gap-4 overflow-y-auto rounded-lg bg-surface p-5 shadow-float"
+                  className="pointer-events-auto flex max-h-full w-full max-w-[400px] flex-col gap-4 overflow-y-auto overscroll-contain rounded-lg bg-surface p-5 wrap-anywhere shadow-float"
                   initial={{ opacity: 0, y: motion.offset * 2 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: motion.offset * 2 }}
@@ -75,5 +75,5 @@ export function DialogClose({ children }: { children: ReactNode }) {
 
 /** Knopfleiste am Ende eines Dialogs, Hauptaktion rechts. */
 export function DialogActions({ children }: { children: ReactNode }) {
-  return <div className="flex justify-end gap-2 pt-1">{children}</div>;
+  return <div className="flex flex-wrap justify-end gap-2 pt-1">{children}</div>;
 }
