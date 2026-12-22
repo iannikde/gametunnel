@@ -126,7 +126,7 @@ export function WebGameRow({ game }: { game: WebGame }) {
 }
 
 function inviteHint(status: HostStatus, friend: FriendView) {
-  if (!status.web_games.length) return "Füge zum Einladen zuerst ein Browser-Spiel hinzu.";
+  if (!status.web_games.length) return "Füge zum Einladen zuerst ein Browser-Spiel oder Couch-Koop hinzu.";
   if (!status.enabled) return "Starte das Hosten, um eine Einladung zu senden.";
   if (!friend.online) return "Du kannst diese Person einladen, sobald sie wieder online ist.";
   if (!friend.web_supported) return "Diese Person braucht die GameTunnel-App für Windows mit Unterstützung für Browser-Spiele.";
@@ -145,6 +145,7 @@ export function FriendActions({ status }: { status: HostStatus }) {
   const friend = status.friends.find((item) => item.id === id);
   if (!friend) return null;
   const hint = inviteHint(status, friend);
+  const couch = status.web_games.some((game) => game.couch);
 
   async function askRemoveFriend(person: FriendView) {
     const ok = await confirm({
@@ -164,7 +165,9 @@ export function FriendActions({ status }: { status: HostStatus }) {
       title={displayName(friend, status.friends)}
       description={
         hint ??
-        "Lade nur vertraute Freunde ein. Sie bekommen Zugriff auf den ganzen ausgewählten Server. Zum Mitspielen brauchen sie Windows."
+        (couch
+          ? "Lade nur vertraute Freunde ein. Couch-Koop erlaubt einen Gast pro Runde. Bei Browser-Spielen teilst du den ganzen Server."
+          : "Lade nur vertraute Freunde ein. Sie bekommen Zugriff auf den ganzen ausgewählten Server. Zum Mitspielen brauchen sie Windows.")
       }
     >
       {error && (
@@ -173,12 +176,12 @@ export function FriendActions({ status }: { status: HostStatus }) {
         </Notice>
       )}
       {status.web_games.length > 0 && (
-        <ItemGroup label="Zum Browser-Spiel einladen">
+        <ItemGroup label="Zum Spiel einladen">
           {status.web_games.map((game) => (
             <Item
               key={game.id}
-              title={game.name}
-              description={`localhost:${game.port}`}
+              title={game.couch === "pong" ? "Doppel-Pong" : game.couch === "window" ? "Spielfenster" : game.name}
+              description={game.couch ? "Couch-Koop · 1 Gast" : `localhost:${game.port}`}
               trailing={
                 <Button disabled={busy || !!hint} aria-label={`Zu ${game.name} einladen`} onClick={() => void invite(game.id)}>
                   <Icon icon={Send} size={16} /> Einladen

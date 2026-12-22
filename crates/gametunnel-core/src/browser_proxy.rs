@@ -8,7 +8,7 @@ mod http;
 pub use discovery::{detect, resolve};
 
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,12 +29,12 @@ pub enum BrowserAccess {
 }
 
 pub(crate) async fn serve_host(
-    target: SocketAddr,
+    target: crate::web::WebTarget,
     send: SendStream,
     recv: RecvStream,
     cancel: CancellationToken,
 ) {
-    if target.ip().is_loopback() {
+    if !matches!(&target,crate::web::WebTarget::Http(addr) if !addr.ip().is_loopback()) {
         http::serve(
             tokio::io::join(recv, send),
             http::Target::Game(target, None),

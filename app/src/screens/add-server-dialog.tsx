@@ -1,5 +1,5 @@
 // Server hinzufügen: Spiel aus der Liste oder eigene Ports.
-import { ChevronRight, Globe, TriangleAlert } from "lucide-react";
+import { ChevronRight, Globe, Sofa, TriangleAlert } from "lucide-react";
 import type { FormEvent } from "react";
 
 import type { NewServer } from "../requests/host";
@@ -14,6 +14,7 @@ import { ItemGroup, PressableItem } from "../ui/item";
 import { Dialog, DialogActions } from "../ui/motion/dialog";
 import { Notice } from "../ui/notice";
 import { StatusText } from "../ui/status-text";
+import { CouchIntro, WindowSetup } from "./couch";
 import { WebGameForm } from "./host-web";
 
 const CUSTOM = "custom";
@@ -23,6 +24,7 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
   const step = useHostStore((s) => s.addStep);
   const detected = useHostStore((s) => s.detected);
   const servers = useHostStore((s) => s.status?.servers);
+  const couchActive = useHostStore((s) => s.status?.web_games.some((game) => game.couch));
   const formError = useHostStore((s) => s.formError);
   const busy = useHostStore((s) => s.busy);
   const closeDialog = useHostStore((s) => s.closeDialog);
@@ -38,6 +40,27 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
 
   const onOpenChange = (next: boolean) => !next && closeDialog();
   const taken = new Set(servers?.map((server) => server.profile_id));
+
+  if (step === "couch") {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange} title="Couch-Koop">
+        <CouchIntro />
+      </Dialog>
+    );
+  }
+
+  if (step === "window") {
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title="Eigene Spiele zu zweit"
+        description="Starte ein Spiel mit lokalem Koop im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes. Wähle hier sein Fenster aus."
+      >
+        <WindowSetup />
+      </Dialog>
+    );
+  }
 
   if (step === "web") {
     return (
@@ -98,6 +121,14 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
           description="Lokal starten, per HTTPS spielen"
           disabled={busy}
           onPress={() => setAddStep("web")}
+          trailing={<Icon icon={ChevronRight} className="text-muted" />}
+        />
+        <PressableItem
+          title="Couch-Koop"
+          leading={<Icon icon={Sofa} size={32} />}
+          description={couchActive ? "Runde läuft bereits" : "Pong testen oder Spielfenster teilen"}
+          disabled={busy || couchActive}
+          onPress={() => setAddStep("couch")}
           trailing={<Icon icon={ChevronRight} className="text-muted" />}
         />
         {profiles.map((profile) => {

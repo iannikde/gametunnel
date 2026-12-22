@@ -320,3 +320,18 @@ fn chat_commands_require_a_saved_peer_and_only_remove_local_history() {
     app.ok("friend_remove_host", peer);
     assert!(!path.exists());
 }
+
+#[test]
+fn couch_pong_requires_no_address_and_stops_with_its_grant() {
+    let app = TestApp::start();
+    let start = json!({"windowId":null});
+    assert_eq!(app.call("couch_start", start.clone()).unwrap(), Value::Null);
+    let status = app.call("host_status", json!({})).unwrap();
+    let game = &status["web_games"][0];
+    assert_eq!(game["couch"], "pong");
+    let id = json!({"gameId":game["id"]});
+    assert!(app.call("couch_status", id.clone()).unwrap().is_string());
+    assert!(app.call("couch_start", start).is_err());
+    app.call("web_stop", id.clone()).unwrap();
+    assert!(app.call("couch_status", id).is_err());
+}

@@ -56,7 +56,7 @@ Bei **Valheim mit Crossplay** nutzt ihr den Beitrittscode aus Valheim. Für **Fa
 Beide Seiten brauchen eine App mit dieser Funktion. Zum Öffnen per HTTPS wird derzeit Windows benötigt. Ältere Clients können weiterhin an normalen Spielservern teilnehmen.
 
 1. Starte dein Spiel wie gewohnt, etwa mit `npm run dev`. Lass den Server laufen.
-2. Wähle **Hosten → Browser-Spiel hinzufügen**. Hast du schon Spiele eingerichtet, nimm **Hinzufügen → Browser-Spiel**. Klicke auf **Suchen** und wähle die angezeigte Adresse oder füge die lokale HTTP-Adresse aus deinem Terminal ein. Prüfe, dass es wirklich dein Spiel ist.
+2. Wähle **Hosten → Browser-Spiel**. Hast du schon Spiele eingerichtet, nimm **Hinzufügen → Browser-Spiel**. Klicke auf **Suchen** und wähle die angezeigte Adresse. Du kannst auch `5173`, `localhost:5173` oder die lokale HTTP-Adresse aus deinem Terminal einfügen. Prüfe, dass es wirklich dein Spiel ist.
 3. Zum Ausprobieren auf demselben PC reicht das Öffnen-Symbol beim Spiel. Für Freunde starte das Hosten. Neue Freunde verbinden sich einmal per Verbindungslink und Passwort mit dir.
 4. Klicke bei einem verbundenen Freund auf **…** oder mit der rechten Maustaste auf die Zeile. Wähle beim gewünschten Spiel **Einladen**.
 5. Dein Freund bekommt in GameTunnel eine Einladung mit einem kurzen Systemton. **Im Browser öffnen** startet das Spiel im Standardbrowser. Solange die Einladung gültig ist, geht das auch später unter **Mitspielen**.
@@ -80,6 +80,24 @@ Fliege mit **WASD** oder den **Pfeiltasten** und drücke die **Leertaste** für 
 Klicke neben einem Freund oder Host auf die Sprechblase. Beide brauchen eine App mit Chat. Ihr könnt schreiben, solange beide online sind und sich direkt erreichen. Bei einer reinen Relay-Verbindung bleibt der Chat gesperrt. Auch bei einer direkten Spielverbindung können Router oder Firewalls den zusätzlichen UDP-Weg blockieren. Es gibt keinen Nachrichtendienst und keine Zustellung an abwesende Personen.
 
 Die Übertragung ist Ende-zu-Ende verschlüsselt. Jede Seite speichert die letzten 200 Nachrichten pro Kontakt **im Klartext** unter `chats/<ID>.txt` im GameTunnel-Konfigurationsordner. Über **Bearbeiten** kannst du einzelne Nachrichten oder den Verlauf auf deinem Gerät löschen, auch offline. Wenn du den letzten Eintrag der Person aus beiden Reitern entfernst, löscht die App den lokalen Verlauf ebenfalls. Die andere Kopie und etwaige Backups bleiben erhalten.
+
+## Couch-Koop (Entwicklungsstand, experimentell)
+
+### Mit Doppel-Pong beginnen
+
+1. Öffne unter **Hosten** direkt **Couch-Koop** oder wähle **Hinzufügen → Couch-Koop**. Klicke auf **Pong öffnen**. Den lokalen HTTPS-Zugang richtest du wie bei Browser-Spielen ein. Für Pong braucht ihr weder Treiber noch ein zusätzliches Spiel.
+2. Probiere das Spiel lokal aus. Links steuerst du mit **W/S**, rechts mit **↑/↓**. Haltet den Ball gemeinsam zwölf Schläge lang im Spiel.
+3. Starte das Hosten und lade eine verbundene Person über **Freunde → … → Doppel-Pong** ein. Sie öffnet die Einladung im Browser und übernimmt den rechten Schläger. Dein PC führt die einzige Partie aus.
+4. Über **Beenden** beim Spiel stoppst du die Runde und widerrufst die Einladung.
+
+### Ein vorhandenes Spiel testen
+
+Das Spiel muss schon lokalen Mehrspielerbetrieb mit einem zweiten Controller unterstützen. Nur der Host startet das Spiel. Der Gast bekommt das Bild im Browser und steuert ein virtuelles Xbox-Gamepad. Die Funktion braucht keine Änderung an den Spieldateien und keinen Steam-Remote-Play-Aufruf. Prüfe die Nutzungsbedingungen des jeweiligen Spiels.
+
+- Nur der Host braucht für den Fenstertest Windows 11 x64 und den separat installierten [Treiber usbip-win2](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1). Der Treiber bleibt nach Spielende installiert. Starte GameTunnel ohne Administratorrechte.
+- Starte das Spiel im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes. Wähle **Couch-Koop → Spielfenster auswählen**. Prüfe den Fenstertitel. Erst bei deiner Bestätigung lädt GameTunnel [VIIPER 0.10.1](https://github.com/Alia5/VIIPER/releases/tag/v0.10.1) vorübergehend herunter und prüft die Datei. Der virtuelle Controller ist systemweit sichtbar.
+- Lade nur eine vertraute Person ein. Wechsle ins Spiel. Dein Gast lässt alle Tasten los, öffnet die Einladung und klickt auf **Controller aktivieren**. Zum Beitreten kann er **Start** oder **A** ausprobieren. An der Tastatur entsprechen ihnen **Enter** und **J**. Der Gast kann ein Standard-Gamepad oder die eingeblendete Tastenbelegung verwenden.
+- Das Bild und die Steuerung pausieren, sobald das gewählte Fenster den Fokus verliert. Mit **Beenden** in GameTunnel stoppst du die Freigabe und trennst den Controller. Der Versuch überträgt bislang keinen Ton. Spiele mit exklusivem Vollbild, gesperrter Aufnahme oder fehlender Erkennung nachträglich angeschlossener Controller können scheitern. Ein erfolgreicher Test mit LEGO unter Windows steht aus.
 
 ## Häufige Fragen
 
@@ -127,7 +145,7 @@ Zum Prüfen dienen `cargo fmt --check`, `cargo clippy --all-targets`, `cargo tes
 
 ### Optionaler Controller-Test für Windows 11 (x64)
 
-Mit `cargo run --locked --release -p gametunnel-controller-test` lässt sich ein zweiter Spieler lokal testen. Der Versuch läuft getrennt von der App und ist kein Online-Koop. Für das normale GameTunnel brauchst du keinen Treiber.
+Mit `cargo run --locked --release -p gametunnel-controller-test` lässt sich ein zweiter Spieler lokal testen. Dieser Hardwaretest läuft separat. Nur der Host des Spielfensters und der Hardwaretest brauchen den Treiber.
 
 Der Test prüft zuerst, ob der Treiber [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1) verfügbar ist. Die Installation bleibt dir überlassen. Nach Bestätigung lädt das Programm [VIIPER 0.10.1](https://github.com/Alia5/VIIPER/releases/tag/v0.10.1) und [C-Dogs SDL 2.5.0](https://github.com/cxong/cdogs-sdl/releases/tag/2.5.0) von GitHub, prüft die SHA-256-Summen und startet beide aus einem temporären Ordner. Der virtuelle Xbox-Controller ist für Windows systemweit sichtbar. Nur wenn das gestartete Spiel im Vordergrund ist, werden die sechs Spieltasten auf den Controller übertragen.
 

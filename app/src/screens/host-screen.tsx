@@ -1,5 +1,5 @@
 // Reiter „Hosten“: Vom Spiel zur Einladung, dann Server und Freunde verwalten.
-import { Check, Copy, Ellipsis, Gamepad2, Globe, KeyRound, Play, Plus, Settings, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Copy, Ellipsis, Gamepad2, Globe, KeyRound, Play, Plus, Settings, Sofa, Trash2, TriangleAlert } from "lucide-react";
 
 import type { HostStatus, NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
@@ -16,6 +16,7 @@ import { Section } from "../ui/section";
 import { StatusDot, StatusText } from "../ui/status-text";
 import { AddServerDialog } from "./add-server-dialog";
 import { ChatButton } from "./chat";
+import { CouchRow } from "./couch";
 import { displayName, formatPath, formatPorts, serverStatus } from "./format";
 import { FriendActions, WebGameRow } from "./host-web";
 import { PasswordDialog } from "./password-dialog";
@@ -29,7 +30,8 @@ export function HostScreen() {
 
   if (!status) return null;
   const hasGames = status.servers.length > 0 || status.web_games.length > 0;
-  const inviteFirst = status.enabled && status.web_games.length > 0 && status.friends.length > 0;
+  const inviteFirst =
+    status.enabled && status.web_games.length > 0 && !status.web_games.some((game) => game.couch) && status.friends.length > 0;
   const friends = (status.has_password || status.friends.length > 0) && <Friends status={status} />;
 
   const onAdd: AddServer = (server, label) => {
@@ -68,6 +70,7 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
   const step = hostStep(status);
   const suggestion = step === "game" && detected.length === 1 ? profiles.find((p) => p.id === detected[0]) : undefined;
   const hasWeb = status.web_games.length > 0;
+  const hasCouch = status.web_games.some((game) => game.couch);
   const offline = step === "invite" && !hasWeb && status.servers.every((server) => server.status === "offline");
   const chooseGame = () => openDialog("add-server");
   const next = {
@@ -89,11 +92,15 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
     },
     start: {
       title: "Bereit zum Hosten",
-      hint: !hasWeb
-        ? "Beim Start gibst du alle aufgeführten Server für deine Freunde frei."
-        : status.servers.length
-          ? "Deine Spielserver sind für alle Freunde erreichbar. Zum Browser-Spiel lädst du einzeln ein."
-          : "Nach dem Start kannst du einzelne Freunde zum Browser-Spiel einladen.",
+      hint: hasCouch
+        ? status.servers.length
+          ? "Du gibst alle Spielserver frei. Zum Couch-Koop lädst du eine Person ein."
+          : "Starte das Hosten. Lade dann unter „Freunde“ eine Person zum Couch-Koop ein."
+        : !hasWeb
+          ? "Beim Start gibst du alle aufgeführten Server für deine Freunde frei."
+          : status.servers.length
+            ? "Deine Spielserver sind für alle Freunde erreichbar. Zum Browser-Spiel lädst du einzeln ein."
+            : "Nach dem Start kannst du einzelne Freunde zum Browser-Spiel einladen.",
       label: "Hosten starten",
       icon: Play,
       run: () => void setEnabled(true),
@@ -102,9 +109,11 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
       title: "Hosten aktiv",
       hint: inviteCopied
         ? "Einladung kopiert. Füge sie in euren Chat ein und teile das Passwort getrennt."
-        : hasWeb
-          ? "Neue Freunde verbinden sich per Link und Passwort. Lade sie danach über die drei Punkte zum Spiel ein."
-          : "Schick deinen Freunden die Einladung und teile das Passwort getrennt.",
+        : hasCouch && status.friends.length
+          ? "Lade unter „Freunde“ über die drei Punkte eine Person zum Couch-Koop ein. Neue Freunde brauchen zuerst den Verbindungslink und das Passwort."
+          : hasWeb
+            ? "Neue Freunde verbinden sich per Link und Passwort. Lade sie danach über die drei Punkte zum Spiel ein."
+            : "Schick deinen Freunden die Einladung und teile das Passwort getrennt.",
       label: inviteCopied ? "Kopiert" : hasWeb ? "Verbindungslink kopieren" : "Einladung kopieren",
       icon: inviteCopied ? Check : Copy,
       run: () => void copyInvite(),
@@ -130,7 +139,7 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
         </h2>
         {status.enabled && (
           <Button disabled={busy} onClick={() => void setEnabled(false)} aria-label="Hosten beenden">
-            Beenden
+            {hasCouch ? "Hosten beenden" : "Beenden"}
           </Button>
         )}
       </div>
@@ -150,10 +159,19 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
         </Button>
       )}
       {step === "game" && (
-        <Button disabled={busy} onClick={() => openDialog("add-server", "web")}>
-          <Icon icon={Globe} size={16} />
-          Browser-Spiel hinzufügen
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            className="flex-1 px-2"
+            aria-label="Browser-Spiel hinzufügen"
+            disabled={busy}
+            onClick={() => openDialog("add-server", "web")}
+          >
+            <Icon icon={Globe} size={16} /> Browser-Spiel
+          </Button>
+          <Button className="flex-1 px-2" disabled={busy} onClick={() => openDialog("add-server", "couch")}>
+            <Icon icon={Sofa} size={16} /> Couch-Koop
+          </Button>
+        </div>
       )}
       {offline && (
         <Notice tone="warning" icon={TriangleAlert}>
@@ -191,9 +209,16 @@ function Servers({ servers, web_games: games }: Pick<HostStatus, "servers" | "we
       }
     >
       <ItemGroup label="Meine Spiele">
-        {games.map((game) => (
-          <WebGameRow key={game.id} game={game} />
-        ))}
+        {games
+          .filter((game) => game.couch)
+          .map((game) => (
+            <CouchRow key={game.id} game={game} />
+          ))}
+        {games
+          .filter((game) => !game.couch)
+          .map((game) => (
+            <WebGameRow key={game.id} game={game} />
+          ))}
         {servers.map((server) => {
           const state = serverStatus(server.status);
           return (

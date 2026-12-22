@@ -671,3 +671,90 @@ async fn host_rejects_overlapping_ports() {
     let err = host.add_server(None, "terraria", vec![]).unwrap_err();
     assert!(err.to_string().contains("TCP 7777"), "{err}");
 }
+
+/// Führt das Bild eines Testfensters und einen Gastcontroller über zwei echte
+/// GameTunnel-Dienste. Keine Fensterfreigabe und kein Treiber im Testprozess.
+#[tokio::test]
+async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
+    use futures_util::{SinkExt, StreamExt};
+    use gametunnel_core::couch::{CouchMode, Session};
+    use tokio_tungstenite::{
+        client_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    let ep = host_endpoint().await;
+    let host = HostService::start(ep.clone(), temp_dir("couch")).unwrap();
+    host.set_target_ip(Some(TEST_TARGET)).unwrap();
+    host.set_password("geheim").unwrap();
+    let room = Session::new(CouchMode::Window);
+    host.add_couch(room.clone()).unwrap();
+    assert_eq!(
+        host.add_couch(Session::new(CouchMode::Pong)),
+        Err(WebError::CouchBusy)
+    );
+    host.set_enabled(true).unwrap();
+    let id = host.snapshot().web_games[0].id.clone();
+    let (a, alice) = web_friend(&ep).await;
+    let (b, bob) = web_friend(&ep).await;
+    host.invite_web_game(&a, &id).unwrap();
+    let invite = next_invite(&alice, "").await;
+    assert_eq!(host.invite_web_game(&b, &id), Err(WebError::GuestBusy));
+    assert!(bob.web_access(&ep.id(), &invite.id).is_err());
+    let access = alice.web_access(&ep.id(), &invite.id).unwrap();
+    let (writer, reader) = access.open().await.unwrap();
+    let name = "spiel-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.gt-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.localhost:54000";
+    let mut request = format!("wss://{name}/pad").into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("origin", format!("https://{name}").parse().unwrap());
+    let mut socket =
+        tokio::time::timeout(WAIT, client_async(request, tokio::io::join(reader, writer)))
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+    let role = tokio::time::timeout(WAIT, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(role, Message::text("window:guest"));
+    let frame = vec![0xff, 0xd8, 0xff, 0xd9];
+    tokio::time::timeout(WAIT, async {
+        loop {
+            room.frame(frame.clone());
+            let next = socket.next().await.unwrap().unwrap();
+            if next.is_binary() {
+                assert_eq!(next, Message::binary(frame.clone()));
+                break;
+            }
+        }
+        socket.send(Message::binary(vec![0])).await.unwrap();
+        socket
+            .send(Message::binary(vec![1, 16, 7, 0, 20, 0, 0]))
+            .await
+            .unwrap();
+        while room.input() != Some((4097, 7, 20)) {
+            tokio::task::yield_now().await;
+        }
+        host.remove_friend(&a).unwrap();
+        while room.input() != Some((0, 0, 0)) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    host.invite_web_game(&b, &id).unwrap();
+    let other = next_invite(&bob, "").await;
+    let granted = bob.web_access(&ep.id(), &other.id).unwrap();
+    host.set_enabled(false).unwrap();
+    assert!(room.stopped());
+    assert!(room.input().is_none());
+    tokio::time::timeout(WAIT, granted.cancellation().cancelled())
+        .await
+        .unwrap();
+    assert!(host.snapshot().web_games.is_empty());
+    host.shutdown();
+    ep.close().await;
+}

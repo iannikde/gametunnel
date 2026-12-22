@@ -10,6 +10,7 @@ pub mod browser_proxy;
 pub mod chat;
 pub mod config;
 pub mod control;
+pub mod couch;
 pub mod detect;
 pub mod endpoint;
 pub mod forward;

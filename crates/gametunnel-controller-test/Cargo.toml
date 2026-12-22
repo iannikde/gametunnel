@@ -1,21 +1,38 @@
 [package]
 name = "gametunnel-controller-test"
-description = "Eigenständiger lokaler Windows-Test für einen zweiten Spieler"
+description = "Windows-Fenster und virtueller Controller für Couch-Koop und lokalen Hardwaretest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
-[dependencies]
+[target.'cfg(not(windows))'.dev-dependencies]
 anyhow = "1.0.105"
 sha2 = "0.10"
 tempfile = "3.27"
 viiper-client = "=0.10.1"
 
 [target.'cfg(windows)'.dependencies]
+anyhow = "1.0.105"
+sha2 = "0.10"
+tempfile = "3.27"
+viiper-client = "=0.10.1"
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Security",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",

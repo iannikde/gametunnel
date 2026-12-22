@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
+use crate::couch::{CouchMode, Session};
 use crate::host::clean_name;
 use crate::wire::StreamKind;
 
@@ -22,6 +23,10 @@ pub enum WebError {
     InvalidTarget,
     #[error("Dieses Browser-Spiel wurde bereits hinzugefügt")]
     Duplicate,
+    #[error("Beende zuerst die laufende Couch-Koop-Runde")]
+    CouchBusy,
+    #[error("Es ist schon jemand eingeladen. Beende die Runde, um den Gast zu wechseln")]
+    GuestBusy,
     #[error("Höchstens {MAX_WEB_GAMES} Browser-Spiele gleichzeitig")]
     TooManyGames,
     #[error("Das Browser-Spiel wurde bereits beendet")]
@@ -49,6 +54,15 @@ pub struct WebGame {
     pub id: String,
     pub name: String,
     pub port: u16,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub couch: Option<CouchMode>,
+}
+
+#[derive(Clone)]
+pub(crate) enum WebTarget {
+    Http(SocketAddr),
+    Couch(Session),
 }
 
 /// Nur der eingeladene Freund erhält die Kennung, nie die Zieladresse.
@@ -61,14 +75,14 @@ pub struct WebInvite {
 
 pub(crate) struct HostedGame {
     pub info: WebGame,
-    pub target: SocketAddr,
+    pub target: WebTarget,
     cancel: CancellationToken,
 }
 
 /// Lokale Vorschau auf dem Host-PC, unabhängig von Einladungen und Netzwerk.
 #[derive(Clone)]
 pub struct WebLocalAccess {
-    pub(crate) target: SocketAddr,
+    pub(crate) target: WebTarget,
     pub(crate) cancel: CancellationToken,
 }
 
@@ -96,15 +110,33 @@ impl HostedGame {
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| "Browser-Spiel".into()),
                 port: target.port(),
+                couch: None,
             },
-            target,
+            target: WebTarget::Http(target),
+            cancel: CancellationToken::new(),
+        })
+    }
+
+    pub fn couch(session: Session) -> Result<Self, WebError> {
+        let name = match session.mode() {
+            CouchMode::Pong => "Couch-Koop · Doppel-Pong",
+            CouchMode::Window => "Couch-Koop · Spielfenster",
+        };
+        Ok(Self {
+            info: WebGame {
+                id: random_id()?,
+                name: name.into(),
+                port: 0,
+                couch: Some(session.mode()),
+            },
+            target: WebTarget::Couch(session),
             cancel: CancellationToken::new(),
         })
     }
 
     pub fn local_access(&self) -> WebLocalAccess {
         WebLocalAccess {
-            target: self.target,
+            target: self.target.clone(),
             cancel: self.cancel.child_token(),
         }
     }
@@ -116,7 +148,7 @@ impl HostedGame {
                 id: random_id()?,
                 name: self.info.name.clone(),
             },
-            target: self.target,
+            target: self.target.clone(),
             cancel: session.child_token(),
         })
     }
@@ -124,6 +156,9 @@ impl HostedGame {
 
 impl Drop for HostedGame {
     fn drop(&mut self) {
+        if let WebTarget::Couch(session) = &self.target {
+            session.stop();
+        }
         self.cancel.cancel();
     }
 }
@@ -132,7 +167,7 @@ impl Drop for HostedGame {
 pub(crate) struct WebGrant {
     pub game_id: String,
     pub invite: WebInvite,
-    pub target: SocketAddr,
+    pub target: WebTarget,
     pub cancel: CancellationToken,
 }
 

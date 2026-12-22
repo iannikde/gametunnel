@@ -30,7 +30,7 @@ Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der
 |---|---|
 | `crates/gametunnel-core` | Kern ohne Oberfläche. `app.rs` startet alles auf einem Endpoint; `host/` und `friend.rs` sind die beiden Dienste; `forward/` leitet weiter; `control.rs` und `wire.rs` sind das Protokoll; `auth.rs` die Anmeldung; `config.rs`, `relays.rs`, `profile.rs` die Einstellungen; `detect.rs` erkennt laufende Server; `query.rs` ist die Statusabfrage für Satisfactory; `invite.rs` baut und liest Einladungen |
 | `crates/gametunnel-cli` | Programm `gametunnel`: `host`, `join`, `check-loopback`, `relays` |
-| `crates/gametunnel-controller-test` | Eigenständiger Windows-Versuch mit einem virtuellen Xbox-Controller und C-Dogs SDL. Keine Abhängigkeit der App oder der CLI. VIIPER läuft mit eigener lokaler Anmeldung und zwei dynamischen Ports auf 127.0.0.1. XInput muss die Testbewegung und Neutralstellung auf einem neuen Controllerplatz bestätigen. |
+| `crates/gametunnel-controller-test` | Windows-Bibliothek für Fensteraufnahme und virtuellen Controller in der App. Der eigenständige Test nutzt zusätzlich C-Dogs SDL. VIIPER läuft mit eigener lokaler Anmeldung und zwei dynamischen Ports auf 127.0.0.1. XInput muss die Testbewegung und Neutralstellung auf einem neuen Controllerplatz bestätigen. |
 | `app/src-tauri` | Desktop-App `gametunnel-app`: Befehle für die Oberfläche (`commands.rs`), Symbol im Infobereich (`tray.rs`), Start und Ende (`lib.rs`) |
 | `app/src` | Oberfläche in React + TypeScript, Schichten `tokens/` → `ui/` → `ui/motion/` → `screens/` → `store/` → `requests/` |
 
@@ -87,6 +87,15 @@ Der Empfänger quittiert eine Nachricht nach dem Speichern. Es gibt keine zentra
 - `browser_proxy` verbindet HTTP/1.1 über den authentisierten iroh-Kanal mit dem Spiel. Beide Seiten prüfen Host, Zielpfad und Herkunft. Die Browserseite prüft zusätzlich den konkreten TLS-Namen und Port. Für WebSockets und schreibende Anfragen muss der Origin genau passen. Ein Upgrade ist nur für WebSockets möglich. Normale TCP- und UDP-Freigaben sind unabhängig davon.
 - Zum Öffnen erzeugt die App auf dem jeweiligen PC eine eigene zufällige Adresse unter `*.gt-<Zufall>.localhost` und bindet nur an Loopback. Der Browser erhält ausschließlich die lokal erzeugte HTTPS-URL. Es gibt keine Änderung an DNS oder Hosts-Datei.
 - `web_identity` erstellt unter Windows nach Zustimmung ein selbstsigniertes TLS-Serverzertifikat für diesen Namensraum mit 180 Tagen Laufzeit. Es ist als Endzertifikat mit Serverauthentifizierung ausgestellt. Der öffentliche Teil kommt in den ROOT-Speicher des aktuellen Benutzers, der private Schlüssel bleibt mit DPAPI geschützt. Vor dem Öffnen werden Name, Schlüsselzuordnung, Gültigkeit und Windows-Vertrauen geprüft. Erneuerung erfordert eine neue Bestätigung. Entfernen beendet die lokalen HTTPS-Sitzungen und löscht den exakten Zertifikatseintrag und die Schlüsseldatei.
+
+### Couch-Koop
+
+Für die Vorschau und einen eingeladenen Gast verwendet der Host die bestehenden HTTPS-Sitzungen. Der interne Spieltyp ersetzt das HTTP-Ziel. Es gibt keinen zusätzlichen Spielport. Die Rolle ergibt sich aus dem Vorschau- bzw. Einladungsweg. Jede Rolle hat genau einen Platz. Ein Gast kann weder die Rolle noch das zu teilende Fenster vorgeben.
+
+Der Browser bekommt JPEG-Einzelbilder über einen WebSocket und liefert die Belegung eines Gamepads zurück. Höchstens drei Bilder warten auf eine Quittung. Unter Last wird nur das neueste weitere Bild vorgehalten. Nach 250 ms ohne Eingabe wird das Gamepad neutral. Bei Abbruch der Freigabe endet der Datenstrom. Der Windows-Adapter verwirft zusätzlich alle Eingaben bei Fokusverlust und wartet nach dem Wechsel auf Neutralstellung.
+
+- `couch/pong.rs` kennt nur zwei lokale Achsen und die verstrichene Zeit. Es gibt eine Simulation auf dem Host. Beim Beitritt ersetzt das Gast-Gamepad die lokale zweite Achse. Beide Browser erhalten das Bild derselben Partie.
+- Für Windows bindet der Host die Aufnahme über Windows.Graphics.Capture an ein ausdrücklich ausgewähltes Fenster. Vor dem Senden wird dessen Identität und der Fokus geprüft. Der Adapter erzeugt bis zu 25 Bilder pro Sekunde mit höchstens 960 × 540 Pixeln. Die App lädt VIIPER nach Zustimmung mit fester Prüfsumme und erzeugt einen virtuellen Xbox-Controller. Es gibt weder Eingriffe in den Spielprozess noch Schreibzugriffe auf Spieldateien oder Fernsteuerung von Tastatur und Maus. Ton wird bisher nicht übertragen.
 
 ## Wege und Relays
 

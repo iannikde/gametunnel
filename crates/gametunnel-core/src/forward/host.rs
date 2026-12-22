@@ -208,7 +208,7 @@ impl HostForwarder {
             web.borrow()
                 .iter()
                 .find(|g| g.invite.id.as_bytes() == id && !g.cancel.is_cancelled())
-                .map(|g| (g.target, g.cancel.child_token()))
+                .map(|g| (g.target.clone(), g.cancel.child_token()))
         });
         let (Some((target, cancel)), Ok(_local), Ok(_global)) = (
             grant,

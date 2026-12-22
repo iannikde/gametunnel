@@ -180,6 +180,29 @@ export function fakePlatform(): Platform {
         conversation(String(id)).messages.filter((message) => message.id !== messageId),
       ),
     chat_clear: ({ id }) => saveMessages(String(id), []),
+    couch_options: () => ({
+      supported: true,
+      driver: true,
+      windows: [
+        ["1", "LEGO Marvel Super Heroes"],
+        ["2", "C-Dogs SDL"],
+      ],
+    }),
+    couch_driver: () => null,
+    couch_start: ({ windowId }) => {
+      if (host.web_games.some((game) => game.couch)) return invalid("Beende zuerst die laufende Couch-Koop-Runde.");
+      const pong = windowId === null;
+      host.web_games.push({
+        id: crypto.randomUUID(),
+        name: pong ? "Couch-Koop · Doppel-Pong" : "Couch-Koop · Spielfenster",
+        couch: pong ? "pong" : "window",
+        port: 0,
+      });
+      changed();
+      return null;
+    },
+    couch_status: () => "Controller bereit. Wechsle jetzt ins Spielfenster.",
+    host_detect_servers: () => (host.servers.some((s) => s.profile_id === "minecraft") ? [] : ["minecraft"]),
     web_detect: () => [5173, 3000],
     web_share: ({ name, address }) => {
       const port = Number(String(address).match(/^(?:http:\/\/)?(?:(?:localhost|127\.0\.0\.1|\[::1\]):)?(\d{1,5})\/?$/)?.[1]);

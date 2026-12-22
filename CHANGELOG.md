@@ -3,6 +3,7 @@
 ## Unveröffentlicht
 
 - Über die Sprechblase schreibt ihr euch direkt und verschlüsselt. Der Verlauf liegt als Textdatei auf jedem PC und kann dort einzeln oder vollständig gelöscht werden.
+- **Couch-Koop** bietet ein lokales Doppel-Pong zum Ausprobieren. Unter Windows 11 x64 lässt sich außerdem ein einzelnes Spielfenster mit einem Gast teilen. Diese experimentelle Variante braucht beim Host einen virtuellen Controller und überträgt bisher nur das Bild.
 - Das Eingabefeld für Browser-Spiele zeigt Adresse und Port ohne `http://` als Beispiel. Die volle HTTP-Adresse bleibt gültig.
 
 - Mit dem Beispielspiel [Sternenjagd](scripts/sternenjagd) könnt ihr Browser-Einladungen und den gemeinsamen Spielstand zu zweit ausprobieren. Nur der Host startet den Spielserver.

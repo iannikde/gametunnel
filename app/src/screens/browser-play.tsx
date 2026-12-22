@@ -96,25 +96,29 @@ export function HttpsSettings() {
   );
 }
 
-export function PlayButton({ target, label, primary }: { target: WebTarget; label: string; primary?: boolean }) {
+export function usePlayGame() {
   const play = useHttpsStore((s) => s.play);
-  const unsupported = useHttpsStore((s) => s.status === "unsupported");
-  const busy = useHttpsStore((s) => s.busy);
   const confirm = useConfirm();
   const setTab = useAppStore((s) => s.setTab);
-  async function accept() {
+  return async (target: WebTarget) => {
     if ((await play(target, (action) => confirm(CONFIRM[action]))) && "inviteId" in target) setTab("join");
-  }
+  };
+}
+
+export function PlayButton({ target, label, primary }: { target: WebTarget; label: string; primary?: boolean }) {
+  const play = usePlayGame();
+  const unsupported = useHttpsStore((s) => s.status === "unsupported");
+  const busy = useHttpsStore((s) => s.busy);
   if (unsupported) return null;
   if ("gameId" in target) {
     return (
-      <Button variant="ghost" size="icon" title="Im Browser öffnen" aria-label={label} disabled={busy} onClick={() => void accept()}>
+      <Button variant="ghost" size="icon" title="Im Browser öffnen" aria-label={label} disabled={busy} onClick={() => void play(target)}>
         <Icon icon={ExternalLink} />
       </Button>
     );
   }
   return (
-    <Button variant={primary ? "action" : "secondary"} disabled={busy} aria-label={label} onClick={() => void accept()}>
+    <Button variant={primary ? "action" : "secondary"} disabled={busy} aria-label={label} onClick={() => void play(target)}>
       <Icon icon={ExternalLink} size={16} />
       {primary ? "Im Browser öffnen" : "Öffnen"}
     </Button>

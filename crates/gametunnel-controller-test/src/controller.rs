@@ -20,7 +20,7 @@ struct Server {
 }
 
 impl Server {
-    fn start(exe: &Path, dir: &Path) -> Result<(Self, ViiperClient)> {
+    fn start(exe: &Path, dir: &Path, active: impl Fn() -> bool) -> Result<(Self, ViiperClient)> {
         let reservation = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = reservation.local_addr()?;
         let mut command = Command::new(exe);
@@ -60,17 +60,28 @@ impl Server {
         let mut server = Self { process, heartbeat };
         // Auch wenn ein synchroner Aufruf hängen bleibt, endet der eigene Server.
         thread::spawn(move || {
-            while watch.recv_timeout(Duration::from_secs(40)).is_ok() {}
+            let mut deadline = Duration::from_secs(40);
+            while watch.recv_timeout(deadline).is_ok() {
+                // Nach dem ersten Bericht genügt eine kurze Frist. So endet auch
+                // ein festhängender Stream mit gedrückten Tasten zeitnah.
+                deadline = Duration::from_secs(2);
+            }
             drop(job);
         });
-        let client = server.wait_ready(dir, addr)?;
+        let client = server.wait_ready(dir, addr, active)?;
         Ok((server, client))
     }
 
-    fn wait_ready(&mut self, dir: &Path, addr: SocketAddr) -> Result<ViiperClient> {
+    fn wait_ready(
+        &mut self,
+        dir: &Path,
+        addr: SocketAddr,
+        active: impl Fn() -> bool,
+    ) -> Result<ViiperClient> {
         let path = dir.join("VIIPER/viiper.key.txt");
         let deadline = Instant::now() + Duration::from_secs(12);
         while Instant::now() < deadline {
+            ensure!(active(), "Die Sitzung wurde beendet.");
             ensure!(
                 self.process.0.try_wait()?.is_none(),
                 "VIIPER wurde beim Start beendet."
@@ -100,16 +111,20 @@ pub struct Controller {
 }
 
 impl Controller {
-    pub fn connect(exe: &Path, dir: &Path) -> Result<Self> {
-        let (server, client) = Server::start(exe, dir)?;
+    pub fn connect(exe: &Path, dir: &Path, active: impl Fn() -> bool) -> Result<Self> {
+        let (server, client) = Server::start(exe, dir, active)?;
         let bus = client
             .bus_create(None)
             .context("Virtueller USB-Bus fehlt")?
             .bus_id;
-        let device=client.bus_device_add(bus,&DeviceCreateRequest{
-            r#type:Some("xbox360".into()),
-            id_vendor:None,id_product:None,device_specific:None
-        }).context("Windows konnte das Gamepad nicht anstecken. Prüfe usbip-win2 und starte Windows nach der Treiberinstallation neu")?.dev_id;
+        let request = DeviceCreateRequest {
+            r#type: Some("xbox360".into()),
+            id_vendor: None,
+            id_product: None,
+            device_specific: None,
+        };
+        let device = client.bus_device_add(bus, &request)
+            .context("Kein Xbox-Controller. Prüfe usbip-win2 und starte Windows nach der Installation neu.")?.dev_id;
         let stream = client
             .connect_device(bus, &device)
             .context("Steuerung nicht verbunden")?;
@@ -129,14 +144,16 @@ impl Controller {
             .context("Die Verbindung zum Testcontroller ist abgebrochen")
     }
 
-    pub fn verify(&mut self, before: controls::Slots) -> Result<usize> {
+    pub fn verify(&mut self, before: controls::Slots, active: impl Fn() -> bool) -> Result<usize> {
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
+            ensure!(active(), "Die Sitzung wurde beendet.");
             self.send(controls::PROBE)?;
             thread::sleep(Duration::from_millis(60));
             if let Some(slot) = controls::identify(before, platform::slots()) {
                 self.send(Sample::default())?;
                 for _ in 0..50 {
+                    ensure!(active(), "Die Sitzung wurde beendet.");
                     thread::sleep(Duration::from_millis(20));
                     if platform::slots()[slot] == Some(Sample::default()) {
                         return Ok(slot);

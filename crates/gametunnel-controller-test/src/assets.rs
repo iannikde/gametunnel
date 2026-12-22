@@ -1,4 +1,4 @@
-//! Nur zwei festgelegte Downloads in einem neuen, temporären Testordner.
+//! Nur festgelegte Downloads im temporären Ordner. Couch-Koop benötigt nur VIIPER.
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -38,9 +38,9 @@ impl Download {
         Ok(())
     }
 
-    fn fetch(&self, dir: &Path, system: &Path) -> Result<()> {
-        let target = dir.join(self.name);
-        let status = Command::new(system.join("curl.exe"))
+    fn command(&self, dir: &Path, system: &Path) -> Command {
+        let mut command = Command::new(system.join("curl.exe"));
+        command
             .current_dir(dir)
             .args([
                 "-q",
@@ -61,16 +61,52 @@ impl Download {
                 &self.size.to_string(),
                 "--output",
             ])
-            .arg(&target)
-            .arg(self.url)
+            .arg(dir.join(self.name))
+            .arg(self.url);
+        command
+    }
+
+    fn fetch(&self, dir: &Path, system: &Path) -> Result<()> {
+        let status = self
+            .command(dir, system)
             .status()
             .context("Windows-Downloadprogramm curl.exe fehlt")?;
         ensure!(
             status.success(),
             "Download fehlgeschlagen. Prüfe den Internetzugang zu GitHub."
         );
-        self.verify(&target)
+        self.verify(&dir.join(self.name))
     }
+}
+
+#[cfg(windows)]
+pub fn fetch_controller(dir: &Path, active: impl Fn() -> bool) -> Result<PathBuf> {
+    use crate::platform;
+    use std::{os::windows::process::CommandExt, process::Stdio};
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let mut command = VIIPER.command(dir, &platform::system_dir()?);
+    command
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let (mut child, _job) = platform::launch(&mut command)
+        .context("Windows konnte den VIIPER-Download nicht starten.")?;
+    // Beim Abbruch beendet der Wächter auch einen noch laufenden Download.
+    loop {
+        ensure!(active(), "Die Sitzung wurde beendet.");
+        if let Some(result) = child.0.try_wait()? {
+            ensure!(
+                result.success(),
+                "VIIPER konnte nicht geladen werden. Prüfe den Zugang zu GitHub."
+            );
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let path = dir.join(VIIPER.name);
+    VIIPER.verify(&path)?;
+    Ok(path)
 }
 
 pub struct Tools {
@@ -115,6 +151,26 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn controller_download_is_standalone_and_pinned() {
+        let dir = Path::new("tmp");
+        let command = VIIPER.command(dir, Path::new("system"));
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], "-q");
+        assert_eq!(args[args.len() - 2], dir.join("viiper.exe"));
+        assert_eq!(args[args.len() - 1], VIIPER.url);
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.to_string_lossy().contains("://"))
+                .count(),
+            1
+        );
+        assert!(
+            args.windows(2)
+                .any(|p| p[0] == "--proto-redir" && p[1] == "=https")
+        );
+    }
+
     #[test]
     fn rejects_changed_short_and_oversized_downloads() -> Result<()> {
         let dir = tempfile::tempdir()?;

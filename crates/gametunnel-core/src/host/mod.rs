@@ -387,12 +387,38 @@ impl HostService {
     /// Merkt sich das Spiel nur lokal. Noch hat kein Freund Zugriff.
     pub fn add_web_game(&self, name: &str, target: SocketAddr) -> Result<(), WebError> {
         let game = HostedGame::new(name, target)?;
+        self.add_game(game)
+    }
+
+    pub fn add_couch(&self, session: crate::couch::Session) -> Result<(), WebError> {
+        self.add_game(HostedGame::couch(session.clone())?)?;
+        if session.mode() == crate::couch::CouchMode::Pong {
+            session.start_pong();
+        }
+        Ok(())
+    }
+
+    pub fn couch_status(&self, id: &str) -> Result<String, WebError> {
+        match self.local_web_game(id)?.target {
+            crate::web::WebTarget::Couch(session) => Ok(session.status()),
+            _ => Err(WebError::UnknownGame),
+        }
+    }
+
+    fn add_game(&self, game: HostedGame) -> Result<(), WebError> {
+        use crate::web::WebTarget;
         let mut access = lock(&self.inner.access);
         if self.inner.shutdown.is_cancelled() {
             return Err(WebError::UnknownGame);
         }
-        if access.web_games.iter().any(|g| g.target == target) {
-            return Err(WebError::Duplicate);
+        for existing in &access.web_games {
+            match (&existing.target, &game.target) {
+                (WebTarget::Http(a), WebTarget::Http(b)) if a == b => {
+                    return Err(WebError::Duplicate);
+                }
+                (WebTarget::Couch(_), WebTarget::Couch(_)) => return Err(WebError::CouchBusy),
+                _ => {}
+            }
         }
         if access.web_games.len() >= MAX_WEB_GAMES {
             return Err(WebError::TooManyGames);
@@ -441,6 +467,21 @@ impl HostService {
             .ok_or(WebError::Offline)?;
         if !session.web_supported {
             return Err(WebError::Unsupported);
+        }
+        if matches!(&game.target, crate::web::WebTarget::Couch(room) if room.stopped()) {
+            return Err(WebError::UnknownGame);
+        }
+        if game.info.couch.is_some()
+            && access.sessions.iter().any(|(id, other)| {
+                id != friend_id
+                    && other
+                        .grants
+                        .borrow()
+                        .iter()
+                        .any(|g| g.game_id == game_id && !g.cancel.is_cancelled())
+            })
+        {
+            return Err(WebError::GuestBusy);
         }
         session.replace_grant(game_id, Some(game.grant(&session.removed)?));
         Ok(())
@@ -513,6 +554,13 @@ impl Inner {
         }
         if !config.enabled || target != access.target {
             access.disconnect_all();
+        }
+        // Wenn der Nutzer das Hosten beendet, auch die Fensteraufnahme und
+        // den virtuellen Controller freigeben. Normale Spiele bleiben gemerkt.
+        if access.config.enabled && !config.enabled {
+            access
+                .web_games
+                .retain(|game| game.info.couch != Some(crate::couch::CouchMode::Window));
         }
         if target != access.target || config.servers != access.config.servers {
             self.probe_changed.notify_one();

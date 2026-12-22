@@ -1,0 +1,75 @@
+:root {
+  color-scheme: dark;
+  --text: #f0f3ff;
+  --muted: #b6bfdc;
+  --left: #44ecf4;
+  --right: #ff886e;
+  --line: #364263;
+  --gold: #ffda5c;
+  font: 16px/1.45 "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  background: #070b19;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0;
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  background: radial-gradient(ellipse at 30% 30%, #14223c, transparent 70%);
+}
+main { width: min(94vw, 1120px, max(510px, (100svh - 240px) * 1.7778)); padding: 16px 0 }
+header, footer, .tools, #teams { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+header { margin-bottom: 16px }
+.brand { color: var(--muted); font-size: .85rem; font-weight: 600 }
+h1 { margin: 0; font-size: clamp(1.3rem, 3vw, 2rem); line-height: 1.2; letter-spacing: -.03em }
+button {
+  background: #1b2541;
+  border: 1px solid var(--line);
+  padding: 10px 15px;
+  min-height: 44px;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  border-radius: 12px;
+  cursor: pointer;
+}
+button:hover { background: #304468 }
+button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px }
+button:disabled { opacity: .55; cursor: default }
+#expand { display: grid; place-items: center; width: 44px; padding: 0 }
+#connection { color: var(--muted); font-weight: 600; text-align: right }
+.live #connection { color: #63e9c2 }
+section { border: 2px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 14px 40px #0205146b }
+#teams {
+  padding: 14px 3%;
+  background: linear-gradient(90deg, #12304a, #131933 35%, #131933 65%, #3c2334);
+}
+strong { flex: 1; font-size: clamp(.85rem, 1.8vw, 1.2rem) }
+#left { color: var(--left) }
+#right { color: var(--right); text-align: right }
+output { color: var(--gold); text-align: center; font-weight: 700 }
+.screen { position: relative; aspect-ratio: 16/9; background: #0a1022 }
+canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none }
+#panel {
+  position: absolute; inset: 0; display: grid; align-content: center; justify-items: center;
+  text-align: center; background: #080e22db; padding: 16px; font-size: clamp(1rem, 2vw, 1.3rem)
+}
+#retry, #pad[aria-pressed=false] { background: var(--gold); color: #261b08 }
+footer { margin-top: 6px; color: var(--muted) }
+#pad { flex: none }
+@media (max-width: 680px) {
+  :root { font-size: 13px }
+  footer { flex-wrap: wrap; gap: 0 }
+  #teams { padding: 10px; gap: 4px }
+  output { max-width: 48% }
+  header { gap: 4px }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  main { width: min(98vw, (100svh - 126px) * 1.7778); padding: 0 }
+  header { margin: 0 0 4px }
+  .brand, #controls { display: none }
+  footer { justify-content: center }
+  #teams { padding: 5px 10px }
+}

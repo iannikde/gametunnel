@@ -1,6 +1,7 @@
 // Zustand der Rolle „Hosten“: Status vom Kern, Dialoge, erkannte Server.
 import { create } from "zustand";
 
+import { couchStart } from "../requests/couch";
 import { onHostStatus } from "../requests/events";
 import {
   addServer,
@@ -17,7 +18,7 @@ import {
 import { detectWebGames, inviteToWebGame, shareWebGame, stopWebGame } from "../requests/web";
 
 export type HostDialog = "password" | "add-server" | "friend" | null;
-export type AddStep = "pick" | "custom" | "web";
+export type AddStep = "pick" | "custom" | "web" | "couch" | "window";
 
 /** Den nächsten Schritt immer aus dem bestätigten Zustand des Dienstes ableiten. */
 export function hostStep(status: HostStatus) {
@@ -55,6 +56,7 @@ interface HostState {
   setWebAddress: (address: string) => void;
   detectWeb: () => Promise<boolean>;
   shareWeb: (name: string) => Promise<boolean>;
+  startCouch: (windowId: string | null) => Promise<string | null>;
   stopWeb: (id: string) => Promise<boolean>;
   inviteWeb: (gameId: string) => Promise<boolean>;
   removeFriend: (id: string) => Promise<boolean>;
@@ -187,6 +189,21 @@ export const useHostStore = create<HostState>()((set, get) => {
     },
 
     shareWeb: (name) => submit(() => shareWebGame(name.trim() || "Browser-Spiel", get().webAddress.trim())),
+
+    startCouch: async (windowId) => {
+      const { status, dialog, addStep } = get();
+      if (!status || dialog !== "add-server" || addStep !== (windowId === null ? "couch" : "window")) return null;
+      if (status.web_games.some((game) => game.couch)) return null;
+      const ok = await submit(() => couchStart(windowId));
+      if (!ok) return null;
+      // Das Ereignis kann erst nach der Antwort eintreffen. Zum Öffnen braucht der Host die neue Spiel-ID.
+      const current = get().status;
+      if (!current?.web_games.some((game) => game.couch)) {
+        const [latest] = await getHostStatus();
+        if (latest && get().status === current) applyStatus(latest);
+      }
+      return get().status?.web_games.find((game) => game.couch === (windowId === null ? "pong" : "window"))?.id ?? null;
+    },
 
     stopWeb: (id) => run(() => stopWebGame(id)),
 

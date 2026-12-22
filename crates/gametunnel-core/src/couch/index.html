@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/viewer.js"></script>
+    <title>Couch-Koop · GameTunnel</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <span class="brand">GameTunnel / Couch-Koop</span>
+          <h1 id="game">Spiel wird geladen</h1>
+        </div>
+        <div class="tools">
+          <span id="connection" role="status">Verbinde …</span>
+          <button id="expand" type="button" aria-label="Vollbild" aria-pressed="false">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />
+            </svg>
+          </button>
+        </div>
+      </header>
+      <section>
+        <div id="teams" hidden>
+          <strong id="left">Links</strong>
+          <output id="score">Gemeinsam 12 Ballwechsel</output>
+          <strong id="right">Rechts</strong>
+        </div>
+        <div class="screen">
+          <canvas id="picture" width="640" height="360" aria-label="Livebild des Spiels"></canvas>
+          <div id="panel" role="status">
+            <p id="message">Warte auf das erste Bild …</p>
+            <button type="button" id="retry" hidden>Erneut verbinden</button>
+          </div>
+        </div>
+      </section>
+      <footer>
+        <p id="controls">Lass den Stick vor dem Start in der Mitte.</p>
+        <button id="pad" hidden type="button" aria-pressed="false">Controller aktivieren</button>
+      </footer>
+    </main>
+  </body>
+</html>

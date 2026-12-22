@@ -67,8 +67,8 @@ pub fn run() -> Result<()> {
         before.contains(&None),
         "Alle vier Xbox-Plätze sind belegt. Trenne einen Controller und starte erneut."
     );
-    let mut pad = Controller::connect(&tools.viiper, dir.path())?;
-    let slot = pad.verify(before)?;
+    let mut pad = Controller::connect(&tools.viiper, dir.path(), || true)?;
+    let slot = pad.verify(before, || true)?;
     println!(
         "OK  Virtueller Xbox-Controller auf Platz {} reagiert.",
         slot + 1

@@ -7,6 +7,7 @@
 
 mod chat;
 mod commands;
+mod couch;
 mod factorio;
 mod state;
 mod tray;
@@ -107,6 +108,10 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         commands::take_invite,
         commands::open_config_dir,
         web::web_detect,
+        couch::couch_options,
+        couch::couch_driver,
+        couch::couch_start,
+        couch::couch_status,
         web::web_share,
         web::web_stop,
         web::web_invite,

@@ -1,7 +1,7 @@
 //! HTTP/1.1 mit gestreamten Körpern und WebSocket-Upgrade. Ein QUIC-Stream
 //! bedient genau eine Anfrage des lokalen Browsers oder einen WebSocket.
 
-use std::{convert::Infallible, io, net::SocketAddr, sync::Arc, time::Duration};
+use std::{convert::Infallible, io, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
@@ -18,14 +18,18 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::headers;
-use crate::web::WebAccess;
+use crate::couch;
+use crate::web::{WebAccess, WebTarget};
 
 type Reply = Response<UnsyncBoxBody<Bytes, hyper::Error>>;
-type UpgradePair = (OnUpgrade, OnUpgrade);
+enum Upgrade {
+    Bridge(OnUpgrade, OnUpgrade),
+    Couch(OnUpgrade, couch::Session, bool),
+}
 
 #[derive(Clone)]
 pub(super) enum Target {
-    Game(SocketAddr, Option<Arc<str>>),
+    Game(WebTarget, Option<Arc<str>>),
     Tunnel {
         access: WebAccess,
         authority: Arc<str>,
@@ -66,12 +70,25 @@ where
             .with_upgrades()
             .await;
         // Auch nach dem Upgrade bleiben Widerruf und Verbindungslimit aktiv.
-        if result.is_ok()
-            && let Ok((down, up)) = upgrades.try_recv()
-            && let Ok((down, up)) = tokio::try_join!(down, up)
-        {
-            let _ =
-                tokio::io::copy_bidirectional(&mut TokioIo::new(down), &mut TokioIo::new(up)).await;
+        if result.is_err() {
+            return;
+        }
+        match upgrades.try_recv() {
+            Ok(Upgrade::Bridge(down, up)) => {
+                if let Ok((down, up)) = tokio::try_join!(down, up) {
+                    let _ = tokio::io::copy_bidirectional(
+                        &mut TokioIo::new(down),
+                        &mut TokioIo::new(up),
+                    )
+                    .await;
+                }
+            }
+            Ok(Upgrade::Couch(down, session, local)) => {
+                if let Ok(down) = down.await {
+                    couch::play(TokioIo::new(down), session, local).await;
+                }
+            }
+            Err(_) => {}
         }
     };
     tokio::select! {
@@ -96,7 +113,7 @@ fn error(status: StatusCode, text: &'static str) -> Reply {
 async fn forward(
     mut req: Request<Incoming>,
     target: Target,
-    upgrade: mpsc::Sender<UpgradePair>,
+    upgrade: mpsc::Sender<Upgrade>,
     cancel: CancellationToken,
 ) -> io::Result<Reply> {
     let expected = match &target {
@@ -112,7 +129,19 @@ async fn forward(
     let down = ws.then(|| hyper::upgrade::on(&mut req));
     headers::normalize(req.headers_mut(), ws);
     let mut response = match target {
-        Target::Game(addr, _) => {
+        Target::Game(WebTarget::Couch(session), authority) => {
+            let reply = couch::http_response(&req, ws)?;
+            if reply.status() == StatusCode::SWITCHING_PROTOCOLS {
+                // Nur der interne Vorschaupfad setzt eine lokale Authority.
+                // Der Gast kann sich auch mit eigenen Headern nie zum Host machen.
+                let down = down.ok_or(io::ErrorKind::InvalidInput)?;
+                upgrade
+                    .try_send(Upgrade::Couch(down, session, authority.is_some()))
+                    .map_err(|_| io::ErrorKind::BrokenPipe)?;
+            }
+            return Ok(reply.map(|body| Full::new(body).map_err(|e| match e {}).boxed_unsync()));
+        }
+        Target::Game(WebTarget::Http(addr), _) => {
             req.headers_mut().insert(
                 "x-forwarded-proto",
                 header::HeaderValue::from_static("https"),
@@ -135,7 +164,7 @@ async fn forward(
             return Err(io::ErrorKind::InvalidData.into());
         };
         upgrade
-            .try_send((down, hyper::upgrade::on(&mut response)))
+            .try_send(Upgrade::Bridge(down, hyper::upgrade::on(&mut response)))
             .map_err(|_| io::ErrorKind::BrokenPipe)?;
     }
     headers::normalize(response.headers_mut(), switching);
