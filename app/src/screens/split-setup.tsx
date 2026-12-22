@@ -2,6 +2,7 @@ import { Info, TriangleAlert } from "lucide-react";
 import { useId } from "react";
 
 import type { HostStatus } from "../requests/host";
+import { useCouchStore } from "../store/couch-store";
 import { useConfirm } from "../store/confirm-store";
 import { useHostStore } from "../store/host-store";
 import { completeRegions, eligibleGuest, splitGuestsReady } from "../store/split-layout";
@@ -122,6 +123,7 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
 }
 
 function MarkAreas({ host }: { host: HostStatus }) {
+  const shareAudio = useCouchStore((s) => s.shareAudio);
   const preview = useSplitStore((s) => s.preview);
   const guests = useSplitStore((s) => s.guests);
   const regions = useSplitStore((s) => s.regions);
@@ -143,8 +145,8 @@ function MarkAreas({ host }: { host: HostStatus }) {
     const assignments = names.map((name, i) => `Platz ${i + 2} für ${name}`).join(", ");
     return confirm({
       title: "Ausschnitte teilen?",
-      description: `„${title}“ ohne Ton. ${assignments}. Jeder Gast bekommt eine HTTPS-Einladung und steuert bei aktivem Spiel einen systemweit sichtbaren virtuellen Xbox-Controller. GameTunnel lädt VIIPER 0.10.1 vorübergehend herunter (ca. 15 MB) und prüft die Datei. Deine Spieldateien bleiben unverändert. Lass das Fenster gleich groß. Die Ausschnitte bleiben fest, auch in Menüs. Mit Alt+Tab kommst du zurück.`,
-      confirmLabel: "Starten und einladen",
+      description: `„${title}“ · ${assignments}. Lade danach deine Gäste ein. Jeder steuert bei aktivem Spiel einen systemweit sichtbaren virtuellen Xbox-Controller. ${shareAudio ? "Alle Gäste hören den Ton des Programms einschließlich seiner Unterprozesse." : "Der Spielton bleibt aus."} GameTunnel lädt VIIPER 0.10.1 vorübergehend herunter (ca. 15 MB) und prüft die Datei. Deine Spieldateien bleiben unverändert. Lass das Fenster gleich groß. Die Ausschnitte bleiben fest, auch in Menüs. Mit Alt+Tab kommst du zurück.`,
+      confirmLabel: "Runde starten",
     });
   }
 

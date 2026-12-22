@@ -1,7 +1,7 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { AnimatePresence, motion as m } from "motion/react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { motion } from "../../tokens/motion";
 import { Button } from "../button";
@@ -10,6 +10,7 @@ import { Icon } from "../icon";
 interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  trigger?: ReactElement;
   title: string;
   description?: ReactNode;
   children: ReactNode;
@@ -18,9 +19,10 @@ interface DialogProps {
 const fade = { duration: motion.duration.normal, ease: motion.ease };
 
 /** Info oder Formular über dem Fenster. Für Rückfragen AlertDialog nehmen. */
-export function Dialog({ open, onOpenChange, title, description, children }: DialogProps) {
+export function Dialog({ open, onOpenChange, trigger, title, description, children }: DialogProps) {
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
+      {trigger && <RadixDialog.Trigger asChild>{trigger}</RadixDialog.Trigger>}
       <AnimatePresence>
         {open && (
           <RadixDialog.Portal forceMount>

@@ -120,7 +120,7 @@ export function PlayButton({ target, label, primary }: { target: WebTarget; labe
   return (
     <Button variant={primary ? "action" : "secondary"} disabled={busy} aria-label={label} onClick={() => void play(target)}>
       <Icon icon={ExternalLink} size={16} />
-      {primary ? "Im Browser öffnen" : "Öffnen"}
+      {primary ? "Annehmen" : "Öffnen"}
     </Button>
   );
 }

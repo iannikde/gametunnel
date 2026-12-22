@@ -66,7 +66,7 @@ export function WebInvitation() {
   const game = host?.web_invites.find((item) => item.id === invite.inviteId);
   if (!host || !game) return null;
 
-  function decline() {
+  function later() {
     if (busy || !invite) return;
     dismissError();
     acknowledge(invite);
@@ -76,9 +76,9 @@ export function WebInvitation() {
     <Dialog
       key={game.id}
       open
-      onOpenChange={(value) => !value && decline()}
+      onOpenChange={(value) => !value && later()}
       title={`${displayName(host, status.hosts)} lädt dich ein`}
-      description="Öffne das Spiel nur, wenn du dieser Person vertraust. Unter „Mitspielen“ findest du die Einladung auch später."
+      description="Das Spiel öffnet sich im Browser. Nimm nur an, wenn du dieser Person vertraust. Zum späteren Öffnen wählst du die Person unter „Mitspielen“ aus."
     >
       <div className="flex items-center gap-3 rounded-md bg-surface-muted p-4">
         <Icon icon={Globe} />
@@ -89,10 +89,10 @@ export function WebInvitation() {
       </div>
       <OpenError target={invite} />
       <DialogActions>
-        <Button onClick={decline} disabled={busy}>
-          Ablehnen
+        <Button onClick={later} disabled={busy}>
+          Später
         </Button>
-        <PlayButton target={invite} label={`${game.name} im Browser öffnen`} primary />
+        <PlayButton target={invite} label={`Annehmen und „${game.name}“ im Browser öffnen`} primary />
       </DialogActions>
     </Dialog>
   );

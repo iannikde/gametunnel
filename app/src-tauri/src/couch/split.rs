@@ -131,6 +131,7 @@ pub async fn couch_split(
     state: State<'_, AppState>,
     window_id: String,
     layout: SplitLayout,
+    audio: Option<bool>,
 ) -> Result<(), CommandError> {
     let id = selection(&window_id)?;
     let guests = layout.validate()?;
@@ -149,7 +150,7 @@ pub async fn couch_split(
         state.tunnel()?.host.add_split(room.clone())?;
         *last = None;
         std::thread::spawn(move || {
-            let outcome = run(id, handle, layout, &room);
+            let outcome = run(id, handle, layout, &room, audio.unwrap_or_default());
             room.stop();
             room.set_status(match outcome {
                 Ok(()) => "Spiel geschlossen. Klicke auf „Beenden“.".to_owned(),
@@ -162,7 +163,7 @@ pub async fn couch_split(
     }
     #[cfg(not(windows))]
     {
-        let _ = (id, guests, state, layout.host_view);
+        let _ = (id, guests, state, layout.host_view, audio);
         Err(CommandError::invalid(
             "Split-Screen benötigt Windows 11 x64.",
         ))
@@ -175,6 +176,7 @@ fn run(
     handle: usize,
     layout: SplitLayout,
     room: &gametunnel_core::couch::Session,
+    audio: bool,
 ) -> Result<(), String> {
     let [_, _, width, height] = layout.regions[0];
     let host = layout
@@ -182,14 +184,14 @@ fn run(
         .then(|| host_view::View::open(handle, width, height))
         .transpose()?;
     let input = room.clone();
-    let video = room.clone();
+
     let status = room.clone();
     gametunnel_controller_test::run_split(
         id,
         (layout.width, layout.height),
         layout.regions,
         move |slot| input.slot_input(slot),
-        move |slot, jpeg| video.slot_frame(slot, jpeg),
+        super::stream_output(room, audio),
         move |text| status.set_status(text),
         host.map(|view| move |pixels: &[u8]| view.send(pixels)),
     )

@@ -25,6 +25,7 @@ type Reply = Response<UnsyncBoxBody<Bytes, hyper::Error>>;
 enum Upgrade {
     Bridge(OnUpgrade, OnUpgrade),
     Couch(OnUpgrade, couch::Session, bool),
+    Sound(OnUpgrade, couch::Session),
 }
 
 #[derive(Clone)]
@@ -88,6 +89,11 @@ where
                     couch::play(TokioIo::new(down), session, local).await;
                 }
             }
+            Ok(Upgrade::Sound(down, session)) => {
+                if let Ok(down) = down.await {
+                    couch::play_sound(TokioIo::new(down), session).await;
+                }
+            }
             Err(_) => {}
         }
     };
@@ -130,13 +136,18 @@ async fn forward(
     headers::normalize(req.headers_mut(), ws);
     let mut response = match target {
         Target::Game(WebTarget::Couch(session), authority) => {
-            let reply = couch::http_response(&req, ws)?;
+            let sound = req.uri().path() == "/sound";
+            let reply = couch::http_response(&req, ws && (!sound || authority.is_none()))?;
             if reply.status() == StatusCode::SWITCHING_PROTOCOLS {
                 // Nur der interne Vorschaupfad setzt eine lokale Authority.
                 // Der Gast kann sich auch mit eigenen Headern nie zum Host machen.
                 let down = down.ok_or(io::ErrorKind::InvalidInput)?;
                 upgrade
-                    .try_send(Upgrade::Couch(down, session, authority.is_some()))
+                    .try_send(if sound {
+                        Upgrade::Sound(down, session)
+                    } else {
+                        Upgrade::Couch(down, session, authority.is_some())
+                    })
                     .map_err(|_| io::ErrorKind::BrokenPipe)?;
             }
             return Ok(reply.map(|body| Full::new(body).map_err(|e| match e {}).boxed_unsync()));

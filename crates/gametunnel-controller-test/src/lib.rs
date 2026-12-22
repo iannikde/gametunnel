@@ -1,6 +1,8 @@
 //! Windows-Adapter. Der lokale Hardwaretest funktioniert weiterhin ohne Netzwerksitzung.
 #[cfg(any(windows, test))]
 mod assets;
+#[cfg(any(windows, test))]
+mod audio;
 #[cfg(windows)]
 mod capture;
 #[cfg(windows)]
@@ -21,7 +23,7 @@ mod platform;
 mod trial;
 
 #[cfg(windows)]
-pub use couch::{preview_window, run_split, run_window, selected_handle, windows};
+pub use couch::{StreamOutput, preview_window, run_split, run_window, selected_handle, windows};
 #[cfg(windows)]
 pub use driver::{DriverStatus, driver_status, install_driver};
 #[cfg(windows)]

@@ -86,10 +86,31 @@ pub fn couch_driver<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
         .map_err(|_| CommandError::failed("Die Treiberseite konnte nicht geöffnet werden"))
 }
 
+#[cfg(windows)]
+fn stream_output(session: &Session, share_audio: bool) -> gametunnel_controller_test::StreamOutput {
+    let quality = session.clone();
+    let video = session.clone();
+    let sound = session.clone();
+    let mut output = gametunnel_controller_test::StreamOutput {
+        height: Box::new(move |slot| quality.stream_height(slot)),
+        frame: Box::new(move |slot, jpeg| match video.mode() {
+            CouchMode::Split => video.slot_frame(slot, jpeg),
+            CouchMode::Window => video.frame(jpeg),
+            CouchMode::Pong => {}
+        }),
+        sound: None,
+    };
+    if share_audio {
+        output.sound = Some(Box::new(move |samples| sound.audio(samples)));
+    }
+    output
+}
+
 #[tauri::command]
 pub fn couch_start(
     state: State<'_, AppState>,
     window_id: Option<String>,
+    audio: Option<bool>,
 ) -> Result<(), CommandError> {
     let host = &state.tunnel()?.host;
     let Some(window_id) = window_id else {
@@ -108,12 +129,12 @@ pub fn couch_start(
         host.add_couch(session.clone())?;
         std::thread::spawn(move || {
             let input = session.clone();
-            let video = session.clone();
+            let output = stream_output(&session, audio.unwrap_or_default());
             let status = session.clone();
             let result = gametunnel_controller_test::run_window(
                 id,
                 move || input.input(),
-                move |jpeg| video.frame(jpeg),
+                output,
                 move |text| status.set_status(text),
             );
             session.stop();
@@ -126,7 +147,7 @@ pub fn couch_start(
     }
     #[cfg(not(windows))]
     {
-        let _ = window_id;
+        let _ = (window_id, audio);
         Err(CommandError::invalid(
             "Spielfenster werden auf Windows 11 x64 unterstützt",
         ))

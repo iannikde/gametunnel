@@ -172,9 +172,16 @@ export const useSplitStore = create<SplitState>()((set, get) => {
       )
         return false;
       if (!splitGuestsReady(useHostStore.getState().status, guests)) return false;
-      if (!(await confirm(selection.title, guests)) || get() !== current || !isSelected(selection)) return false;
+      const { shareAudio } = useCouchStore.getState();
+      if (
+        !(await confirm(selection.title, guests)) ||
+        shareAudio !== useCouchStore.getState().shareAudio ||
+        get() !== current ||
+        !isSelected(selection)
+      )
+        return false;
       const layout: SplitLayout = { width: preview.width, height: preview.height, regions, guests, host_view: hostView };
-      const started = await useHostStore.getState().startSplit(selection.windowId, layout);
+      const started = await useHostStore.getState().startSplit(selection.windowId, layout, shareAudio);
       if (started && get().selection === selection) set(empty);
       return started;
     },

@@ -63,7 +63,7 @@ describe("Couch-Koop", () => {
     usePongStore.setState({ enabled: true });
     expect(await hosting().startCouch(null)).toBe(pong.id);
     expect(couch.couchOptions).not.toHaveBeenCalled();
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith(null);
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith(null, false);
     expect(hosting().dialog).toBeNull();
     hosting().openDialog("add-server", "couch");
     expect(await hosting().startCouch(null)).toBeNull();
@@ -83,8 +83,29 @@ describe("Couch-Koop", () => {
     expect(couch.couchStart).not.toHaveBeenCalled();
     expect(await setup().startWindow(confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Mein Spiel");
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false);
     expect(hosting().dialog).toBeNull();
+  });
+
+  it("bindet die Tonfreigabe an die bestätigte Fensterauswahl", async () => {
+    hosting().openDialog("add-server", "window");
+    await setup().refresh();
+    setup().choose("123");
+    expect(setup().shareAudio).toBe(false);
+    setup().setAudio(true);
+    setup().choose("123");
+    expect(setup().shareAudio).toBe(false);
+    expect(
+      await setup().startWindow(async () => {
+        setup().setAudio(true);
+        return true;
+      }),
+    ).toBe(false);
+    expect(couch.couchStart).not.toHaveBeenCalled();
+    expect(await setup().startWindow(async () => true)).toBe(true);
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", true);
+    setup().reset();
+    expect(setup().shareAudio).toBe(false);
   });
 
   it("vermeidet Verwechslungen bei zwei Fenstern mit gleichem Titel", async () => {
@@ -115,7 +136,7 @@ describe("Couch-Koop", () => {
     const confirm = vi.fn(async () => true);
     expect(await setup().startWindow(confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Mein Spiel");
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false);
   });
 
   it("startet nach Abbruch kein Fenster und verwirft veraltete Suchergebnisse", async () => {

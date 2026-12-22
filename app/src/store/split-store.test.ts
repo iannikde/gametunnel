@@ -40,6 +40,7 @@ describe("Geteiltes Spielbild", () => {
     useHostStore.setState({ ...useHostStore.getInitialState(), status: host }, true);
     hosting().openDialog("add-server", "window");
     useCouchStore.setState({
+      shareAudio: false,
       windowId,
       options: { supported: true, driver: true, restart_required: false, minimized: [], windows: [[windowId, "Rennen"]] },
     });
@@ -88,18 +89,22 @@ describe("Geteiltes Spielbild", () => {
     expect(await setup().start(async () => false)).toBe(false);
     expect(couch.couchSplit).not.toHaveBeenCalled();
     expect(await setup().start(async () => true)).toBe(true);
-    expect(couch.couchSplit).toHaveBeenCalledExactlyOnceWith(windowId, {
-      width: image.width,
-      height: image.height,
-      host_view: true,
-      guests: ["a", "b", "c"],
-      regions: [
-        [0, 0, 641, 361],
-        [641, 0, 640, 361],
-        [0, 361, 641, 360],
-        [641, 361, 640, 360],
-      ],
-    });
+    expect(couch.couchSplit).toHaveBeenCalledExactlyOnceWith(
+      windowId,
+      {
+        width: image.width,
+        height: image.height,
+        host_view: true,
+        guests: ["a", "b", "c"],
+        regions: [
+          [0, 0, 641, 361],
+          [641, 0, 640, 361],
+          [0, 361, 641, 360],
+          [641, 361, 640, 360],
+        ],
+      },
+      false,
+    );
     expect(hosting().dialog).toBeNull();
     expect(setup().preview).toBeNull();
   });
@@ -125,17 +130,22 @@ describe("Geteiltes Spielbild", () => {
     expect(await setup().start(confirm)).toBe(false);
     expect(confirm).not.toHaveBeenCalled();
     setup().mark([500, 10, 200, 600]);
+    useCouchStore.getState().setAudio(true);
     expect(await setup().start(confirm)).toBe(true);
-    expect(couch.couchSplit).toHaveBeenCalledExactlyOnceWith(windowId, {
-      width: image.width,
-      height: image.height,
-      host_view: false,
-      guests: ["a"],
-      regions: [
-        [10, 15, 490, 585],
-        [500, 10, 200, 600],
-      ],
-    });
+    expect(couch.couchSplit).toHaveBeenCalledExactlyOnceWith(
+      windowId,
+      {
+        width: image.width,
+        height: image.height,
+        host_view: false,
+        guests: ["a"],
+        regions: [
+          [10, 15, 490, 585],
+          [500, 10, 200, 600],
+        ],
+      },
+      true,
+    );
   });
 
   it("verwirft eine verspätete Vorschau sowie alte Freigaben nach einem Wechsel", async () => {

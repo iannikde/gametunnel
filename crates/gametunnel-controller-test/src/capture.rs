@@ -1,9 +1,9 @@
 //! Windows.Graphics.Capture ausschließlich für das gewählte Spielfenster.
 //! Kein Bildschirm-Fallback, keine Dateien, kein Zugriff auf den Zielprozess.
 use crate::{
-    couch::GameWindow,
+    couch::{GameWindow, StreamOutput},
     crop::{Image, Split},
-    limits::output_size,
+    limits::{output_size, stream_size},
 };
 use anyhow::{Context, Result, ensure};
 use std::sync::{
@@ -13,7 +13,10 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use windows::{
     Graphics::{
-        Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
+        Capture::{
+            Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem,
+            GraphicsCaptureSession,
+        },
         DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
         Imaging::{
             BitmapAlphaMode, BitmapBufferAccessMode, BitmapEncoder, BitmapInterpolationMode,
@@ -39,7 +42,9 @@ use windows::{
 };
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-const INTERVAL: Duration = Duration::from_millis(40);
+const INTERVAL: Duration = Duration::from_millis(33);
+const POOL_SIZE: i32 = 2;
+const MAX_JPEG_BYTES: u32 = 1024 * 1024;
 pub(crate) type HostView = dyn Fn(&[u8]) -> bool + Sync;
 
 // Nur der Bild-Thread startet eine neue Aufnahme. Der Eingabe-Thread kann
@@ -156,7 +161,7 @@ impl Recording {
             }
             std::thread::sleep(INTERVAL);
         };
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, 2, size)?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, POOL_SIZE, size)?;
         let session = pool.CreateCaptureSession(item)?;
         let recording = Self {
             pool,
@@ -173,25 +178,37 @@ impl Recording {
         device: &IDirect3DDevice,
         split: Option<&Split>,
     ) -> Result<Option<SoftwareBitmap>> {
-        let frame = match self.pool.TryGetNextFrame() {
-            Ok(frame) => frame,
-            // WinRT liefert bei leerer Warteschlange S_OK und ein Nullobjekt.
-            Err(e) if e.code().is_ok() => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let size = frame.ContentSize()?;
-        if let Some(split) = split {
-            split.check((size.Width as u32, size.Height as u32))?;
+        // Höchstens den vorhandenen Puffer leeren. Auch übersprungene Bilder
+        // auf Größenwechsel prüfen, aber nur das jüngste von der GPU kopieren.
+        let mut latest: Option<Direct3D11CaptureFrame> = None;
+        for _ in 0..POOL_SIZE {
+            let frame = match self.pool.TryGetNextFrame() {
+                Ok(frame) => frame,
+                // WinRT liefert bei leerer Warteschlange S_OK und ein Nullobjekt.
+                Err(e) if e.code().is_ok() => break,
+                Err(e) => return Err(e.into()),
+            };
+            if let Some(previous) = latest.take() {
+                previous.Close()?;
+            }
+            let size = frame.ContentSize()?;
+            if let Some(split) = split {
+                split.check((size.Width as u32, size.Height as u32))?;
+            }
+            output_size(size.Width, size.Height)
+                .context("Die Bildgröße ist ungültig. Bitte Fenstermodus wählen.")?;
+            if size != self.size {
+                // Der Rest einer alten Textur darf nie im neuen Bild enthalten sein.
+                frame.Close()?;
+                self.pool.Recreate(device, FORMAT, POOL_SIZE, size)?;
+                self.size = size;
+                return Ok(None);
+            }
+            latest = Some(frame);
         }
-        output_size(size.Width, size.Height)
-            .context("Die Bildgröße ist ungültig. Bitte Fenstermodus wählen.")?;
-        if size != self.size {
-            // Der Rest einer alten Textur darf nie im neuen Bild enthalten sein.
-            frame.Close()?;
-            self.pool.Recreate(device, FORMAT, 2, size)?;
-            self.size = size;
+        let Some(frame) = latest else {
             return Ok(None);
-        }
+        };
         let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromSurfaceAsync(
             &frame.Surface()?,
             BitmapAlphaMode::Ignore,
@@ -199,7 +216,7 @@ impl Recording {
         .join()?;
         frame.Close()?;
         ensure!(
-            bitmap.PixelWidth()? == size.Width && bitmap.PixelHeight()? == size.Height,
+            bitmap.PixelWidth()? == self.size.Width && bitmap.PixelHeight()? == self.size.Height,
             "Die Größe der Fensteraufnahme stimmt nicht."
         );
         Ok(Some(bitmap))
@@ -207,24 +224,36 @@ impl Recording {
 }
 
 fn jpeg(bitmap: &SoftwareBitmap, (w, h): (u32, u32)) -> Result<Vec<u8>> {
-    encode((w, h), |encoder| encoder.SetSoftwareBitmap(bitmap))
+    encode((w, h), MAX_JPEG_BYTES, |encoder| {
+        encoder.SetSoftwareBitmap(bitmap)
+    })
 }
 
 fn encode(
     (w, h): (u32, u32),
-    load: impl FnOnce(&BitmapEncoder) -> windows::core::Result<()>,
+    limit: u32,
+    load: impl Fn(&BitmapEncoder) -> windows::core::Result<()>,
 ) -> Result<Vec<u8>> {
-    let output = InMemoryRandomAccessStream::new()?;
-    let encoder = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &output)?.join()?;
-    load(&encoder)?;
-    let transform = encoder.BitmapTransform()?;
-    transform.SetInterpolationMode(BitmapInterpolationMode::Linear)?;
-    transform.SetScaledWidth(w)?;
-    transform.SetScaledHeight(h)?;
-    encoder.FlushAsync()?.join()?;
+    let compress = |width, height| -> Result<InMemoryRandomAccessStream> {
+        let output = InMemoryRandomAccessStream::new()?;
+        let encoder =
+            BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &output)?.join()?;
+        load(&encoder)?;
+        let transform = encoder.BitmapTransform()?;
+        transform.SetInterpolationMode(BitmapInterpolationMode::Linear)?;
+        transform.SetScaledWidth(width)?;
+        transform.SetScaledHeight(height)?;
+        encoder.FlushAsync()?.join()?;
+        Ok(output)
+    };
+    let mut output = compress(w, h)?;
+    if output.Size()? > u64::from(limit) {
+        // Nur einmal mit weniger Pixeln versuchen, ohne das große JPEG auszulesen.
+        output = compress((w / 2).max(1), (h / 2).max(1))?;
+    }
     let size = u32::try_from(output.Size()?)?;
     ensure!(
-        (1..=1024 * 1024).contains(&size),
+        (1..=limit).contains(&size),
         "Unerwartete Größe des Spielbilds."
     );
     let reader = DataReader::CreateDataReader(&output.GetInputStreamAt(0)?)?;
@@ -326,7 +355,7 @@ fn deliver(
     bitmap: &SoftwareBitmap,
     split: Option<&Split>,
     host: Option<&HostView>,
-    frame: &impl Fn(usize, Vec<u8>),
+    output: &StreamOutput,
     active: impl Fn() -> Result<bool>,
 ) -> Result<bool> {
     if let Some(split) = split {
@@ -343,10 +372,13 @@ fn deliver(
                 }
                 continue;
             }
+            let Some(height) = (output.height)(image.seat) else {
+                continue;
+            };
             // Der Encoder erhält bei geteilter Ansicht nie das Gesamtbild.
-            let target = output_size(image.width as i32, image.height as i32)
+            let target = stream_size(image.width as i32, image.height as i32, height)
                 .context("Ungültige Bereichsgröße.")?;
-            let jpeg = encode(target, |encoder| {
+            let jpeg = encode(target, MAX_JPEG_BYTES, |encoder| {
                 encoder.SetPixelData(
                     BitmapPixelFormat::Bgra8,
                     BitmapAlphaMode::Ignore,
@@ -360,16 +392,16 @@ fn deliver(
             if !active()? {
                 return Ok(false);
             }
-            frame(image.seat, jpeg);
+            (output.frame)(image.seat, jpeg);
         }
-    } else {
-        let target = output_size(bitmap.PixelWidth()?, bitmap.PixelHeight()?)
+    } else if let Some(height) = (output.height)(1) {
+        let target = stream_size(bitmap.PixelWidth()?, bitmap.PixelHeight()?, height)
             .context("Ungültige Bildgröße.")?;
         let bytes = jpeg(bitmap, target)?;
         if !active()? {
             return Ok(false);
         }
-        frame(1, bytes);
+        (output.frame)(1, bytes);
     }
     Ok(true)
 }
@@ -378,7 +410,7 @@ pub(crate) fn stream(
     game: &GameWindow,
     stopped: Receiver<()>,
     gate: &CaptureGate,
-    frame: impl Fn(usize, Vec<u8>),
+    output: &StreamOutput,
     status: impl Fn(String),
     split: Option<&Split>,
     host: Option<&HostView>,
@@ -409,13 +441,13 @@ pub(crate) fn stream(
         while current()? {
             let tick = Instant::now();
             if let Some(bitmap) = recording.next(&device, split)? {
-                let delivered = deliver(&bitmap, split, host, &frame, current)?;
+                let delivered = deliver(&bitmap, split, host, output, current)?;
                 bitmap.Close()?;
                 if !delivered {
                     break;
                 }
                 if gate.delivered() {
-                    status("Koop aktiv. Gäste können jetzt mit Start beitreten.".into());
+                    status("Spiel läuft.".into());
                 }
             }
             ensure!(
@@ -452,10 +484,7 @@ pub(crate) fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        cell::RefCell,
-        sync::{Arc, atomic::AtomicBool},
-    };
+    use std::sync::{Arc, atomic::AtomicBool, mpsc};
     use windows::Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat};
     use windows::Storage::Streams::DataWriter;
 
@@ -502,6 +531,62 @@ mod tests {
         assert!(data.starts_with(&[0xff, 0xd8]));
         let decoded = decode(&data)?;
         assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), (960, 540));
+        let load = |encoder: &BitmapEncoder| encoder.SetSoftwareBitmap(&image);
+        let limit = data.len() as u32 - 1;
+        let smaller = encode((960, 540), limit, load)?;
+        assert!(smaller.len() <= limit as usize);
+        let decoded = decode(&smaller)?;
+        assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), (480, 270));
+        assert!(encode((960, 540), 1, load).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn encodes_only_requested_seats_at_their_own_resolution() -> Result<()> {
+        let _apartment = Apartment::new()?;
+        let bitmap = SoftwareBitmap::CreateWithAlpha(
+            BitmapPixelFormat::Bgra8,
+            1920,
+            1080,
+            BitmapAlphaMode::Ignore,
+        )?;
+        let split = Split::new(
+            (1920, 1080),
+            vec![
+                [0, 0, 960, 540],
+                [960, 0, 960, 540],
+                [0, 540, 960, 540],
+                [960, 540, 960, 540],
+            ],
+        )?;
+        let (sender, frames) = mpsc::channel();
+        let mut output = StreamOutput {
+            height: Box::new(|seat| match seat {
+                1 => Some(180),
+                2 => None,
+                3 => Some(360),
+                _ => panic!("Ungültiger Gastplatz"),
+            }),
+            frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
+            sound: None,
+        };
+        assert!(deliver(&bitmap, Some(&split), None, &output, || Ok(true))?);
+        for (seat, size) in [(1, (320, 180)), (3, (640, 360))] {
+            let (index, data) = frames.try_recv()?;
+            assert_eq!(index, seat);
+            let decoded = decode(&data)?;
+            assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), size);
+        }
+        assert!(frames.try_recv().is_err());
+        output.height = Box::new(|_| None);
+        assert!(deliver(&bitmap, None, None, &output, || Ok(true))?);
+        assert!(frames.try_recv().is_err());
+        output.height = Box::new(|_| Some(720));
+        assert!(deliver(&bitmap, None, None, &output, || Ok(true))?);
+        let (seat, data) = frames.try_recv()?;
+        assert_eq!(seat, 1);
+        let decoded = decode(&data)?;
+        assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), (1280, 720));
         Ok(())
     }
 
@@ -527,18 +612,22 @@ mod tests {
             local.store(true, Ordering::Relaxed);
             true
         };
-        let frames = RefCell::new(Vec::new());
-        let send = |seat, data| frames.borrow_mut().push((seat, data));
-        assert!(deliver(&bitmap, Some(&split), Some(&|_| false), &send, || Ok(true)).is_err());
-        assert!(frames.borrow().is_empty());
-        assert!(deliver(&bitmap, Some(&split), Some(&host), &send, || Ok(
-            true
-        ))?);
+        let (sender, frames) = mpsc::channel();
+        let output = StreamOutput {
+            height: Box::new(|_| Some(540)),
+            frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
+            sound: None,
+        };
+        let show =
+            |host: &HostView| deliver(&bitmap, Some(&split), Some(host), &output, || Ok(true));
+        assert!(show(&|_| false).is_err());
+        assert!(frames.try_recv().is_err());
+        assert!(show(&host)?);
         assert!(seen.load(Ordering::Relaxed));
-        let frames = frames.into_inner();
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].0, 1);
-        let guest = decode(&frames[0].1)?
+        let (seat, data) = frames.try_recv()?;
+        assert!(frames.try_recv().is_err());
+        assert_eq!(seat, 1);
+        let guest = decode(&data)?
             .GetSoftwareBitmapConvertedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore)?
             .join()?;
         assert_eq!((guest.PixelWidth()?, guest.PixelHeight()?), (960, 120));

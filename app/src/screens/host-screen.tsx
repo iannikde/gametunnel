@@ -83,12 +83,10 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
   function startHint() {
     if (waiting && !status.servers.length && !hasWeb)
       return "Verbinde zuerst deine Freunde. Das Spielfenster teilst du später im Couch-Koop.";
-    if (split)
-      return "Starte das Hosten, um die zugewiesenen Gäste erneut einzuladen. Dabei gibst du auch alle aufgeführten Spielserver frei.";
     if (hasCouch)
       return status.servers.length
-        ? "Du gibst alle Spielserver frei. Zum Couch-Koop lädst du eine Person ein."
-        : "Starte das Hosten. Lade dann unter „Freunde“ eine Person zum Couch-Koop ein.";
+        ? "Du gibst alle Spielserver frei. Zum Couch-Koop lädst du danach direkt beim Spiel ein."
+        : "Starte das Hosten. Wähle dann beim Spiel „Einladen“.";
     if (!hasWeb) return "Beim Start gibst du alle aufgeführten Server für deine Freunde frei.";
     return status.servers.length
       ? "Deine Spielserver sind für alle Freunde erreichbar. Zum Browser-Spiel lädst du einzeln ein."
@@ -97,10 +95,9 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
 
   function inviteHint() {
     if (inviteCopied) return "Einladung kopiert. Füge sie in euren Chat ein und teile das Passwort getrennt.";
-    if (split) return "Die Plätze sind vergeben. Über die drei Punkte bei deinen Gästen kannst du sie erneut einladen.";
+    if (split) return "Die Plätze sind reserviert. Wähle beim Spiel „Einladen“ und lade jeden Gast einzeln ein.";
     if (waiting) return "Schicke deinen Freunden den Link und das Passwort getrennt. Sobald sie online sind, richte Couch-Koop ein.";
-    if (hasCouch && status.friends.length)
-      return "Lade unter „Freunde“ über die drei Punkte eine Person zum Couch-Koop ein. Neue Freunde brauchen zuerst den Verbindungslink und das Passwort.";
+    if (hasCouch) return "Wähle beim Spiel „Einladen“. Neue Freunde brauchen zuerst den Verbindungslink und das Passwort.";
     if (hasWeb) return "Neue Freunde verbinden sich per Link und Passwort. Lade sie danach über die drei Punkte zum Spiel ein.";
     return "Schick deinen Freunden die Einladung und teile das Passwort getrennt.";
   }
@@ -283,7 +280,8 @@ function Friends({ status }: { status: HostStatus }) {
   const showPeerVersions = useDisplayStore((s) => s.enabled);
   const openDialog = useHostStore((s) => s.openDialog);
   const openFriend = useHostStore((s) => s.openFriend);
-  const invited = useHostStore((s) => s.invitedFriendId);
+  const sent = useHostStore((s) => s.sentInvitation);
+  const invited = sent && status.web_games.some((game) => game.id === sent.gameId) ? sent.friendId : null;
   const busy = useHostStore((s) => s.busy);
 
   return (

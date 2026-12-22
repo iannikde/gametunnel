@@ -5,8 +5,10 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use hyper::{Method, Request, Response, StatusCode, header};
 use std::io;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::mpsc;
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{
@@ -18,7 +20,7 @@ use tokio_tungstenite::{
 
 pub(crate) fn http_response<B>(request: &Request<B>, ws: bool) -> io::Result<Response<Bytes>> {
     let path = request.uri().path();
-    if ws && path == "/pad" {
+    if ws && matches!(path, "/pad" | "/sound") {
         return create_response_with_body(request, Bytes::new).map_err(io::Error::other);
     }
     let file = match (request.method(), path) {
@@ -69,6 +71,7 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     };
     let _player = Player {
         seat,
+        sound: (!local && room.mode != CouchMode::Pong).then_some(&room.sound),
         private_frame: (room.mode == CouchMode::Split).then_some(&room.picture),
         _permit: permit,
     };
@@ -85,71 +88,287 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     if socket.send(Message::text(hello)).await.is_err() {
         return;
     }
+    if !local && !pong {
+        room.sound
+            .ticket
+            .send_replace(super::sound::Ticket::Waiting);
+    }
+    let mut sound = room.sound.ticket.subscribe();
+    sound.mark_changed();
     let mut status = room.status.subscribe();
     status.mark_changed();
-    let mut was_joined = None;
-    let mut heartbeat = tokio::time::interval(Duration::from_millis(250));
-    let mut received = Instant::now();
-    let mut count = 0;
-    let mut pending = 0u8;
-    let mut delivered = false;
-    // Das Empfangsfenster begrenzt die Verzögerung. Bei einem langsamen Gast
-    // ersetzt ein frisches Bild alle noch nicht versandten Bilder.
-    loop {
-        let reply = tokio::select! {
-            _ = room.stop.cancelled() => return,
-            next = socket.next() => {
-                count += 1;
-                if count > 96 {
-                    return;
-                }
-                let Some(Ok(msg)) = next else { return };
-                match msg {
-                    Message::Binary(data) if data.as_ref() == [0] && pending > 0 => {
-                        pending -= 1;
-                        delivered = true;
-                    }
-                    Message::Binary(data) => {
-                        let Some(pad) = Pad::parse(&data, local && pong) else { return };
-                        received = Instant::now();
-                        if delivered && (pong || !local) {
-                            seat.update(Some(pad));
-                        }
-                    }
-                    Message::Ping(_) | Message::Pong(_) => {},
-                    _ => return,
-                }
-                continue;
-            }
-            _ = heartbeat.tick() => {
+    let (mut output, mut input) = socket.split();
+    // Ein Zeitstempel pro Bild bis zur Bestätigung nach dem Zeichnen. Der
+    // Bildversand darf auch bei Rückstau niemals die Eingaben blockieren.
+    let (sent, mut pending) = mpsc::channel::<Instant>(2);
+    let read = async {
+        let mut received = Instant::now();
+        let mut window = Instant::now();
+        let mut count = 0;
+        let mut delivered = false;
+        let mut fast = 0;
+        while let Ok(Some(Ok(msg))) =
+            tokio::time::timeout(Duration::from_secs(8), input.next()).await
+        {
+            if window.elapsed() >= Duration::from_millis(250) {
+                window = Instant::now();
                 count = 0;
-                if received.elapsed() > Duration::from_secs(8) {
-                    return;
-                }
-                let joined = if local { room.guest.occupied() } else { room.host.occupied() };
-                if was_joined == Some(joined) {
-                    continue;
-                }
-                was_joined = Some(joined);
-                Message::text(if joined { "joined" } else { "alone" })
             }
-            _ = status.changed(), if pong => {
-                Message::text(format!("info:{}", status.borrow_and_update().as_str()))
+            count += 1;
+            if count > 96 || received.elapsed() > Duration::from_secs(8) {
+                return;
             }
-            _ = picture.changed(), if pending < 3 => {
-                let bytes = picture.borrow_and_update().clone();
-                if bytes.is_empty() {
-                    continue;
+            match msg {
+                Message::Binary(data) if data.as_ref() == [0] => {
+                    let Ok(start) = pending.try_recv() else {
+                        return;
+                    };
+                    delivered = true;
+                    if !pong && !local {
+                        adapt(&room.quality, &mut fast, start.elapsed());
+                    }
                 }
-                pending += 1;
-                Message::binary(bytes)
+                Message::Binary(data) => {
+                    let Some(pad) = Pad::parse(&data, local && pong) else {
+                        return;
+                    };
+                    received = Instant::now();
+                    if delivered && (pong || !local) {
+                        seat.update(Some(pad));
+                    }
+                }
+                Message::Ping(_) | Message::Pong(_) => {}
+                _ => return,
             }
-        };
-        if !matches!(
-            tokio::time::timeout(Duration::from_secs(2), socket.send(reply)).await,
-            Ok(Ok(()))
-        ) {
-            return;
         }
+    };
+    let write = async {
+        let mut was_joined = None;
+        let mut heartbeat = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            let reply = tokio::select! {
+                _ = heartbeat.tick() => {
+                    let joined = if local { room.guest.occupied() } else { room.host.occupied() };
+                    if was_joined == Some(joined) { continue; }
+                    was_joined = Some(joined);
+                    Message::text(if joined { "joined" } else { "alone" })
+                }
+                _ = status.changed(), if pong => {
+                    Message::text(format!("info:{}", status.borrow_and_update().as_str()))
+                }
+                _ = sound.changed(), if !local && !pong => {
+                    let super::sound::Ticket::Active(ticket) = sound.borrow_and_update().clone() else { continue };
+                    Message::text(format!("audio:{ticket}"))
+                }
+                permit = async {
+                    let permit = sent.reserve().await.ok()?;
+                    picture.changed().await.ok()?;
+                    Some(permit)
+                } => {
+                    let Some(permit) = permit else { return };
+                    let bytes = picture.borrow_and_update().clone();
+                    if bytes.is_empty() { continue; }
+                    permit.send(Instant::now());
+                    Message::binary(bytes)
+                }
+            };
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(2), output.send(reply)).await,
+                Ok(Ok(()))
+            ) {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        _ = room.stop.cancelled() => {},
+        _ = read => {},
+        _ = write => {},
+    }
+}
+
+// Gemessen wird die gesamte Zeit bis zum gezeichneten Bild, inklusive
+// Dekodieren. Langsam hochschalten, bei deutlichem Rückstau sofort reduzieren.
+fn adapt(quality: &AtomicU8, fast: &mut u8, elapsed: Duration) {
+    let level = quality.load(Ordering::Relaxed);
+    if elapsed > Duration::from_millis(145) {
+        quality.store(level.saturating_sub(1), Ordering::Relaxed);
+        *fast = 0;
+    } else if elapsed < Duration::from_millis(65) {
+        *fast += 1;
+        if *fast >= 15 {
+            quality.store((level + 1).min(3), Ordering::Relaxed);
+            *fast = 0;
+        }
+    } else {
+        *fast = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{DuplexStream, duplex},
+        time::timeout,
+    };
+    type Client = WebSocketStream<DuplexStream>;
+    const WAIT: Duration = Duration::from_secs(3);
+
+    async fn guest(room: &Session) -> Client {
+        let (server, client) = duplex(128);
+        tokio::spawn(play(server, room.clone(), false));
+        let mut ws = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        assert!(
+            ws.next()
+                .await
+                .unwrap()
+                .unwrap()
+                .into_text()
+                .unwrap()
+                .ends_with(":guest")
+        );
+        ws
+    }
+
+    async fn read(ws: &mut Client) -> Message {
+        ws.next().await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn blocked_video_does_not_hold_down_an_input() {
+        timeout(WAIT, async {
+            let room = Session::new(CouchMode::Window);
+            assert_eq!(room.stream_height(1), None);
+            let mut ws = guest(&room).await;
+            assert_eq!(room.stream_height(1), Some(540));
+            room.frame(vec![1]);
+            while !read(&mut ws).await.is_binary() {}
+            ws.send(Message::binary(vec![0])).await.unwrap();
+            ws.send(Message::binary(vec![1, 0, 0, 0, 0, 0, 0]))
+                .await
+                .unwrap();
+            while room.input().unwrap().0 != 1 {
+                tokio::task::yield_now().await;
+            }
+            // Das Bild passt nicht in den 128-Byte-Kanal. Wir lesen es
+            // absichtlich nicht zu Ende und wechseln währenddessen die Taste.
+            room.frame(vec![7; 128 * 1024]);
+            let mut prefix = [0; 32];
+            tokio::io::AsyncReadExt::read_exact(ws.get_mut(), &mut prefix)
+                .await
+                .unwrap();
+            ws.send(Message::binary(vec![2, 0, 0, 0, 0, 0, 0]))
+                .await
+                .unwrap();
+            while room.input().unwrap().0 != 2 {
+                tokio::task::yield_now().await;
+            }
+            room.stop();
+            while room.0.guest.occupied() {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(room.stream_height(1), None);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn slow_frames_reduce_resolution_per_seat_and_fast_frames_recover_gradually() {
+        let ids = vec![
+            iroh::SecretKey::generate().public(),
+            iroh::SecretKey::generate().public(),
+        ];
+        let room = Session::split(ids).unwrap();
+        let a = room.guest_at(1).unwrap();
+        let _picture = a.0.picture.subscribe();
+        let quality = &a.0.quality;
+        let mut fast = 0;
+        for _ in 0..5 {
+            adapt(quality, &mut fast, Duration::from_millis(170));
+        }
+        assert_eq!(room.stream_height(1), Some(180));
+        assert_eq!(room.stream_height(2), None);
+        let _other = room.guest_at(2).unwrap().0.picture.subscribe();
+        assert_eq!(room.stream_height(2), Some(540));
+        for _ in 0..14 {
+            adapt(quality, &mut fast, Duration::from_millis(22));
+        }
+        assert_eq!(room.stream_height(1), Some(180));
+        for _ in 0..80 {
+            adapt(quality, &mut fast, Duration::from_millis(22));
+        }
+        assert_eq!(room.stream_height(1), Some(720));
+    }
+
+    async fn key(ws: &mut Client) -> String {
+        loop {
+            let text = read(ws).await.into_text().unwrap();
+            if let Some(key) = text.strip_prefix("audio:") {
+                return key.to_owned();
+            }
+        }
+    }
+
+    async fn sound(room: &Session, ticket: &str) -> Client {
+        let (server, client) = duplex(2048);
+        let mut ws = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        ws.send(Message::text(ticket.to_owned())).await.unwrap();
+        tokio::spawn(super::super::play_sound(server, room.clone()));
+        ws
+    }
+
+    #[tokio::test]
+    async fn sound_requires_the_current_pad_and_ends_on_disconnect() {
+        timeout(WAIT, async {
+            let ids = vec![
+                iroh::SecretKey::generate().public(),
+                iroh::SecretKey::generate().public(),
+            ];
+            let room = Session::split(ids).unwrap();
+            let a = room.guest_at(1).unwrap();
+            let b = room.guest_at(2).unwrap();
+            let mut pad = guest(a).await;
+            let mut other = guest(b).await;
+            room.audio(vec![123; 480]);
+            let ticket = key(&mut pad).await;
+            let second = key(&mut other).await;
+            assert_ne!(ticket, second);
+            let mut wrong = sound(b, &ticket).await;
+            assert!(!matches!(wrong.next().await, Some(Ok(Message::Binary(_)))));
+            let mut channel = sound(a, &ticket).await;
+            while a.0.sound.permit.available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+            let mut duplicate = sound(a, &ticket).await;
+            assert!(!matches!(
+                duplicate.next().await,
+                Some(Ok(Message::Binary(_)))
+            ));
+            room.audio(vec![12; 479]);
+            room.audio(vec![-2; 480]);
+            assert_eq!(
+                read(&mut channel).await,
+                Message::binary([254, 255].repeat(480))
+            );
+            channel.send(Message::binary(vec![0])).await.unwrap();
+            drop(pad);
+            assert!(!matches!(
+                channel.next().await,
+                Some(Ok(Message::Binary(_)))
+            ));
+            let mut again = guest(a).await;
+            room.audio(vec![123; 480]);
+            assert_ne!(key(&mut again).await, ticket);
+            let mut expired = sound(a, &ticket).await;
+            assert!(!matches!(
+                expired.next().await,
+                Some(Ok(Message::Binary(_)))
+            ));
+            room.stop();
+        })
+        .await
+        .unwrap();
     }
 }

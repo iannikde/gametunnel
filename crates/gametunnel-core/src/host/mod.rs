@@ -459,20 +459,12 @@ impl HostService {
             return Err(WebError::CouchBusy);
         }
 
-        // Unter derselben Sperre zuerst alle Plätze und Kennungen vorbereiten.
-        // Ein offline gegangener Gast hinterlässt keine teilweise gestartete Runde.
-        let game = HostedGame::couch(room.clone())?;
-        let grants = room
-            .split_guests()
-            .map(|id| {
-                let peer = access.web_session(id)?;
-                let grant = game.grant(id, &peer.removed)?;
-                Ok((peer, grant))
-            })
-            .collect::<Result<Vec<_>, WebError>>()?;
-        for (peer, grant) in grants {
-            peer.replace_grant(&game.info.id, Some(grant));
+        // Ein Platz legt nur den Bildausschnitt fest. Zugriff auf diese Runde
+        // bekommt auch ein zugeteilter Gast erst über invite_web_game.
+        for id in room.split_guests() {
+            access.web_session(id)?;
         }
+        let game = HostedGame::couch(room.clone())?;
         let id = game.info.id.clone();
         let stop = room.cancellation();
         access.web_games.push(game);
@@ -481,17 +473,16 @@ impl HostService {
 
         if room.mode() == CouchMode::Pong {
             room.start_pong();
-        } else {
-            // Auch bei einem Aufnahme- oder Treiberfehler alle Einladungen
-            // zurückziehen. Den Fehler kann der Host bis zum Beenden lesen.
-            let inner = Arc::downgrade(&self.inner);
-            self.inner.runtime.spawn(async move {
-                stop.cancelled().await;
-                if let Some(inner) = inner.upgrade() {
-                    lock(&inner.access).revoke_game(&id);
-                }
-            });
         }
+        // Auch bei einem Aufnahme- oder Treiberfehler alle Einladungen
+        // zurückziehen. Den Fehler kann der Host bis zum Beenden lesen.
+        let inner = Arc::downgrade(&self.inner);
+        self.inner.runtime.spawn(async move {
+            stop.cancelled().await;
+            if let Some(inner) = inner.upgrade() {
+                lock(&inner.access).revoke_game(&id);
+            }
+        });
         Ok(())
     }
 
@@ -624,12 +615,9 @@ impl Inner {
         if !config.enabled || target != access.target {
             access.disconnect_all();
         }
-        // Wenn der Nutzer das Hosten beendet, auch die Fensteraufnahme und
-        // den virtuellen Controller freigeben. Normale Spiele bleiben gemerkt.
+        // Jede laufende Koop-Runde beenden. Browser-Spiele bleiben gemerkt.
         if access.config.enabled && !config.enabled {
-            access.web_games.retain(|game| {
-                !matches!(game.info.couch, Some(CouchMode::Window | CouchMode::Split))
-            });
+            access.web_games.retain(|game| game.info.couch.is_none());
         }
         if target != access.target || config.servers != access.config.servers {
             self.probe_changed.notify_one();

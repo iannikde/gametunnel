@@ -1,17 +1,22 @@
 //! Couch-Koop: Nur der Host führt das Spiel aus. Der Gast sieht Einzelbilder
 //! und kann genau ein fest belegtes Gamepad bedienen. Kein lokaler Serverport.
 mod pong;
+mod sound;
 mod viewer;
 
 use bytes::Bytes;
 use iroh::EndpointId;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU8, Ordering},
+};
 use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::web::WebError;
 
+pub(crate) use sound::play_sound;
 pub(crate) use viewer::{http_response, play};
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -23,37 +28,57 @@ pub enum CouchMode {
     Split,
 }
 
+/// XInput-Tasten, beide Sticks (LX, LY, RX, RY) und analoge Trigger (LT, RT).
+pub type GamepadInput = (u16, [i16; 4], [u8; 2]);
+
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
 struct Pad {
     buttons: u16,
-    x: i16,
-    y: i16,
+    axes: [i16; 4],
+    triggers: [u8; 2],
     second: i8,
 }
 
 impl Pad {
-    fn parse(data: &[u8], local: bool) -> Option<Self> {
-        let &[lo, hi, x0, x1, y0, y1, other] = data else {
-            return None;
-        };
+    fn parse(data: &[u8], local_pong: bool) -> Option<Self> {
+        let (&[lo, hi, x0, x1, y0, y1], extra) = data.split_first_chunk::<6>()?;
         let buttons = u16::from_le_bytes([lo, hi]);
-        // Nur D-Pad, Start/Zurück, Schultertasten und A/B/X/Y.
-        if buttons & !0xf33f != 0 || !matches!(other, 0 | 1 | 255) || !local && other != 0 {
+        // Nur Spieltasten, einschließlich L3/R3. Keine Systemtasten.
+        if buttons & !0xf3ff != 0 {
             return None;
         }
+        let (rx, ry, triggers, second) = match *extra {
+            // Bisheriges Format und Pong. Nur der lokale Spieler darf den zweiten Schläger bedienen.
+            [other] if other == 0 || local_pong && matches!(other, 1 | 255) => {
+                (0, 0, [0; 2], other as i8)
+            }
+            [a, b, c, d, lt, rt] if !local_pong => (
+                i16::from_le_bytes([a, b]),
+                i16::from_le_bytes([c, d]),
+                [lt, rt],
+                0,
+            ),
+            _ => return None,
+        };
         Some(Self {
             buttons,
-            x: i16::from_le_bytes([x0, x1]),
-            y: i16::from_le_bytes([y0, y1]),
-            second: other as i8,
+            axes: [
+                i16::from_le_bytes([x0, x1]),
+                i16::from_le_bytes([y0, y1]),
+                rx,
+                ry,
+            ],
+            triggers,
+            second,
         })
     }
 
     fn vertical(self) -> f32 {
+        let y = self.axes[1];
         match self.buttons & 3 {
             1 => 1.,
             2 => -1.,
-            _ if self.y.unsigned_abs() > 6000 => f32::from(self.y) / 32768.,
+            _ if y.unsigned_abs() > 6000 => f32::from(y) / 32768.,
             _ => 0.,
         }
     }
@@ -92,12 +117,16 @@ impl Seat {
 // Auch der Abbruch einer laufenden Anfrage muss das Gamepad sofort loslassen.
 struct Player<'a> {
     seat: &'a Seat,
+    sound: Option<&'a sound::Sound>,
     private_frame: Option<&'a watch::Sender<Bytes>>,
     _permit: tokio::sync::SemaphorePermit<'a>,
 }
 impl Drop for Player<'_> {
     fn drop(&mut self) {
         self.seat.update(None);
+        if let Some(sound) = self.sound {
+            sound.revoke();
+        }
         // Den Ausschnitt vor der Freigabe des Platzes verwerfen. Ein neuer
         // Browser beginnt immer mit einem leeren Bild und neutralem Gamepad.
         if let Some(frame) = self.private_frame {
@@ -115,6 +144,8 @@ struct Inner {
     host: Seat,
     guest: Seat,
     picture: watch::Sender<Bytes>,
+    sound: sound::Sound,
+    quality: AtomicU8,
     status: watch::Sender<String>,
     // Nur die lokale Vorschau kennt die Zuordnungen. Gast-Sitzungen behalten
     // ausschließlich ihren eigenen Platz und teilen sich das Stoppsignal.
@@ -141,6 +172,8 @@ impl Session {
             host: Seat::new(),
             guest: Seat::new(),
             picture: watch::channel(Bytes::new()).0,
+            sound: sound::Sound::default(),
+            quality: AtomicU8::new(2),
             status: watch::channel("Warte auf das Spiel …".into()).0,
         }))
     }
@@ -192,8 +225,23 @@ impl Session {
     }
 
     /// Die Vorschau steuert keinen virtuellen Controller.
-    pub fn slot_input(&self, index: usize) -> Option<(u16, i16, i16)> {
+    pub fn slot_input(&self, index: usize) -> Option<GamepadInput> {
         self.guest_at(index)?.read_input()
+    }
+
+    /// Keine JPEG-Kodierung für leere Plätze. Der lokale Bildausschnitt
+    /// für die vergrößerte Hostansicht bleibt davon unabhängig.
+    pub fn stream_height(&self, index: usize) -> Option<u32> {
+        let room = match (self.mode(), index) {
+            (CouchMode::Window, 1) | (CouchMode::Split, 0) => &self.0,
+            (CouchMode::Split, _) => &self.guest_at(index)?.0,
+            _ => return None,
+        };
+        if self.stopped() || room.picture.receiver_count() == 0 {
+            return None;
+        }
+        let level = room.quality.load(Ordering::Relaxed);
+        Some(180 * (1 + u32::from(level)))
     }
 
     pub fn slot_frame(&self, index: usize, jpeg: Vec<u8>) {
@@ -220,19 +268,19 @@ impl Session {
         self.0.stop.is_cancelled()
     }
 
-    pub fn input(&self) -> Option<(u16, i16, i16)> {
+    pub fn input(&self) -> Option<GamepadInput> {
         if self.mode() == CouchMode::Split {
             return None;
         }
         self.read_input()
     }
 
-    fn read_input(&self) -> Option<(u16, i16, i16)> {
+    fn read_input(&self) -> Option<GamepadInput> {
         if self.stopped() {
             return None;
         }
         let pad = self.0.guest.read();
-        Some((pad.buttons, pad.x, pad.y))
+        Some((pad.buttons, pad.axes, pad.triggers))
     }
 
     pub fn frame(&self, jpeg: Vec<u8>) {
@@ -332,7 +380,7 @@ mod tests {
         assert!(room.guest_view(&d).is_err());
         assert!(room.slot_input(0).is_none());
         assert!(room.slot_input(4).is_none());
-        assert_eq!(room.slot_input(3), Some((0, 0, 0)));
+        assert_eq!(room.slot_input(3), Some(GamepadInput::default()));
         let host_picture = room.0.picture.subscribe();
         let guest_picture = guest.0.picture.subscribe();
         room.frame(vec![7]);
@@ -355,10 +403,42 @@ mod tests {
         let room = Session::new(CouchMode::Window);
         let pad = Pad::parse(&[1, 16, 0, 0, 0, 128, 0], false).unwrap();
         room.0.guest.update(Some(pad));
-        assert_eq!(room.input(), Some((4097, 0, -32768)));
+        assert_eq!(room.input(), Some((4097, [0, -32768, 0, 0], [0; 2])));
         room.0.guest.pad.lock().unwrap().as_mut().unwrap().0 -= Duration::from_secs(1);
-        assert_eq!(room.input(), Some((0, 0, 0)));
+        assert_eq!(room.input(), Some(GamepadInput::default()));
         room.stop();
         assert_eq!(room.input(), None);
+    }
+
+    #[test]
+    fn full_gamepad_values_are_scoped_to_the_assigned_guest() {
+        let [a, b] = std::array::from_fn(|_| iroh::SecretKey::generate().public());
+        let room = Session::split(vec![a, b]).unwrap();
+        let (guest, _) = room.guest_view(&b).unwrap();
+        let bytes = [0xc1, 0x10, 7, 0, 20, 0, 1, 128, 255, 127, 253, 85];
+        guest.0.guest.update(Pad::parse(&bytes, false));
+        assert_eq!(
+            room.slot_input(2),
+            Some((0x10c1, [7, 20, -32767, 32767], [253, 85]))
+        );
+        assert_eq!(room.slot_input(1), Some(GamepadInput::default()));
+        guest.0.guest.update(None);
+        assert_eq!(room.slot_input(2), Some(GamepadInput::default()));
+    }
+
+    #[test]
+    fn extended_input_never_enables_system_buttons_or_local_pong_keys() {
+        for reserved in [4, 8] {
+            let mut packet = [0; 12];
+            packet[1] = reserved;
+            assert_eq!(Pad::parse(&packet, false), None);
+        }
+        assert_eq!(Pad::parse(&[0; 11], false), None);
+        assert_eq!(Pad::parse(&[0; 13], false), None);
+        assert_eq!(Pad::parse(&[0; 12], true), None);
+        assert_eq!(
+            Pad::parse(&[0, 0, 0, 0, 0, 0, 255], true).unwrap().second,
+            -1
+        );
     }
 }

@@ -102,6 +102,7 @@ impl BrowserSession {
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     };
+                    let _ = socket.set_nodelay(true);
                     let Ok(permit) = limit.clone().try_acquire_owned() else {
                         continue;
                     };

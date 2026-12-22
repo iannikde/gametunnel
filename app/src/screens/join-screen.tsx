@@ -41,6 +41,7 @@ function Connection({ host, hosts }: { host: HostView; hosts: HostView[] }) {
               return (
                 <option key={item.id} value={item.id}>
                   {displayName(item, hosts)} · {sessionStatus(item.state).label}
+                  {item.state.kind === "online" && item.web_invites.length > 0 && " · Einladung"}
                   {itemVersion && ` · ${itemVersion}`}
                 </option>
               );

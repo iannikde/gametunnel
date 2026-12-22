@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { onHostStatus } from "../requests/events";
 import * as host from "../requests/host";
 import * as web from "../requests/web";
-import { hostStep, useHostStore } from "./host-store";
+import { couchGuests, hostStep, useHostStore } from "./host-store";
 
 vi.mock("../requests/events", () => ({ onHostStatus: vi.fn() }));
 vi.mock("../requests/web", () => ({
@@ -95,18 +95,50 @@ describe("Einrichtung zum Hosten", () => {
     vi.runAllTimers();
   });
 
-  it("lässt im Splitscreen nur bereits zugewiesene Gäste erneut einladen", async () => {
+  it("lässt im Splitscreen nur bereits zugewiesene Gäste einladen", async () => {
     vi.useFakeTimers();
     const game = { id: "split", name: "Rennen", couch: "split" as const, split_guests: ["a"], port: 0 };
     const friend = { id: "a", name: "Max", path: null, app_version: null, online: true, web_supported: true };
-    useHostStore.setState({ status: { ...ready, enabled: true, friends: [friend, { ...friend, id: "b" }], web_games: [game] } });
+    const status = { ...ready, enabled: true, friends: [friend, { ...friend, id: "b" }], web_games: [game] };
+    expect(couchGuests(status, game)).toEqual([friend]);
+    useHostStore.setState({ status });
     const store = useHostStore.getState();
+    store.openCouchInvite(game.id);
+    expect(await store.inviteWeb(game.id, "b")).toBe(false);
     store.openFriend("b");
     expect(await store.inviteWeb(game.id)).toBe(false);
     store.openFriend("a");
     expect(await store.inviteWeb("alt")).toBe(false);
     expect(await store.inviteWeb(game.id)).toBe(true);
     expect(web.inviteToWebGame).toHaveBeenCalledExactlyOnceWith("a", game.id);
+    vi.runAllTimers();
+  });
+
+  it("prüft die gewählte Runde und den Online-Status direkt vor dem Einladen neu", async () => {
+    vi.useFakeTimers();
+    const game = { id: "fenster", name: "Fenster", couch: "window" as const, port: 0 };
+    const other = { id: "browser", name: "Browser", port: 5173 };
+    const friend = { id: "a", name: "Max", path: null, app_version: null, online: true, web_supported: true };
+    const friends = [
+      friend,
+      { ...friend, id: "b", online: false },
+      { ...friend, id: "c", web_supported: false },
+      { ...friend, id: ready.host_id },
+    ];
+    const status = { ...ready, enabled: true, friends, web_games: [game, other] };
+    expect(couchGuests(status, game)).toEqual([friend]);
+    useHostStore.setState({ status });
+    const store = useHostStore.getState();
+    store.openCouchInvite(game.id);
+    expect(await store.inviteWeb(other.id, friend.id)).toBe(false);
+    for (const id of ["b", "c", ready.host_id]) expect(await store.inviteWeb(game.id, id)).toBe(false);
+    useHostStore.setState({ status: { ...status, friends: [{ ...friend, online: false }] } });
+    expect(await store.inviteWeb(game.id, friend.id)).toBe(false);
+    expect(web.inviteToWebGame).not.toHaveBeenCalled();
+    useHostStore.setState({ status });
+    expect(await store.inviteWeb(game.id, friend.id)).toBe(true);
+    expect(await store.inviteWeb(game.id, friend.id)).toBe(false);
+    expect(web.inviteToWebGame).toHaveBeenCalledExactlyOnceWith(friend.id, game.id);
     vi.runAllTimers();
   });
 
@@ -156,9 +188,9 @@ describe("Einrichtung zum Hosten", () => {
     store.openFriend("a");
     expect(await store.inviteWeb(game.id)).toBe(true);
     expect(web.inviteToWebGame).toHaveBeenCalledExactlyOnceWith("a", "spiel");
-    expect(useHostStore.getState()).toMatchObject({ dialog: null, invitedFriendId: "a" });
+    expect(useHostStore.getState()).toMatchObject({ dialog: null, sentInvitation: { friendId: "a", gameId: game.id } });
     vi.runAllTimers();
-    expect(useHostStore.getState().invitedFriendId).toBeNull();
+    expect(useHostStore.getState().sentInvitation).toBeNull();
   });
 
   it("erlaubt die Einladung schon vor dem Start des Spielservers", async () => {

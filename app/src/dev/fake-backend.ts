@@ -259,7 +259,9 @@ export function fakePlatform(): Platform {
       if (!host.enabled || host.web_games.some((game) => game.couch))
         return invalid("Prüfe, ob Hosten aktiv und keine andere Runde geöffnet ist.");
       const { guests } = layout as SplitLayout;
-      host.web_games.push({ id: crypto.randomUUID(), name: "Couch-Koop · Geteiltes Bild", couch: "split", port: 0, split_guests: guests });
+      if (!guests.every((id) => host.friends.some((peer) => peer.id === id && peer.online && peer.web_supported)))
+        return invalid("Ein Gast ist nicht mehr erreichbar.");
+      host.web_games.push({ id: crypto.randomUUID(), name: "Couch-Koop · Split-Screen", couch: "split", port: 0, split_guests: guests });
       changed();
       return null;
     },
@@ -276,10 +278,7 @@ export function fakePlatform(): Platform {
       changed();
       return null;
     },
-    couch_status: ({ gameId }) =>
-      host.web_games.some((game) => game.id === gameId && game.couch === "split")
-        ? "Gäste eingeladen. Wechsle ins Spiel. Mit Alt+Tab kommst du zurück."
-        : "Controller bereit. Wechsle jetzt ins Spielfenster.",
+    couch_status: () => "Spiel läuft.",
     host_detect_servers: () => (host.servers.some((s) => s.profile_id === "minecraft") ? [] : ["minecraft"]),
     web_detect: () => [5173, 3000],
     web_share: ({ name, address }) => {
@@ -298,14 +297,36 @@ export function fakePlatform(): Platform {
     },
     // Zum Ausprobieren beide Rollen im selben Vorschaufenster zeigen.
     web_invite: ({ friendId, gameId }) => {
-      const contact = friend.hosts.find((h) => h.id === friendId);
+      const peer = host.friends.find((f) => f.id === friendId);
       const game = host.web_games.find((g) => g.id === gameId);
-      if (game?.couch === "split")
-        return host.enabled && game.split_guests?.includes(String(friendId)) ? null : invalid("Kein Platz zugewiesen.");
-      if (!contact || !game || !host.enabled) return invalid("Spiel oder Freund gerade nicht erreichbar.");
+      if (!peer?.online || !peer.web_supported || !game || !host.enabled) return invalid("Spiel oder Freund gerade nicht erreichbar.");
+      const slot = game.split_guests?.indexOf(peer.id) ?? -1;
+      if (game.couch === "split" && slot < 0) return invalid("Kein Platz zugewiesen.");
+      if (
+        game.couch &&
+        game.couch !== "split" &&
+        friend.hosts.some((h) => h.id !== peer.id && h.web_invites.some((g) => g.id.startsWith(`${game.id}-`)))
+      )
+        return invalid("Du hast für diese Runde bereits einen anderen Gast eingeladen.");
+      let contact = friend.hosts.find((h) => h.id === peer.id);
+      if (!contact) {
+        contact = {
+          id: peer.id,
+          name: peer.name,
+          app_version: peer.app_version,
+          state: { kind: "online" },
+          loopback: `127.0.0.${friend.hosts.length + 2}`,
+          loopback_fallback: false,
+          path: peer.path,
+          web_invites: [],
+          servers: [],
+        };
+        friend.hosts.push(contact);
+      }
+      const name = game.couch === "split" ? `Split-Screen · Spieler ${slot + 2}` : game.name;
       contact.web_invites = [
         ...contact.web_invites.filter((g) => !g.id.startsWith(`${game.id}-`)),
-        { id: `${game.id}-${++inviteNumber}`, name: game.name },
+        { id: `${game.id}-${++inviteNumber}`, name },
       ];
       changed();
       return null;
@@ -319,8 +340,11 @@ export function fakePlatform(): Platform {
       localHttps = "missing";
       return null;
     },
-    web_open: () => null,
-    web_open_local: () => null,
+    web_open: ({ hostId, inviteId }) =>
+      friend.hosts.some((h) => h.id === hostId && h.state.kind === "online" && h.web_invites.some((g) => g.id === inviteId))
+        ? null
+        : invalid("Die Einladung ist abgelaufen."),
+    web_open_local: ({ gameId }) => (host.web_games.some((game) => game.id === gameId) ? null : invalid("Die Runde ist beendet.")),
     copy_text: () => null,
     copy_invite: () => null,
     open_config_dir: () => null,
@@ -332,6 +356,7 @@ export function fakePlatform(): Platform {
     },
     host_set_enabled: ({ enabled }) => {
       host.enabled = Boolean(enabled);
+      if (!host.enabled) for (const contact of friend.hosts) contact.web_invites = [];
       changed();
       return null;
     },
@@ -368,6 +393,8 @@ export function fakePlatform(): Platform {
     },
     host_remove_friend: ({ id }) => {
       host.friends = host.friends.filter((f) => f.id !== id);
+      const contact = friend.hosts.find((h) => h.id === id);
+      if (contact) contact.web_invites = [];
       changed();
       return null;
     },

@@ -107,8 +107,12 @@ pub fn slots() -> Slots {
         let pad = state.Gamepad;
         Some(Sample {
             buttons: pad.wButtons,
-            x: pad.sThumbLX,
-            y: pad.sThumbLY,
+            lx: pad.sThumbLX,
+            ly: pad.sThumbLY,
+            rx: pad.sThumbRX,
+            ry: pad.sThumbRY,
+            lt: pad.bLeftTrigger,
+            rt: pad.bRightTrigger,
         })
     })
 }

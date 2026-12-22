@@ -1,17 +1,28 @@
 use viiper_client::devices::xbox360::Xbox360Input;
 
+/// XInput-Tasten, beide Sticks (LX, LY, RX, RY) und analoge Trigger (LT, RT).
+pub type GamepadInput = (u16, [i16; 4], [u8; 2]);
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Sample {
     pub buttons: u16,
-    pub x: i16,
-    pub y: i16,
+    pub lx: i16,
+    pub ly: i16,
+    pub rx: i16,
+    pub ry: i16,
+    pub lt: u8,
+    pub rt: u8,
 }
 pub type Slots = [Option<Sample>; 4];
 // Zwei kleine Ausschläge unter der üblichen XInput-Totzone, ohne Tastendruck.
 pub const PROBE: Sample = Sample {
     buttons: 0,
-    x: 2837,
-    y: -1931,
+    lx: 2837,
+    ly: -1931,
+    rx: -1313,
+    ry: 2087,
+    lt: 0,
+    rt: 0,
 };
 
 #[derive(Default)]
@@ -23,8 +34,12 @@ impl Sample {
     pub fn report(self) -> Xbox360Input {
         Xbox360Input {
             buttons: self.buttons.into(),
-            lx: self.x,
-            ly: self.y,
+            lx: self.lx,
+            ly: self.ly,
+            rx: self.rx,
+            ry: self.ry,
+            lt: self.lt,
+            rt: self.rt,
             ..Default::default()
         }
     }
@@ -110,7 +125,9 @@ mod tests {
         let input = PROBE.report().to_bytes();
         assert_eq!(input.len(), 20);
         assert_eq!(&input[..6], &[0; 6]);
-        assert_eq!(&input[6..8], &PROBE.x.to_le_bytes());
-        assert_eq!(&input[8..10], &PROBE.y.to_le_bytes());
+        assert_eq!(&input[6..8], &PROBE.lx.to_le_bytes());
+        assert_eq!(&input[8..10], &PROBE.ly.to_le_bytes());
+        assert_eq!(&input[10..12], &PROBE.rx.to_le_bytes());
+        assert_eq!(&input[12..14], &PROBE.ry.to_le_bytes());
     }
 }

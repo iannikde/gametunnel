@@ -693,24 +693,25 @@ type PadSocket = tokio_tungstenite::WebSocketStream<
     tokio::io::Join<iroh::endpoint::RecvStream, iroh::endpoint::SendStream>,
 >;
 
-async fn open_pad(access: &WebAccess, path: &str, expected: &str) -> PadSocket {
-    use futures_util::StreamExt;
-    use tokio_tungstenite::{
-        client_async,
-        tungstenite::{Message, client::IntoClientRequest},
-    };
+async fn couch_socket(access: &WebAccess, path: &str) -> PadSocket {
+    use tokio_tungstenite::{client_async, tungstenite::client::IntoClientRequest};
     let (writer, reader) = access.open().await.unwrap();
     let name = "spiel-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.gt-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.localhost:54000";
     let mut request = format!("wss://{name}{path}").into_client_request().unwrap();
     request
         .headers_mut()
         .insert("origin", format!("https://{name}").parse().unwrap());
-    let mut socket =
-        tokio::time::timeout(WAIT, client_async(request, tokio::io::join(reader, writer)))
-            .await
-            .unwrap()
-            .unwrap()
-            .0;
+    tokio::time::timeout(WAIT, client_async(request, tokio::io::join(reader, writer)))
+        .await
+        .unwrap()
+        .unwrap()
+        .0
+}
+
+async fn open_pad(access: &WebAccess, path: &str, expected: &str) -> PadSocket {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let mut socket = couch_socket(access, path).await;
     let role = tokio::time::timeout(WAIT, socket.next())
         .await
         .unwrap()
@@ -718,6 +719,38 @@ async fn open_pad(access: &WebAccess, path: &str, expected: &str) -> PadSocket {
         .unwrap();
     assert_eq!(role, Message::text(expected));
     socket
+}
+
+/// Eine zweite Spielart auf demselben Kontrollkanal als Synchronisationspunkt.
+/// Die neue Liste muss genau dieses Spiel enthalten, keine automatische Einladung.
+async fn assert_no_couch_invite(host: &HostService, id: &EndpointId, friend: &FriendService) {
+    host.add_web_game("Probe", "127.0.0.1:5173".parse().unwrap())
+        .unwrap();
+    let game = host.snapshot().web_games.last().unwrap().id.clone();
+    host.invite_web_game(id, &game).unwrap();
+    let status = wait_for(&mut friend.status(), "Probe", |s| {
+        s.hosts[0].web_invites.iter().any(|i| i.name == "Probe")
+    })
+    .await;
+    assert_eq!(status.hosts[0].web_invites.len(), 1);
+    host.remove_web_game(&game).unwrap();
+    wait_for(&mut friend.status(), "Einladung zurückgezogen", |s| {
+        s.hosts[0].web_invites.is_empty()
+    })
+    .await;
+}
+
+async fn assert_stream_closed(mut socket: PadSocket) {
+    use futures_util::StreamExt;
+    tokio::time::timeout(WAIT, async {
+        while let Some(Ok(message)) = socket.next().await {
+            if message.is_close() {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
 }
 
 /// Führt das Bild eines Testfensters und einen Gastcontroller über zwei echte
@@ -763,11 +796,20 @@ async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
             .send(Message::binary(vec![1, 16, 7, 0, 20, 0, 0]))
             .await
             .unwrap();
-        while room.input() != Some((4097, 7, 20)) {
+        while room.input() != Some((4097, [7, 20, 0, 0], [0; 2])) {
+            tokio::task::yield_now().await;
+        }
+        socket
+            .send(Message::binary(vec![
+                193, 16, 7, 0, 20, 0, 1, 128, 255, 127, 253, 85,
+            ]))
+            .await
+            .unwrap();
+        while room.input() != Some((4289, [7, 20, -32767, 32767], [253, 85])) {
             tokio::task::yield_now().await;
         }
         host.remove_friend(&a).unwrap();
-        while room.input() != Some((0, 0, 0)) {
+        while room.input() != Some(Default::default()) {
             tokio::task::yield_now().await;
         }
     })
@@ -776,12 +818,55 @@ async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
     host.invite_web_game(&b, &id).unwrap();
     let other = next_invite(&bob, "").await;
     let granted = bob.web_access(&ep.id(), &other.id).unwrap();
-    host.set_enabled(false).unwrap();
+    let mut guest = open_pad(&granted, "/pad", "window:guest").await;
+    // Vor der Freigabe und dem Ticket bleibt der Tonkanal gesperrt.
+    assert_stream_closed(couch_socket(&granted, "/sound").await).await;
+    let sound = tokio::time::timeout(WAIT, async {
+        room.audio(vec![25; 480]);
+        let key = loop {
+            let text = guest.next().await.unwrap().unwrap().into_text().unwrap();
+            if let Some(key) = text.strip_prefix("audio:") {
+                break key.to_owned();
+            }
+        };
+        let mut sound = couch_socket(&granted, "/sound").await;
+        sound.send(Message::text(key)).await.unwrap();
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        loop {
+            tokio::select! {
+                _ = tick.tick() => room.audio(vec![-2;480]),
+                data = sound.next() => {
+                    assert_eq!(data.unwrap().unwrap(), Message::binary([254, 255].repeat(480)));
+                    break sound;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    host.remove_web_game(&id).unwrap();
+    assert_stream_closed(sound).await;
     assert!(room.stopped());
     assert!(room.input().is_none());
     tokio::time::timeout(WAIT, granted.cancellation().cancelled())
         .await
         .unwrap();
+    assert_stream_closed(guest).await;
+    assert!(granted.open().await.is_err());
+    let fresh = Session::new(CouchMode::Window);
+    host.add_couch(fresh.clone()).unwrap();
+    let next = host.snapshot().web_games[0].id.clone();
+    assert_ne!(id, next);
+    assert_no_couch_invite(&host, &b, &bob).await;
+    assert_eq!(host.invite_web_game(&b, &id), Err(WebError::UnknownGame));
+    host.invite_web_game(&b, &next).unwrap();
+    let renewed = next_invite(&bob, &other.id).await;
+    assert!(bob.web_access(&ep.id(), &other.id).is_err());
+    let access = bob.web_access(&ep.id(), &renewed.id).unwrap();
+    let guest = open_pad(&access, "/pad", "window:guest").await;
+    host.set_enabled(false).unwrap();
+    assert!(fresh.stopped());
+    assert_stream_closed(guest).await;
     assert!(host.snapshot().web_games.is_empty());
     host.shutdown();
     ep.close().await;
@@ -837,7 +922,11 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
     );
     assert_eq!(host.invite_web_game(&c, id), Err(WebError::Unassigned));
     assert!(carol.snapshot().hosts[0].web_invites.is_empty());
+    assert_no_couch_invite(&host, &a, &alice).await;
+    host.invite_web_game(&a, id).unwrap();
     let first = next_invite(&alice, "").await;
+    assert_no_couch_invite(&host, &b, &bob).await;
+    host.invite_web_game(&b, id).unwrap();
     let other = next_invite(&bob, "").await;
     assert_eq!(first.name, "Split-Screen · Spieler 2");
     assert_eq!(other.name, "Split-Screen · Spieler 3");
@@ -864,7 +953,8 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
         two.send(Message::binary(vec![2, 32, 8, 0, 21, 0, 0]))
             .await
             .unwrap();
-        while room.slot_input(1) != Some((4097, 7, 20)) || room.slot_input(2) != Some((8194, 8, 21))
+        while room.slot_input(1) != Some((4097, [7, 20, 0, 0], [0; 2]))
+            || room.slot_input(2) != Some((8194, [8, 21, 0, 0], [0; 2]))
         {
             tokio::task::yield_now().await;
         }
@@ -891,7 +981,7 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
     assert_eq!(renewed.name, first.name);
     let again = alice.web_access(&ep.id(), &renewed.id).unwrap();
     let mut new_socket = open_pad(&again, "/pad", "split:2:guest").await;
-    assert_eq!(room.slot_input(1), Some((0, 0, 0)));
+    assert_eq!(room.slot_input(1), Some(Default::default()));
     tokio::time::timeout(WAIT, async {
         // Bis zur Antwort auf den Ping darf noch kein altes Bild ankommen.
         new_socket
@@ -927,13 +1017,25 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
             .unwrap();
         assert!(access.open().await.is_err());
     }
+    assert_stream_closed(new_socket).await;
+    assert_stream_closed(two).await;
     host.remove_web_game(id).unwrap();
     assert!(host.snapshot().web_games.is_empty());
 
     let fresh = Session::split(vec![a, b]).unwrap();
     host.add_split(fresh.clone()).unwrap();
+    let next = host.snapshot().web_games[0].id.clone();
+    assert_ne!(id, &next);
+    assert_eq!(host.invite_web_game(&b, id), Err(WebError::UnknownGame));
+    assert_no_couch_invite(&host, &b, &bob).await;
+    host.invite_web_game(&b, &next).unwrap();
+    let invited = next_invite(&bob, &other.id).await;
+    assert!(bob.web_access(&ep.id(), &other.id).is_err());
+    let access = bob.web_access(&ep.id(), &invited.id).unwrap();
+    let guest = open_pad(&access, "/pad", "split:3:guest").await;
     host.set_enabled(false).unwrap();
     assert!(fresh.stopped());
+    assert_stream_closed(guest).await;
     assert!(host.snapshot().web_games.is_empty());
     host.shutdown();
     ep.close().await;

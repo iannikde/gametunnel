@@ -8,6 +8,8 @@ import { useUpdateStore } from "./update-store";
 interface CouchState {
   options: CouchOptions | null;
   windowId: string;
+  shareAudio: boolean;
+  setAudio: (shareAudio: boolean) => void;
   loading: boolean;
   installingDriver: boolean;
   error: string | null;
@@ -28,7 +30,7 @@ function inWindowSetup() {
 }
 
 export const useCouchStore = create<CouchState>()((set, get) => {
-  const empty = { options: null, windowId: "", loading: false, error: null };
+  const empty = { options: null, shareAudio: false, windowId: "", loading: false, error: null };
   let selection = 0;
   let active: (() => void) | null = null;
   let confirmingDriver = false;
@@ -60,7 +62,8 @@ export const useCouchStore = create<CouchState>()((set, get) => {
       ++selection;
       set(empty);
     },
-    choose: (windowId) => set({ windowId, error: null }),
+    choose: (windowId) => set({ windowId, shareAudio: false, error: null }),
+    setAudio: (shareAudio) => set({ shareAudio: !!get().windowId && shareAudio }),
     openDriver: async () => {
       if (get().installingDriver) return false;
       const current = selection;
@@ -104,11 +107,11 @@ export const useCouchStore = create<CouchState>()((set, get) => {
       return { windowId, title };
     },
     startWindow: async (confirm) => {
-      const { options, windowId } = get();
+      const { options, windowId, shareAudio } = get();
       const selected = get().selectedWindow();
       if (!selected || !(await confirm(selected.title))) return false;
-      if (get().options !== options || get().windowId !== windowId) return false;
-      const game = await useHostStore.getState().startCouch(windowId);
+      if (get().options !== options || get().windowId !== windowId || get().shareAudio !== shareAudio) return false;
+      const game = await useHostStore.getState().startCouch(windowId, shareAudio);
       return game !== null;
     },
     watch: (gameId) => {

@@ -1,4 +1,4 @@
-// Das Spiel bleibt auf dem Host. Der Browser erhält nur Bilder und die Belegung seines Platzes.
+// Das Spiel bleibt auf dem Host. Der Browser erhält sein Bild und optional den Spielton.
 const get = (id) => document.getElementById(id);
 const picture = get("picture");
 const ctx = picture.getContext("2d", { alpha: false });
@@ -19,7 +19,10 @@ const buttons = new Map([
   ["KeyU", 16384],
   ["KeyI", 32768],
 ]);
-const standard = [4096, 8192, 16384, 32768, 256, 512, 0, 0, 32, 16, 0, 0, 1, 2, 4, 8];
+// Belegung der Gamepad API auf XInput. LT und RT sind analog, die Systemtaste entfällt.
+const standard = [4096, 8192, 16384, 32768, 256, 512, 0, 0, 32, 16, 64, 128, 1, 2, 4, 8];
+let lastInput;
+let lastSent = 0;
 let socket;
 let local = false;
 let pong = false;
@@ -51,7 +54,7 @@ function controls() {
     get("controls").textContent = "Das ist deine Vorschau. Spiele direkt im Spielfenster.";
   } else {
     get("controls").textContent =
-      "Stick mit WASD, Steuerkreuz mit Pfeiltasten. Enter für Start, J K U I für A B X Y. Du kannst auch ein Gamepad anschließen. Vor dem Spielen alle Tasten loslassen.";
+      "Mit Gamepad kannst du beide Sticks nutzen. Lass zum Start alle Tasten und Sticks los. WASD steuert den linken Stick, Pfeile das Steuerkreuz. Enter für Start, J K U I für A B X Y.";
   }
 }
 
@@ -59,31 +62,58 @@ function setEnabled(value) {
   enabled = value;
   pad.setAttribute("aria-pressed", String(value));
   pad.textContent = value ? "Controller pausieren" : "Controller aktivieren";
+  expand.title = !pad.hidden && !value ? "Vollbild mit Controller" : "Vollbild";
+  expand.setAttribute("aria-label", expand.title);
   held.clear();
   transmit();
 }
 
+function axis(value) {
+  const clamped = Math.max(-1, Math.min(1, value || 0));
+  return Math.round(clamped * (clamped < 0 ? 32768 : 32767));
+}
+
+function trigger(button) {
+  return Math.round(255 * Math.max(0, Math.min(1, button?.value ?? 0)));
+}
+
+function readInput(sample, gamepad) {
+  const pressed = (code) => Number(held.has(code));
+  let mask = 0;
+  for (const [key, bit] of buttons) {
+    if (local && pong && key.startsWith("Arrow")) continue;
+    if (held.has(key)) mask |= bit;
+  }
+  gamepad?.buttons.forEach((b, i) => {
+    if (b.pressed) mask |= standard[i] ?? 0;
+  });
+  // Im Browser zeigt die positive Y-Achse nach unten, bei XInput nach oben.
+  sample.setUint16(0, mask, true);
+  sample.setInt16(2, axis(pressed("KeyD") - pressed("KeyA") || gamepad?.axes[0]), true);
+  sample.setInt16(4, axis(pressed("KeyW") - pressed("KeyS") || -gamepad?.axes[1]), true);
+  if (pong) {
+    if (local && !joined) sample.setInt8(6, pressed("ArrowUp") - pressed("ArrowDown"));
+    return;
+  }
+  sample.setInt16(6, axis(gamepad?.axes[2]), true);
+  sample.setInt16(8, axis(-gamepad?.axes[3]), true);
+  sample.setUint8(10, trigger(gamepad?.buttons[6]));
+  sample.setUint8(11, trigger(gamepad?.buttons[7]));
+}
+
 function transmit() {
   if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 512) return;
-  const sample = new DataView(new ArrayBuffer(7));
-  if (enabled && document.hasFocus() && !document.hidden && performance.now() - lastFrame < 800) {
-    const pressed = (code) => Number(held.has(code));
-    const gamepad = Array.from(navigator.getGamepads?.() ?? []).find((g) => g?.mapping === "standard");
-    const axis = (value) => Math.round(Math.max(-1, Math.min(1, value || 0)) * 32767);
-    let mask = 0;
-    for (const [key, bit] of buttons) {
-      if (local && pong && key.startsWith("Arrow")) continue;
-      if (held.has(key)) mask |= bit;
-    }
-    gamepad?.buttons.forEach((b, i) => {
-      if (b.pressed) mask |= standard[i] ?? 0;
-    });
-    sample.setUint16(0, mask, true);
-    sample.setInt16(2, axis(pressed("KeyD") - pressed("KeyA") || gamepad?.axes[0]), true);
-    sample.setInt16(4, axis(pressed("KeyW") - pressed("KeyS") || -gamepad?.axes[1]), true);
-    if (pong && local && !joined) sample.setInt8(6, pressed("ArrowUp") - pressed("ArrowDown"));
+  const now = performance.now();
+  const data = new Uint8Array(pong ? 7 : 12);
+  if (enabled && document.hasFocus() && !document.hidden && lastFrame && now - lastFrame < 800) {
+    const gamepad = Array.from(navigator.getGamepads?.() ?? []).find((g) => g?.mapping === "standard" && g.connected !== false);
+    readInput(new DataView(data.buffer), gamepad);
   }
-  socket.send(sample);
+  // Änderungen sofort senden, gehaltene Eingaben vor dem 250-ms-Timeout auffrischen.
+  if (lastInput?.length === data.length && now - lastSent < 80 && data.every((v, i) => v === lastInput[i])) return;
+  socket.send(data);
+  lastInput = data;
+  lastSent = now;
 }
 
 async function draw(client, data, number) {
@@ -109,8 +139,86 @@ async function draw(client, data, number) {
   }
 }
 
+// Spielton erst nach Freigabe und einem Klick empfangen. Der separate
+// Tonkanal gehört zu diesem Platz und endet mit seiner Controller-Verbindung.
+const sound = get("sound");
+let ticket;
+let playback;
+
+function stopAudio() {
+  const active = playback;
+  playback = undefined;
+  active?.channel.close();
+  if (active) void active.context.close();
+  sound.textContent = "Ton an";
+  sound.setAttribute("aria-pressed", "false");
+}
+
+function resetAudio() {
+  stopAudio();
+  ticket = undefined;
+  sound.hidden = true;
+}
+
+function playChunk(active, data) {
+  if (active !== playback || data.byteLength !== 960) return;
+  const { context, channel } = active;
+  if (channel.readyState !== WebSocket.OPEN) return;
+  channel.send(new Uint8Array([0]));
+  const now = context.currentTime;
+  if (context.state !== "running" || active.next > now + 0.1) return;
+  const buffer = context.createBuffer(1, 480, 24000);
+  const values = buffer.getChannelData(0);
+  const samples = new DataView(data);
+  for (let i = 0; i < values.length; i++) values[i] = samples.getInt16(i * 2, true) / 32768;
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  if (active.next <= now) active.next = now + 0.035;
+  source.start(active.next);
+  active.next += buffer.duration;
+}
+
+function startAudio() {
+  if (!ticket || playback || document.hidden) return;
+  try {
+    const url = new URL("/sound", location.href);
+    url.protocol = "wss:";
+    const context = new AudioContext({ latencyHint: "interactive" });
+    const channel = new WebSocket(url);
+    const active = { context, channel, next: 0 };
+    playback = active;
+    const failed = () => {
+      if (active !== playback) return;
+      stopAudio();
+      sound.textContent = "Ton erneut starten";
+    };
+    void context.resume().catch(failed);
+    channel.binaryType = "arraybuffer";
+    channel.onopen = () => {
+      if (active !== playback) return;
+      channel.send(ticket);
+      sound.textContent = "Ton aus";
+      sound.setAttribute("aria-pressed", "true");
+    };
+    channel.onmessage = ({ data }) => playChunk(active, data);
+    channel.onclose = failed;
+  } catch {
+    stopAudio();
+    sound.textContent = "Ton nicht verfügbar";
+  }
+}
+
+sound.onclick = () => {
+  if (playback) stopAudio();
+  else startAudio();
+  sound.blur();
+};
+
 function connect() {
+  resetAudio();
   socket?.close();
+  lastInput = undefined;
   full = false;
   lastFrame = 0;
   joined = false;
@@ -128,6 +236,11 @@ function connect() {
     if (data instanceof Blob) return void draw(client, data, ++sequence);
     if (data === "full") {
       full = true;
+      return;
+    }
+    if (data.startsWith("audio:")) {
+      ticket = data.slice(6);
+      sound.hidden = false;
       return;
     }
     if (data.startsWith("info:")) {
@@ -154,6 +267,8 @@ function connect() {
   };
   client.onclose = () => {
     if (client !== socket) return;
+    resetAudio();
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     document.body.classList.remove("live");
     get("connection").textContent = "Getrennt";
     pad.hidden = true;
@@ -179,14 +294,23 @@ window.addEventListener("keyup", (e) => {
 });
 function suspend() {
   held.clear();
-  if (!pong) setEnabled(false);
+  if (!pong) {
+    setEnabled(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }
   else transmit();
 }
 window.addEventListener("blur", suspend);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) suspend();
+  if (document.hidden) {
+    suspend();
+    stopAudio();
+  }
 });
-window.addEventListener("pagehide", () => socket?.close());
+window.addEventListener("pagehide", () => {
+  resetAudio();
+  socket?.close();
+});
 pad.onclick = () => {
   setEnabled(!enabled);
   pad.blur();
@@ -195,8 +319,14 @@ get("retry").onclick = connect;
 expand.hidden = !document.fullscreenEnabled;
 expand.onclick = () => {
   expand.blur();
-  if (document.fullscreenElement) void document.exitFullscreen();
-  else void document.documentElement.requestFullscreen();
+  if (!pad.hidden && !enabled) setEnabled(true);
+  void document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {
+    expand.title = "Vollbild im Browser nicht verfügbar";
+  });
+};
+get("shrink").onclick = () => {
+  get("shrink").blur();
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 };
 document.addEventListener("fullscreenchange", () => expand.setAttribute("aria-pressed", String(!!document.fullscreenElement)));
 setInterval(() => {
@@ -205,5 +335,5 @@ setInterval(() => {
     panel(pong ? "Warte auf den Host …" : "Bild pausiert. Der Host muss ins Spiel wechseln.");
   }
   transmit();
-}, 33);
+}, 16);
 connect();

@@ -1,5 +1,5 @@
 import { Download, ExternalLink, Gamepad2, Info, Monitor, RefreshCw, RotateCw, Sofa, TriangleAlert } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 
 import type { HostStatus } from "../requests/host";
 import { useConfirm } from "../store/confirm-store";
@@ -14,8 +14,10 @@ import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Item } from "../ui/item";
 import { DialogActions } from "../ui/motion/dialog";
+import { Switch } from "../ui/switch";
 import { Notice } from "../ui/notice";
 import { OpenError, PlayButton, usePlayGame } from "./browser-play";
+import { CouchInvites } from "./host-web";
 import { SplitSetup } from "./split-setup";
 
 export function CouchIntro() {
@@ -70,8 +72,8 @@ export function CouchIntro() {
               <Icon icon={Monitor} /> Eigenes Spiel
             </h3>
             <p className="text-sm text-muted">
-              Teile ein Fenster zu zweit oder ein fest aufgeteiltes Bild mit bis zu drei Gästen. Experimentell unter Windows 11 x64, ohne
-              Ton.
+              Teile ein Fenster zu zweit oder ein fest aufgeteiltes Bild mit bis zu drei Gästen. Experimentell unter Windows 11 x64, mit
+              optionalem Spielton.
             </p>
             <Button variant={pongEnabled ? "secondary" : "action"} disabled={busy} onClick={() => change("window")}>
               Spielfenster auswählen
@@ -82,7 +84,7 @@ export function CouchIntro() {
       {https !== "unsupported" && (
         <p className="text-sm text-muted">
           {ready
-            ? "Für ein gemeinsames Bild lädst du unter „Freunde“ über die drei Punkte ein."
+            ? "Nach dem Start lädst du deine Gäste direkt beim Spiel ein."
             : "Für getrennte Ausschnitte zuerst Hosten starten und Freunde per Link verbinden."}
         </p>
       )}
@@ -103,6 +105,9 @@ export function CouchIntro() {
 export function WindowSetup() {
   const options = useCouchStore((s) => s.options);
   const windowId = useCouchStore((s) => s.windowId);
+  const audioId = useId();
+  const shareAudio = useCouchStore((s) => s.shareAudio);
+  const setAudio = useCouchStore((s) => s.setAudio);
   const choose = useCouchStore((s) => s.choose);
   const refresh = useCouchStore((s) => s.refresh);
   const reset = useCouchStore((s) => s.reset);
@@ -132,7 +137,7 @@ export function WindowSetup() {
   function ask(title: string) {
     return confirm({
       title: "Virtuellen Controller starten?",
-      description: `GameTunnel lädt VIIPER 0.10.1 vorübergehend herunter (ca. 15 MB) und prüft die Datei. Der virtuelle Xbox-Controller ist für alle Programme sichtbar. Dein Gast sieht „${title}“ ohne Ton und steuert den Controller, solange dieses Fenster im Vordergrund ist. Deine Spieldateien bleiben unverändert.`,
+      description: `GameTunnel lädt VIIPER 0.10.1 vorübergehend herunter (ca. 15 MB) und prüft die Datei. Der virtuelle Xbox-Controller ist für alle Programme sichtbar. Dein Gast sieht „${title}“ und steuert den Controller, solange dieses Fenster im Vordergrund ist. ${shareAudio ? "Er hört auch den Ton des Programms einschließlich seiner Unterprozesse." : "Der Spielton bleibt aus."} Deine Spieldateien bleiben unverändert.`,
       confirmLabel: "Controller starten",
     });
   }
@@ -187,6 +192,12 @@ export function WindowSetup() {
               </select>
             )}
           />
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor={audioId} className="flex min-h-11 flex-1 items-center text-sm font-medium">
+              Spielton teilen
+            </label>
+            <Switch id={audioId} label="Spielton teilen" checked={shareAudio} onCheckedChange={setAudio} disabled={busy || !windowId} />
+          </div>
           <div className="flex flex-col gap-1">
             <Button disabled={busy || !windowId} variant="action" onClick={() => void start(ask)}>
               Ganzes Fenster teilen
@@ -269,7 +280,7 @@ export function CouchRow({ game }: { game: HostStatus["web_games"][number] }) {
     <Item
       leading={<Icon icon={pong ? Sofa : Gamepad2} size={28} />}
       title={pong ? "Doppel-Pong" : split ? "Geteiltes Bild" : "Spielfenster"}
-      description={`Couch-Koop · ${guests === 1 ? "1 Gast" : `${guests} Gäste`}`}
+      description={`Couch-Koop für ${guests + 1}`}
       trailing={
         <>
           {pong && <PlayButton target={target} label="Pong im Browser öffnen" />}
@@ -279,7 +290,10 @@ export function CouchRow({ game }: { game: HostStatus["web_games"][number] }) {
         </>
       }
     >
-      {pong ? <OpenError target={target} /> : <ControllerStatus gameId={game.id} />}
+      <div className="flex items-center justify-between gap-2">
+        {pong ? <OpenError target={target} /> : <ControllerStatus gameId={game.id} />}
+        <CouchInvites game={game} />
+      </div>
     </Item>
   );
 }

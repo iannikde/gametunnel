@@ -1,9 +1,9 @@
-import { Globe, Search, Send, Trash2, TriangleAlert, UserMinus } from "lucide-react";
+import { Check, Globe, Search, Send, Trash2, TriangleAlert, UserMinus } from "lucide-react";
 import type { FormEvent } from "react";
 
 import type { FriendView, HostStatus } from "../requests/host";
 import { useConfirm } from "../store/confirm-store";
-import { canInvite, useHostStore } from "../store/host-store";
+import { canInvite, couchGuests, useHostStore } from "../store/host-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
@@ -126,6 +126,71 @@ export function WebGameRow({ game }: { game: WebGame }) {
   );
 }
 
+/** Die Runde steht fest. Erst die Wahl einer Person sendet die Einladung. */
+export function CouchInvites({ game }: { game: WebGame }) {
+  const status = useHostStore((s) => s.status);
+  const open = useHostStore((s) => typeof s.dialog === "object" && s.dialog?.inviteTo === game.id);
+  const show = useHostStore((s) => s.openCouchInvite);
+  const close = useHostStore((s) => s.closeDialog);
+  const busy = useHostStore((s) => s.busy);
+  const error = useHostStore((s) => s.formError);
+  const invite = useHostStore((s) => s.inviteWeb);
+  const sent = useHostStore((s) => s.sentInvitation);
+  if (!status || !game.couch) return null;
+  const split = game.couch === "split";
+  const friends = couchGuests(status, game);
+  const sentHere = sent?.gameId === game.id;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(value) => (value ? show(game.id) : close())}
+      trigger={
+        <Button className="ml-auto" disabled={busy || !status.enabled} aria-live="polite">
+          <Icon icon={sentHere ? Check : Send} size={16} /> {sentHere ? "Gesendet" : "Einladen"}
+        </Button>
+      }
+      title="Wen möchtest du einladen?"
+      description={
+        split
+          ? "Lade jeden Gast einzeln auf seinen reservierten Platz ein."
+          : "Wähle einen Freund für diese Runde. Lade nur jemanden ein, dem du vertraust."
+      }
+    >
+      {error && (
+        <Notice tone="danger" icon={TriangleAlert}>
+          {error}
+        </Notice>
+      )}
+      {friends.length ? (
+        <ItemGroup label="Verfügbare Freunde">
+          {friends.map((friend) => {
+            const name = displayName(friend, status.friends);
+            return (
+              <Item
+                key={friend.id}
+                title={name}
+                description={split ? `Platz ${(game.split_guests?.indexOf(friend.id) ?? -1) + 2}` : "online"}
+                trailing={
+                  <Button disabled={busy} aria-label={`${name} einladen`} onClick={() => void invite(game.id, friend.id)}>
+                    <Icon icon={Send} size={16} /> Einladen
+                  </Button>
+                }
+              />
+            );
+          })}
+        </ItemGroup>
+      ) : (
+        <p className="text-sm text-muted">
+          {split
+            ? "Gerade ist kein Gast mit reserviertem Platz online."
+            : "Gerade ist niemand verfügbar. Schicke deinen Freunden den Verbindungslink und teile das Passwort getrennt. Zum Mitspielen brauchen sie GameTunnel für Windows."}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
 function inviteHint(status: HostStatus, friend: FriendView) {
   if (!status.web_games.length) return "Füge zum Einladen zuerst ein Browser-Spiel oder Couch-Koop hinzu.";
   if (!status.enabled) return "Starte das Hosten, um eine Einladung zu senden.";
@@ -169,7 +234,7 @@ export function FriendActions({ status }: { status: HostStatus }) {
       description={
         hint ??
         (split
-          ? "Zum geteilten Bild kannst du diese Person erneut auf ihren Platz einladen." +
+          ? "Beim geteilten Bild lädst du diese Person auf ihren reservierten Platz ein." +
             (games.length > 1 ? " Bei Browser-Spielen teilst du den ganzen Server." : "")
           : couch
             ? "Lade nur vertraute Freunde ein. Couch-Koop erlaubt einen Gast pro Runde. Bei Browser-Spielen teilst du den ganzen Server."

@@ -1,5 +1,8 @@
 //! Lokal ausgewähltes Spielfenster mit einem abtrennbaren Gamepad pro Gast.
-use crate::{assets, capture, controller::Hub, crop::Split, limits::GuestPad, platform};
+use crate::{
+    assets, capture, controller::Hub, controls::GamepadInput, crop::Split, limits::GuestPad,
+    platform,
+};
 use anyhow::{Context, Result, ensure};
 use std::sync::{
     Mutex,
@@ -53,7 +56,7 @@ fn our_window(hwnd: HWND) -> bool {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct GameWindow {
     handle: usize,
-    pid: u32,
+    pub(crate) pid: u32,
     thread: u32,
     title: String,
 }
@@ -243,23 +246,23 @@ pub fn preview_window(id: u64) -> Result<(Vec<u8>, u32, u32)> {
     .map_err(|_| anyhow::anyhow!("Die Vorschau ist abgebrochen."))?
 }
 
+/// Ausgabe nach der lokalen Bestätigung. Nur aktive Plätze benötigen ein Bild.
+pub struct StreamOutput {
+    pub height: Box<dyn Fn(usize) -> Option<u32> + Send + Sync>,
+    pub frame: Box<dyn Fn(usize, Vec<u8>) + Send + Sync>,
+    pub sound: Option<Box<dyn Fn(Vec<i16>) + Send + Sync>>,
+}
+
 /// Blockierend auf eigenem Thread nach lokaler Zustimmung starten.
 /// Ein fehlender Wert beendet die Sitzung. Der Aufrufer verwirft veraltete
 /// Eingaben und liefert bei Gast-Trennung oder Timeout eine Neutralstellung.
 pub fn run_window(
     id: u64,
-    input: impl Fn() -> Option<(u16, i16, i16)> + Send + Sync + 'static,
-    frame: impl Fn(Vec<u8>) + Send + Sync + 'static,
+    input: impl Fn() -> Option<GamepadInput> + Send + Sync + 'static,
+    output: StreamOutput,
     status: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<()> {
-    play(
-        id,
-        None,
-        move |_| input(),
-        move |_, data| frame(data),
-        status,
-        None,
-    )
+    play(id, None, move |_| input(), output, status, None)
 }
 
 /// Die Regionen beziehen sich auf das Originalfenster in Pixeln. Platz 0
@@ -268,8 +271,8 @@ pub fn run_split(
     id: u64,
     size: (u32, u32),
     regions: Vec<[u16; 4]>,
-    input: impl Fn(usize) -> Option<(u16, i16, i16)> + Send + Sync + 'static,
-    frame: impl Fn(usize, Vec<u8>) + Send + Sync + 'static,
+    input: impl Fn(usize) -> Option<GamepadInput> + Send + Sync + 'static,
+    output: StreamOutput,
     status: impl Fn(String) + Send + Sync + 'static,
     host: Option<impl Fn(&[u8]) -> bool + Send + Sync + 'static>,
 ) -> Result<()> {
@@ -278,7 +281,7 @@ pub fn run_split(
         id,
         Some(split),
         input,
-        frame,
+        output,
         status,
         host.as_ref().map(|view| view as &capture::HostView),
     )
@@ -287,8 +290,8 @@ pub fn run_split(
 fn play(
     id: u64,
     split: Option<Split>,
-    input: impl Fn(usize) -> Option<(u16, i16, i16)>,
-    frame: impl Fn(usize, Vec<u8>) + Send,
+    input: impl Fn(usize) -> Option<GamepadInput>,
+    mut output: StreamOutput,
     status: impl Fn(String) + Send,
     host: Option<&capture::HostView>,
 ) -> Result<()> {
@@ -345,13 +348,26 @@ fn play(
     }
     status("Controller bereit. Wechsle mit Alt+Tab ins Spiel.".into());
     game.restore()?;
+    let requested = output.sound.is_some();
+    let audio = output
+        .sound
+        .take()
+        .and_then(|emit| crate::audio::start_game_audio(game.clone(), emit).ok());
+
+    let status = move |mut text: String| {
+        if requested && audio.as_ref().is_none_or(|guard| guard.is_finished()) {
+            text.push_str(" Spielton auf diesem PC nicht verfügbar.");
+        }
+        status(text);
+    };
 
     // Die Bildkodierung darf das rechtzeitige Loslassen der Tasten nicht blockieren.
     let gate = capture::CaptureGate::default();
     thread::scope(|scope| {
         let (stop, stopped) = mpsc::channel();
-        let video = scope
-            .spawn(|| capture::stream(&game, stopped, &gate, frame, status, split.as_ref(), host));
+        let video = scope.spawn(|| {
+            capture::stream(&game, stopped, &gate, &output, status, split.as_ref(), host)
+        });
         'playing: while !video.is_finished() {
             let focused = game.foreground()?;
             if !focused {
@@ -368,7 +384,7 @@ fn play(
                 );
                 pad.send(guard.filter(focused && gate.ready(), values))?;
             }
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(5));
         }
         drop(stop);
         drop(pads);
