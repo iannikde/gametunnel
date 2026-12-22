@@ -9,10 +9,15 @@ import { Input } from "../ui/input";
 
 interface PasswordInputProps extends FieldWiring {
   autoComplete: "new-password" | "current-password";
+  name?: "password" | "repeat";
+  autoFocus?: boolean;
+  pattern?: string;
+  title?: string;
+  disabled?: boolean;
   required?: boolean;
 }
 
-export function PasswordInput({ id, ...props }: PasswordInputProps) {
+export function PasswordInput({ id, name = "password", ...props }: PasswordInputProps) {
   const visible = usePasswordStore((s) => s.visibleId === id);
   const toggle = usePasswordStore((s) => s.toggle);
   const hide = usePasswordStore((s) => s.hide);
@@ -36,12 +41,12 @@ export function PasswordInput({ id, ...props }: PasswordInputProps) {
       <Input
         {...props}
         id={id}
-        name="password"
+        name={name}
         type={visible ? "text" : "password"}
         spellCheck={false}
         autoCapitalize="none"
         autoCorrect="off"
-        className="pr-12 [&::-ms-reveal]:hidden"
+        className="pr-12 user-invalid:border-danger [&::-ms-reveal]:hidden"
       />
       <Button
         variant="ghost"
@@ -50,6 +55,7 @@ export function PasswordInput({ id, ...props }: PasswordInputProps) {
         aria-label="Passwort anzeigen"
         aria-controls={id}
         aria-pressed={visible}
+        disabled={props.disabled}
         onClick={() => toggle(id)}
       >
         <Icon icon={visible ? EyeOff : Eye} />

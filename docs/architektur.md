@@ -80,6 +80,10 @@ Für den Text entsteht bei Bedarf eine zweite iroh-Verbindung ohne Relay, Adress
 
 Der Empfänger quittiert eine Nachricht nach dem Speichern. Es gibt keine zentrale Historie und keinen Austausch alter Nachrichten. Pro Endpoint-ID liegen bis zu 200 Nachrichten zu je 1.000 Zeichen in `chats/<ID>.txt`, je eine JSON-Zeile in UTF-8. Änderungen ersetzen die lokale Datei atomar. Eine leere Historie entfernt die Datei. Ereignisse an die Oberfläche enthalten nur die Kontakt-ID und die Information, ob eine Nachricht eingegangen ist.
 
+Optional schützt ein lokales Passwort alle Verläufe eines Konfigurationsordners. Das Format `GTCHAT1` nutzt [Argon2id nach RFC 9106, zweite Empfehlung](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) mit 64 MiB, drei Durchgängen, vier Bahnen und 16 Byte zufälligem Salz. Die Datei `chats/protection` enthält das Salz und einen authentifizierten Prüfwert. Das Passwort und der abgeleitete 32-Byte-Schlüssel werden nicht gespeichert. [XChaCha20-Poly1305](https://docs.rs/chacha20poly1305/0.10.1/chacha20poly1305/) schützt die vollständige JSON-Datei je Kontakt mit einer frischen zufälligen 24-Byte-Nonce pro Schreibvorgang. Die Kontakt-ID ist als zusätzliche authentifizierte Information gebunden. Die Textdatei enthält die Formatkennung und Base64-Daten. Dateiname, Größe und Änderungszeit bleiben sichtbar.
+
+Vor der Umstellung prüft die App vorhandene Verläufe. Bis zum letzten atomaren Dateiaustausch verbleibt der Prüfwert unter `protection.pending`. Unterbrochene Umstellungen werden nach dem Entsperren fortgesetzt. Bei gesperrtem Verlauf verwirft die App den lokalen Schlüssel, zeigt keine Nachrichten und lehnt neue Zustellungen ab. Die Quittung 2 meldet die Sperre, 1 bestätigt die Speicherung und 0 meldet einen Speicherfehler. Der Austausch des Chat-Passworts ist kein Teil des Protokolls.
+
 ### Browser-Spiele
 
 - Die Desktop-App prüft auf Wunsch typische lokale HTTP-Ports oder die eingegebene Adresse auf eine HTML-Startseite. Als Ziel kommen ausschließlich `127.0.0.1` und `::1` mit einem festen Port infrage. Die Auswahl gibt noch niemandem Zugriff. Der Host kann sein Spiel auch ohne laufendes Hosten im Browser öffnen.

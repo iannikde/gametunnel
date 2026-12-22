@@ -294,7 +294,7 @@ fn chat_commands_require_a_saved_peer_and_only_remove_local_history() {
     app.ok("friend_add_host", json!({"text":id,"password":null}));
     assert_eq!(
         app.ok("chat_status", peer.clone()),
-        json!({"status":"offline","messages":[]})
+        json!({"status":"offline","protection":"plain","messages":[]})
     );
     assert_eq!(
         app.err("chat_send", json!({"id":id,"text":" "} ))["kind"],
@@ -319,6 +319,28 @@ fn chat_commands_require_a_saved_peer_and_only_remove_local_history() {
     std::fs::write(&path, msg.to_string()).unwrap();
     app.ok("friend_remove_host", peer);
     assert!(!path.exists());
+}
+
+#[test]
+fn chat_password_protects_local_messages_even_when_offline() {
+    let app = TestApp::start();
+    let id = SecretKey::generate().public().to_string();
+    let peer = json!({"id":id});
+    let args = json!({"id":id,"password":"Ein lokales Passwort!"});
+    assert_eq!(app.err("chat_protect", args.clone())["kind"], "invalid");
+    app.ok("friend_add_host", json!({"text":id,"password":null}));
+    assert_eq!(
+        app.err("chat_protect", json!({"id":id,"password":"kurz"}))["kind"],
+        "invalid"
+    );
+    assert_eq!(
+        app.ok("chat_protect", args.clone())["protection"],
+        "unlocked"
+    );
+    assert_eq!(app.ok("chat_lock", peer.clone())["protection"], "locked");
+    assert_eq!(app.err("chat_clear", peer.clone())["kind"], "failed");
+    assert_eq!(app.ok("chat_unlock", args)["protection"], "unlocked");
+    assert_eq!(app.ok("chat_status", peer)["protection"], "unlocked");
 }
 
 #[test]

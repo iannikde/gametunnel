@@ -200,12 +200,16 @@ impl Active<'_> {
                         session: self.cancel.clone(),
                     },
                 )
-                .await
-                .is_ok();
-            if saved {
-                self.chat.notify(id, true);
-            }
-            send.write_all(&[u8::from(saved)]).await.ok()?;
+                .await;
+            let ack = match saved {
+                Ok(_) => {
+                    self.chat.notify(id, true);
+                    1
+                }
+                Err(ChatError::Locked) => 2,
+                Err(_) => 0,
+            };
+            send.write_all(&[ack]).await.ok()?;
             send.finish().ok()?;
             // Empfang begrenzen, damit Spiel und lokale Datei nicht überlastet werden.
             tokio::time::sleep(Duration::from_millis(150)).await;
@@ -239,13 +243,19 @@ impl Active<'_> {
             let (mut send, mut recv) = link.open_bi().await.ok()?;
             send.write_all(item.text.as_bytes()).await.ok()?;
             send.finish().ok()?;
-            let ack = recv.read_to_end(1).await.ok()?;
-            (ack == [1]).then_some(())
+            recv.read_to_end(1).await.ok()
         })
         .await;
-        if !matches!(result, Ok(Some(()))) {
-            let _ = item.reply.send(Err(ChatError::Unconfirmed));
-            return;
+        match result.as_ref().ok().and_then(Option::as_deref) {
+            Some([1]) => {}
+            Some([2]) => {
+                let _ = item.reply.send(Err(ChatError::PeerLocked));
+                return;
+            }
+            _ => {
+                let _ = item.reply.send(Err(ChatError::Unconfirmed));
+                return;
+            }
         }
         let id = self.conn.remote_id();
         let messages = self

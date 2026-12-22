@@ -2,6 +2,7 @@
 //! die Aushandlung, der separate Nachrichtenkanal hat keine Relay-Transporte.
 
 mod history;
+mod password;
 mod transport;
 
 use std::collections::HashMap;
@@ -11,12 +12,13 @@ use std::time::Duration;
 use iroh::{EndpointId, endpoint::Connection};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::{Notify, broadcast, mpsc, oneshot};
+use tokio::sync::{Notify, RwLock, broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
 
 use crate::config::ConfigDir;
 use crate::paths::watch_path_switches;
-use history::{Edit, History};
+use history::{Edit, History, Saved};
 
 const MAX_CHARS: usize = 1_000;
 
@@ -28,6 +30,15 @@ pub enum ChatStatus {
     Unsupported,
     Relay,
     Direct,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatProtection {
+    Plain,
+    Locked,
+    Unlocked,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -44,6 +55,7 @@ pub struct ChatMessage {
 #[derive(Clone, Serialize)]
 pub struct ChatView {
     pub status: ChatStatus,
+    pub protection: ChatProtection,
     pub messages: Vec<ChatMessage>,
 }
 
@@ -57,6 +69,24 @@ pub struct ChatChanged {
 
 #[derive(Debug, Error)]
 pub enum ChatError {
+    #[error("Entsperre deine Chats, um Nachrichten zu schreiben und zu empfangen.")]
+    Locked,
+    #[error("Die andere Person hat ihre Chats gesperrt. Sende die Nachricht später erneut.")]
+    PeerLocked,
+    #[error("Wähle für den Chat ein Passwort mit 12 bis 256 Zeichen.")]
+    PasswordLength,
+    #[error("Das Passwort ist falsch oder die lokale Schutzdatei ist beschädigt.")]
+    WrongPassword,
+    #[error(
+        "Die Schutzdatei fehlt. Stelle den vollständigen Ordner chats aus deiner Sicherung wieder her."
+    )]
+    MissingHeader,
+    #[error("Deine Chats sind bereits mit einem Passwort geschützt.")]
+    AlreadyProtected,
+    #[error(
+        "Die Umstellung ist unvollständig. Dateien können noch lesbar sein. Prüfe den Speicherplatz und entsperre erneut."
+    )]
+    Migration,
     #[error("Schreibe 1 bis 1.000 Zeichen ohne Steuerzeichen.")]
     Invalid,
     #[error("Zum Schreiben braucht ihr beide eine direkte Verbindung und eine Version mit Chat.")]
@@ -89,7 +119,7 @@ fn clean(text: &str) -> Result<&str, ChatError> {
 
 struct Outgoing {
     text: String,
-    reply: oneshot::Sender<Result<Vec<ChatMessage>, ChatError>>,
+    reply: oneshot::Sender<Result<Saved, ChatError>>,
 }
 
 struct Peer {
@@ -119,6 +149,7 @@ type Peers = HashMap<usize, Peer>;
 pub struct Chat {
     pub(crate) enabled: bool,
     history: History,
+    delivery: Arc<RwLock<()>>,
     peers: Arc<Mutex<Peers>>,
     events: broadcast::Sender<ChatChanged>,
 }
@@ -128,6 +159,7 @@ impl Chat {
         Self {
             enabled,
             history: History::new(dir),
+            delivery: Arc::default(),
             peers: Arc::default(),
             events: broadcast::channel(128).0,
         }
@@ -159,14 +191,29 @@ impl Chat {
 
     async fn edit(&self, id: EndpointId, edit: Edit) -> Result<ChatView, ChatError> {
         let changed = !matches!(edit, Edit::Read);
-        let messages = self.history.apply(id, edit).await?;
+        let saved = self.history.apply(id, edit).await?;
         if changed {
             self.notify(id, false);
         }
         Ok(ChatView {
+            protection: saved.protection,
             status: self.status(id),
-            messages,
+            messages: saved.messages,
         })
+    }
+
+    pub async fn protect(&self, id: EndpointId, password: String) -> Result<ChatView, ChatError> {
+        self.edit(id, Edit::Protect(Zeroizing::new(password))).await
+    }
+
+    pub async fn unlock(&self, id: EndpointId, password: String) -> Result<ChatView, ChatError> {
+        self.edit(id, Edit::Unlock(Zeroizing::new(password))).await
+    }
+
+    pub async fn lock(&self, id: EndpointId) -> Result<ChatView, ChatError> {
+        // Erst nach der letzten ausstehenden Zustellung den Schlüssel verwerfen.
+        let _guard = self.delivery.write().await;
+        self.edit(id, Edit::Lock).await
     }
 
     pub async fn view(&self, id: EndpointId) -> Result<ChatView, ChatError> {
@@ -185,12 +232,16 @@ impl Chat {
         for peer in self.peers().values().filter(|p| p.conn.remote_id() == id) {
             peer.cancel.cancel();
         }
-        self.clear(id).await?;
+        self.edit(id, Edit::Forget).await?;
         Ok(())
     }
 
     pub async fn send(&self, id: EndpointId, text: String) -> Result<ChatView, ChatError> {
         let text = clean(&text)?.to_owned();
+        let _guard = self.delivery.read().await;
+        if self.view(id).await?.protection == ChatProtection::Locked {
+            return Err(ChatError::Locked);
+        }
         let out = self
             .peers()
             .values()
@@ -203,13 +254,14 @@ impl Chat {
                 mpsc::error::TrySendError::Full(_) => ChatError::Busy,
                 mpsc::error::TrySendError::Closed(_) => ChatError::Unavailable,
             })?;
-        let messages = tokio::time::timeout(Duration::from_secs(15), rx)
+        let saved = tokio::time::timeout(Duration::from_secs(15), rx)
             .await
             .map_err(|_| ChatError::Unconfirmed)?
             .map_err(|_| ChatError::Unconfirmed)??;
         Ok(ChatView {
+            protection: saved.protection,
             status: self.status(id),
-            messages,
+            messages: saved.messages,
         })
     }
 

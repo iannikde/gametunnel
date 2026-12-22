@@ -6,6 +6,9 @@ import { useChatStore } from "./chat-store";
 
 vi.mock("../requests/chat", () => ({
   chatStatus: vi.fn(),
+  chatLock: vi.fn(),
+  chatProtect: vi.fn(),
+  chatUnlock: vi.fn(),
   chatSend: vi.fn(),
   chatDelete: vi.fn(),
   chatClear: vi.fn(),
@@ -15,8 +18,10 @@ vi.mock("../requests/chat", () => ({
 const max = { id: "a", name: "Max" };
 const lena = { id: "b", name: "Lena" };
 const message = { id: "m1", mine: true, text: "Hallo!", timestamp: 1000 };
-const online: chat.ChatView = { status: "direct", messages: [message] };
-const offline: chat.ChatView = { status: "offline", messages: [message] };
+const online: chat.ChatView = { status: "direct", protection: "plain", messages: [message] };
+const offline: chat.ChatView = { status: "offline", protection: "plain", messages: [message] };
+const locked: chat.ChatView = { status: "direct", protection: "locked", messages: [] };
+const unlocked: chat.ChatView = { ...online, protection: "unlocked" };
 const cleared: chat.ChatView = { ...offline, messages: [] };
 const state = useChatStore.getState;
 
@@ -147,5 +152,84 @@ describe("Chat pro Kontakt", () => {
     expect(chat.chatClear).not.toHaveBeenCalled();
     expect(state().view).toEqual(updated);
     expect(state().error).toMatch(/geändert/);
+  });
+
+  it("prüft Bestätigung und Unicode-Länge ohne das Passwort zu kürzen oder im Zustand abzulegen", async () => {
+    vi.mocked(chat.chatProtect).mockResolvedValue([unlocked, null]);
+    await state().open(max);
+    state().setSetup(true);
+    for (const invalid of ["🔐".repeat(11), " ".repeat(20), "a".repeat(257)]) {
+      expect(await state().protect(invalid, invalid)).toBe(false);
+    }
+    const secret = " " + "🔐".repeat(10) + " ";
+    expect(await state().protect(secret, secret.trim())).toBe(false);
+    expect(chat.chatProtect).not.toHaveBeenCalled();
+    const save = state().protect(secret, secret);
+    expect(JSON.stringify(state())).not.toContain(secret);
+    expect(await save).toBe(true);
+    expect(chat.chatProtect).toHaveBeenCalledExactlyOnceWith(max.id, secret);
+    expect(state()).toMatchObject({ setup: false, view: unlocked });
+    expect(JSON.stringify(state())).not.toContain(secret);
+    state().setSetup(true);
+    expect(state().setup).toBe(false);
+  });
+
+  it("entfernt bei der Sperre auch Entwürfe und lässt ältere Lesevorgänge keine Texte zurückholen", async () => {
+    vi.mocked(chat.chatStatus).mockResolvedValue([unlocked, null]);
+    vi.mocked(chat.chatLock).mockResolvedValue([locked, null]);
+    await state().open(max);
+    state().setDraft("Geheim");
+    const old = pendingRead();
+    vi.mocked(chat.chatStatus).mockReturnValueOnce(old.promise);
+    const loaded = state().refresh();
+    const request = state().lock();
+    expect(state()).toMatchObject({ view: null, draft: "" });
+    expect(await request).toBe(true);
+    old.resolve([unlocked, null]);
+    expect(await loaded).toBe(false);
+    state().setDraft("Ignorieren");
+    expect(await state().send()).toBe(false);
+    expect(await state().remove(async () => true)).toBe(false);
+    expect(chat.chatSend).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ view: locked, draft: "" });
+  });
+
+  it("übernimmt nach abgebrochener Verschlüsselung die Sperre und behält die Fehlermeldung", async () => {
+    await state().open(lena);
+    state().setSetup(true);
+    const secret = "🔒".repeat(256);
+    vi.mocked(chat.chatProtect).mockResolvedValue([null, { kind: "failed", message: "Speicher voll" }]);
+    vi.mocked(chat.chatStatus).mockResolvedValue([locked, null]);
+    expect(await state().protect(secret, secret)).toBe(false);
+    expect(state()).toMatchObject({ error: "Speicher voll", setup: false, view: locked });
+    vi.mocked(chat.chatUnlock).mockResolvedValue([unlocked, null]);
+    expect(await state().unlock(secret)).toBe(true);
+    expect(state()).toMatchObject({ view: unlocked, error: null });
+  });
+
+  it("fragt nach einem Sperrfehler den echten Zustand ab und verliert den Hinweis nicht", async () => {
+    vi.mocked(chat.chatStatus).mockResolvedValue([unlocked, null]);
+    await state().open(lena);
+    state().setDraft("Entwurf");
+    vi.mocked(chat.chatLock).mockResolvedValueOnce([null, { kind: "failed", message: "Verbindung gestört" }]);
+    vi.mocked(chat.chatStatus).mockResolvedValueOnce([locked, null]);
+    expect(await state().lock()).toBe(false);
+    expect(state()).toMatchObject({ view: locked, draft: "", error: "Verbindung gestört" });
+  });
+
+  it("zeigt keine Kennwörter aus IPC-Fehlern und verwirft die Antwort nach dem Schließen", async () => {
+    vi.mocked(chat.chatStatus).mockResolvedValue([locked, null]);
+    await state().open(lena);
+    const secret = "  mit Leerzeichen  ";
+    vi.mocked(chat.chatUnlock).mockResolvedValueOnce([null, { kind: "ipc", message: secret }]);
+    expect(await state().unlock(secret)).toBe(false);
+    expect(JSON.stringify(state())).not.toContain(secret);
+    const pending = pendingRead();
+    vi.mocked(chat.chatUnlock).mockReturnValueOnce(pending.promise);
+    const opening = state().unlock(secret);
+    state().close();
+    pending.resolve([unlocked, null]);
+    expect(await opening).toBe(false);
+    expect(state()).toMatchObject({ view: null, peer: null, draft: "" });
   });
 });
