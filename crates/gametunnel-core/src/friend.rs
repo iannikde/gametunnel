@@ -81,6 +81,7 @@ pub struct HostView {
     /// Das System kennt nur 127.0.0.1 (macOS ohne Alias).
     pub loopback_fallback: bool,
     pub path: Option<PathSnapshot>,
+    pub app_version: Option<String>,
     pub servers: Vec<ServerView>,
     pub web_invites: Vec<WebInvite>,
 }
@@ -305,6 +306,8 @@ impl FriendService {
     pub fn shutdown(&self) {
         let _edit = lock(&self.inner.edits);
         lock(&self.inner.sessions).clear();
+        lock(&self.inner.views).clear();
+        self.inner.publish();
     }
 
     fn spawn_session(&self, host: &KnownHost, password: Option<PasswordKey>) {
@@ -316,6 +319,7 @@ impl FriendService {
             loopback: ip.to_string(),
             loopback_fallback: fallback,
             path: None,
+            app_version: None,
             servers: Vec::new(),
             web_invites: Vec::new(),
         };
@@ -439,6 +443,7 @@ impl Session {
             lock(&self.web).clear();
             self.inner.update_view(&self.host_id, |v| {
                 v.path = None;
+                v.app_version = None;
                 v.web_invites.clear();
             });
             if matches!(
@@ -560,7 +565,14 @@ impl Session {
             ),
         )
         .await;
-        let (send, recv, host_name, servers, chat_supported) = match login {
+        let Welcome {
+            send,
+            recv,
+            host_name,
+            app_version,
+            servers,
+            chat_supported,
+        } = match login {
             Ok(Ok(welcome)) => welcome,
             Ok(Err(LoginError::Denied(reason))) => {
                 if reason == DenyReason::NotHosting {
@@ -590,8 +602,9 @@ impl Session {
         let views = self.server_views(listeners, &servers).await;
         // Eine einzige Änderung, damit niemand „online ohne Namen“ sieht.
         self.inner.update_view(&self.host_id, |v| {
-            v.name = host_name.clone();
+            v.name = host_name;
             v.state = SessionState::Online;
+            v.app_version = app_version;
             v.path = current_path(&conn);
             v.servers = views;
         });
@@ -703,8 +716,17 @@ enum LoginError {
     Failed(String),
 }
 
-/// Meldet sich über den Steuerkanal an. Gibt bei Erfolg den offenen Kanal,
-/// den Namen des Hosts und die Server-Liste zurück.
+/// Der offene Steuerkanal und die Angaben des Hosts zu dieser Sitzung.
+struct Welcome {
+    send: SendStream,
+    recv: RecvStream,
+    host_name: String,
+    app_version: Option<String>,
+    servers: Vec<ServerInfo>,
+    chat_supported: bool,
+}
+
+/// Meldet sich über den Steuerkanal an.
 async fn login(
     conn: &Connection,
     own_id: EndpointId,
@@ -713,7 +735,7 @@ async fn login(
     password: Option<&PasswordKey>,
     web_supported: bool,
     chat_supported: bool,
-) -> Result<(SendStream, RecvStream, String, Vec<ServerInfo>, bool), LoginError> {
+) -> Result<Welcome, LoginError> {
     let failed = |e: &dyn std::fmt::Display| LoginError::Failed(format!("Anmeldung gestört: {e}"));
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| failed(&e))?;
     send.write_all(&[StreamKind::Control as u8])
@@ -728,6 +750,7 @@ async fn login(
     };
     let hello = FriendMessage::Hello {
         version: PROTOCOL_VERSION,
+        app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         name: name.to_owned(),
         auth,
         web_supported,
@@ -754,6 +777,7 @@ async fn login(
             }
             HostMessage::Welcome {
                 host_name,
+                app_version,
                 servers,
                 confirm,
                 chat_supported,
@@ -765,7 +789,14 @@ async fn login(
                 } else if check.is_some() {
                     return Err(failed(&"Host hat das Passwort nicht bestätigt"));
                 }
-                return Ok((send, recv, host_name, servers, chat_supported));
+                return Ok(Welcome {
+                    send,
+                    recv,
+                    host_name,
+                    app_version,
+                    servers,
+                    chat_supported,
+                });
             }
             HostMessage::Denied { reason } => return Err(LoginError::Denied(reason)),
             _ => debug!("Nachricht vor dem Willkommen ignoriert"),

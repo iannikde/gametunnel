@@ -4,4 +4,4 @@ import type { PathSnapshot } from "./PathSnapshot";
 /**
  * Ein Freund aus Sicht des Hosts.
  */
-export type FriendView = { id: string, name: string, online: boolean, web_supported: boolean, path: PathSnapshot | null, };
+export type FriendView = { id: string, name: string, online: boolean, web_supported: boolean, path: PathSnapshot | null, app_version: string | null, };

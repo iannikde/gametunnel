@@ -24,12 +24,41 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Größte erlaubte Nachricht.
 const MAX_MESSAGE: usize = 256 * 1024;
 
+/// Die selbst gemeldete App-Version dient nur zur Anzeige. Auch ein
+/// unerwarteter JSON-Typ darf die Anmeldung nicht verhindern.
+fn read_app_version<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let serde_json::Value::String(raw) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    if raw.len() > 32 {
+        return Ok(None);
+    }
+    let Ok(version) = semver::Version::parse(&raw) else {
+        return Ok(None);
+    };
+    let experimental = version
+        .pre
+        .strip_prefix("experimental.")
+        .is_some_and(|number| {
+            !number.starts_with('0') && number.bytes().all(|b| b.is_ascii_digit())
+        });
+    Ok((version.build.is_empty() && (version.pre.is_empty() || experimental)).then_some(raw))
+}
+
 /// Nachrichten vom Freund an den Host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FriendMessage {
     Hello {
         version: u32,
+        #[serde(
+            default,
+            deserialize_with = "read_app_version",
+            skip_serializing_if = "Option::is_none"
+        )]
+        app_version: Option<String>,
         /// Selbst gewählter Anzeigename, standardmäßig „Spieler“.
         name: String,
         auth: HelloAuth,
@@ -64,6 +93,12 @@ pub enum HostMessage {
     },
     Welcome {
         host_name: String,
+        #[serde(
+            default,
+            deserialize_with = "read_app_version",
+            skip_serializing_if = "Option::is_none"
+        )]
+        app_version: Option<String>,
         servers: Vec<ServerInfo>,
         /// Bestätigung des Hosts, nur nach einer Passwort-Anmeldung.
         confirm: Option<Vec<u8>>,
@@ -197,11 +232,57 @@ fn map_read_error(e: iroh::endpoint::ReadExactError) -> ControlError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn both_sides_keep_only_recognised_app_versions() {
+        for value in ["0.3.0", "0.3.1-experimental.2", env!("CARGO_PKG_VERSION")] {
+            assert_versions(json!(value), Some(value));
+        }
+        for value in [
+            Value::Null,
+            json!(true),
+            json!(2),
+            json!({"version":"0.3.0"}),
+            json!(["0.3.0"]),
+            json!(""),
+            json!("0.3"),
+            json!("0.3.0\n"),
+            json!("0.3.0+build"),
+            json!("0.3.0-experimental.0"),
+            json!("0.3.0-experimental.01"),
+            json!("0.3.0-experimental.1.1"),
+            json!("0.3.0-beta.1"),
+            json!("0.3.0-experimental.12345678901234567890"),
+        ] {
+            assert_versions(value, None);
+        }
+    }
+
+    fn assert_versions(value: Value, expected: Option<&str>) {
+        let hello = json!({"type":"hello","version":1,"name":"Max","auth":{"mode":"known"},"app_version":value});
+        let welcome = json!({"type":"welcome","host_name":"Alex","servers":[],"app_version":value});
+        assert!(
+            matches!(
+                serde_json::from_value(hello),
+                Ok(FriendMessage::Hello { app_version, .. }) if app_version.as_deref() == expected
+            ),
+            "Hello: {value}"
+        );
+        assert!(
+            matches!(
+                serde_json::from_value(welcome),
+                Ok(HostMessage::Welcome { app_version, .. }) if app_version.as_deref() == expected
+            ),
+            "Welcome: {value}"
+        );
+    }
 
     #[test]
     fn messages_use_readable_json() {
         let hello = FriendMessage::Hello {
             version: PROTOCOL_VERSION,
+            app_version: None,
             name: "Max".into(),
             auth: HelloAuth::Known,
             web_supported: false,
@@ -222,6 +303,7 @@ mod tests {
         assert!(matches!(
             msg,
             HostMessage::Welcome {
+                app_version: None,
                 chat_supported: false,
                 ..
             }
@@ -233,6 +315,7 @@ mod tests {
     fn welcome_roundtrip() {
         let msg = HostMessage::Welcome {
             host_name: "Alex".into(),
+            app_version: Some("0.3.1-experimental.2".into()),
             servers: vec![ServerInfo {
                 id: "s1".into(),
                 name: "Satisfactory".into(),

@@ -348,6 +348,20 @@ fn split_commands_reject_unselected_windows_and_overlapping_views() {
 }
 
 #[test]
+fn peer_versions_are_hidden_by_default_and_saved_per_profile() {
+    let app = TestApp::start();
+    assert_eq!(app.ok("show_peer_versions", json!({})), false);
+    assert!(!app.dir.join("display.toml").exists());
+    app.ok("set_show_peer_versions", json!({"enabled":true}));
+    assert_eq!(app.ok("show_peer_versions", json!({})), true);
+    assert_eq!(TestApp::start().ok("show_peer_versions", json!({})), false);
+    app.ok("set_show_peer_versions", json!({"enabled":false}));
+    assert_eq!(app.ok("show_peer_versions", json!({})), false);
+    std::fs::write(app.dir.join("display.toml"), "show_peer_versions = 1").unwrap();
+    assert_eq!(app.err("show_peer_versions", json!({}))["kind"], "failed");
+}
+
+#[test]
 fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     let app = TestApp::start();
     let start = json!({"windowId":null});

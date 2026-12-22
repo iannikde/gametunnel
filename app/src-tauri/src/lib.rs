@@ -85,6 +85,8 @@ pub fn run() {
 fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         commands::app_info,
+        commands::show_peer_versions,
+        commands::set_show_peer_versions,
         updates::updates_enabled,
         updates::experimental_updates,
         updates::set_experimental_updates,

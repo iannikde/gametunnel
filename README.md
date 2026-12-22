@@ -45,6 +45,8 @@ Wenn du das Fenster schließt, läuft GameTunnel im Infobereich weiter. Über da
 
 Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich automatisch.
 
+Mit **Einstellungen → Versionen anderer anzeigen** siehst du die GameTunnel-Version deiner verbundenen Freunde unter **Hosten** und **Mitspielen**. Der Schalter ist anfangs aus und betrifft nur deine Anzeige. Beide Seiten teilen ihre Version beim Verbindungsaufbau mit. Bei älteren Apps ohne Versionsangabe bleibt der gewohnte Status stehen.
+
 **Weiterspielen:** Hast du den Server im Spiel gespeichert, klicke in GameTunnel auf **Ja, merken**. Beim nächsten Mal siehst du direkt, wo du ihn im Spiel auswählst. Bei mehreren Spielen bevorzugt GameTunnel pro Freund den zuletzt gemerkten verfügbaren Server. **Erneut einrichten** bringt die Kopierknöpfe zurück und lässt den Eintrag im Spiel unverändert.
 
 | Spiel | Menü im Spiel | Was du kopierst |

@@ -1,4 +1,6 @@
 // Darstellung von Werten aus dem Kern als deutscher Text.
+import type { FriendView } from "../requests/generated/FriendView";
+import type { HostView } from "../requests/generated/HostView";
 import type { PathSnapshot } from "../requests/generated/PathSnapshot";
 import type { PortSpec } from "../requests/generated/PortSpec";
 import type { ServerStatus } from "../requests/generated/ServerStatus";
@@ -30,6 +32,13 @@ export function displayName(host: Contact, hosts: Contact[]) {
   const name = contactName(host);
   const duplicate = hosts.some((other) => other.id !== host.id && contactName(other) === name);
   return duplicate ? `${name} (…${host.id.slice(-4)})` : name;
+}
+
+type Peer = Pick<FriendView, "online" | "app_version"> | Pick<HostView, "state" | "app_version">;
+
+export function peerVersion(peer: Peer, showVersions: boolean): string | null {
+  const online = "online" in peer ? peer.online : peer.state.kind === "online";
+  return showVersions && online ? peer.app_version : null;
 }
 
 export function serverStatus(status: ServerStatus): { tone: Tone; label: string } {

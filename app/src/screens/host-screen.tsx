@@ -4,6 +4,7 @@ import { Check, Copy, Ellipsis, Gamepad2, Globe, KeyRound, Play, Plus, Settings,
 import type { HostStatus, NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
 import { useConfirm } from "../store/confirm-store";
+import { useDisplayStore } from "../store/display-store";
 import { hostStep, useHostStore } from "../store/host-store";
 import { Button } from "../ui/button";
 import { Code } from "../ui/code";
@@ -17,7 +18,7 @@ import { StatusDot, StatusText } from "../ui/status-text";
 import { AddServerDialog } from "./add-server-dialog";
 import { ChatButton } from "./chat";
 import { CouchRow } from "./couch";
-import { displayName, formatPath, formatPorts, serverStatus } from "./format";
+import { displayName, formatPath, formatPorts, peerVersion, serverStatus } from "./format";
 import { FriendActions, WebGameRow } from "./host-web";
 import { PasswordDialog } from "./password-dialog";
 
@@ -279,6 +280,7 @@ function Servers({ servers, web_games: games }: Pick<HostStatus, "servers" | "we
 }
 
 function Friends({ status }: { status: HostStatus }) {
+  const showPeerVersions = useDisplayStore((s) => s.enabled);
   const openDialog = useHostStore((s) => s.openDialog);
   const openFriend = useHostStore((s) => s.openFriend);
   const invited = useHostStore((s) => s.invitedFriendId);
@@ -302,6 +304,7 @@ function Friends({ status }: { status: HostStatus }) {
         <ItemGroup label="Freunde">
           {status.friends.map((friend) => {
             const name = displayName(friend, status.friends);
+            const version = peerVersion(friend, showPeerVersions);
             return (
               <Item
                 key={friend.id}
@@ -311,9 +314,12 @@ function Friends({ status }: { status: HostStatus }) {
                   if (!busy) openFriend(friend.id);
                 }}
                 description={
-                  <StatusText tone={friend.online ? "success" : "muted"}>
-                    <span role="status">{!friend.online ? "offline" : invited === friend.id ? "Einladung gesendet" : "online"}</span>
-                  </StatusText>
+                  <span role="status" className="flex flex-wrap items-center gap-x-1.5 whitespace-normal">
+                    <StatusText tone={friend.online ? "success" : "muted"}>
+                      {!friend.online ? "offline" : invited === friend.id ? "Einladung gesendet" : "online"}
+                    </StatusText>
+                    {version && <span className="wrap-anywhere">· {version}</span>}
+                  </span>
                 }
                 trailing={
                   <>

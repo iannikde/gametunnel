@@ -58,8 +58,9 @@ Das Spiel spricht immer mit derselben lokalen Adresse. Darunter wechselt nur der
 ALPN `gametunnel/1`. Auf einer Verbindung:
 
 - **Steuerkanal:** der erste bidirektionale Stream (Art-Byte 0). JSON-Nachrichten mit 4-Byte-Längenpräfix, höchstens 256 KiB.
-  - Freund → Host: `Hello` (Version, Name, Anmeldung), `Confirm`, `Ping`
+  - Freund → Host: `Hello` (Protokollversion, Name, Anmeldung), `Confirm`, `Ping`
   - Host → Freund: `Challenge`, `Welcome`, `Denied` (Grund), `Servers` (Liste mit Name, Profil, Ports, Status), `Pong`. Der Freund versteht auch noch `Removed` von früheren Hosts.
+  - Im `Hello` und nach erfolgreicher Anmeldung im `Welcome` steht optional `app_version`. Die selbst gemeldete Versionsnummer dient nur der lokalen Anzeige und wird beim Trennen verworfen. Fehlende oder ungültige Angaben lassen den Status unverändert. Die Protokollversion bleibt 1.
 - **TCP:** je Verbindung ein bidirektionaler Stream, Art-Byte 1 und Ziel-Port (u16).
 - **Browser-Spiele** werden optional im `Hello` über `web_supported` angeboten. Nur dann darf der Host die Liste `WebInvites` für genau diese Verbindung senden. Eine HTTP-Anfrage nutzt einen bidirektionalen Stream mit Art-Byte 3 und der zufälligen Einladungskennung (128 Bit in 32 Hex-Zeichen). Bei einem WebSocket-Upgrade bleibt der Stream offen. Ältere Versionen bekommen keine neuen Nachrichtentypen.
 - **UDP:** QUIC-Datagramme mit 6-Byte-Kopf aus Ziel-Port (u16) und Spieler-Kennung (u32). Pakete über der Datagramm-Grenze gehen über einen unidirektionalen Stream (Art-Byte 2) mit demselben Kopf.
@@ -136,6 +137,7 @@ Konfigurationsordner: Windows `%APPDATA%\GameTunnel\`, macOS `~/Library/Applicat
 | `host.toml` | Name, Hosten an/aus, Passwort-Schlüssel, Server, Zieladresse |
 | `allowlist.toml` | angemeldete Freunde |
 | `friend.toml` | gespeicherte Hosts |
+| `display.toml` | lokale Anzeige der App-Version verbundener Kontakte, standardmäßig aus |
 | `relays.toml` | Relay-Liste |
 | `instance.lock` | Sperre gegen doppelten Start |
 

@@ -71,11 +71,18 @@ export function fakePlatform(): Platform {
       { id: "s2", name: "Valheim", profile_id: "valheim", hint: profiles[2]!.hint, ports: profiles[2]!.ports, status: "unknown" },
     ],
     friends: [
-      { id: OTHER_ID, name: "Max", online: true, web_supported: true, path: { kind: "direct", remote: "[2a02::1]:50665", rtt_ms: 18 } },
-      { id: THIRD_ID, name: "Lena", online: false, web_supported: false, path: null },
-      { id: "guest-2", name: "Mia", online: true, web_supported: true, path: null },
-      { id: "guest-3", name: "Sam", online: true, web_supported: true, path: null },
-      { id: "guest-4", name: "Kim", online: true, web_supported: true, path: null },
+      {
+        id: OTHER_ID,
+        name: "Max",
+        app_version: "0.3.1-experimental.2",
+        online: true,
+        web_supported: true,
+        path: { kind: "direct", remote: "[2a02::1]:50665", rtt_ms: 18 },
+      },
+      { id: THIRD_ID, name: "Lena", app_version: null, online: false, web_supported: false, path: null },
+      { id: "guest-2", name: "Mia", app_version: null, online: true, web_supported: true, path: null },
+      { id: "guest-3", name: "Sam", app_version: "0.3.0", online: true, web_supported: true, path: null },
+      { id: "guest-4", name: "Kim", app_version: "0.3.1-experimental.1", online: true, web_supported: true, path: null },
     ],
   };
 
@@ -85,6 +92,7 @@ export function fakePlatform(): Platform {
       {
         id: OTHER_ID,
         name: "Max",
+        app_version: "0.3.1-experimental.2",
         state: { kind: "online" },
         loopback: "127.0.0.2",
         loopback_fallback: false,
@@ -104,6 +112,7 @@ export function fakePlatform(): Platform {
       {
         id: THIRD_ID,
         name: "Lena",
+        app_version: null,
         state: { kind: "needs_password", reason: "Passwort falsch" },
         loopback: "127.0.0.3",
         loopback_fallback: false,
@@ -123,6 +132,7 @@ export function fakePlatform(): Platform {
     notes: "Der Chat speichert Nachrichten automatisch verschlüsselt. Den Controller-Treiber kannst du direkt in GameTunnel einrichten.",
   };
   let experimental = false;
+  let showPeerVersions = false;
   let pongEnabled = false;
   let localHttps: HttpsStatus = "missing";
   // ?driver=missing zeigt im Browser die Einrichtung ohne einen echten Download.
@@ -159,6 +169,11 @@ export function fakePlatform(): Platform {
 
   const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => info,
+    show_peer_versions: () => showPeerVersions,
+    set_show_peer_versions: ({ enabled }) => {
+      showPeerVersions = enabled === true;
+      return null;
+    },
     pong_enabled: () => pongEnabled,
     set_pong_enabled: ({ enabled }) => {
       pongEnabled = enabled === true;
@@ -350,7 +365,10 @@ export function fakePlatform(): Platform {
       const id = String(text).match(/[0-9a-f]{64}/)?.[0];
       if (!id) return invalid("Keine gültige ID gefunden. Füge die ID oder den Einladungslink des Hosts ein.");
       const known = friend.hosts.find((h) => h.id === id);
-      if (known) known.state = password === "richtig" ? { kind: "online" } : { kind: "needs_password", reason: "Passwort falsch" };
+      if (known) {
+        known.state = password === "richtig" ? { kind: "online" } : { kind: "needs_password", reason: "Passwort falsch" };
+        known.app_version = known.state.kind === "online" ? "0.3.0" : null;
+      }
       changed();
       return id;
     },

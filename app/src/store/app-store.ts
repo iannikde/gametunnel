@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { copyText, getAppInfo, getProfiles, openConfigDir, setName, takeInvite, type AppInfo, type GameProfile } from "../requests/app";
 import { onInvite } from "../requests/events";
 import { setTargetIp } from "../requests/host";
+import { useDisplayStore } from "./display-store";
 import { useFriendStore } from "./friend-store";
 import { usePongStore } from "./pong-store";
 import { useUpdateStore } from "./update-store";
@@ -78,6 +79,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       set({ status: "ready", info, profiles: profiles ?? [] });
       if (info.start_error) return false;
+      void useDisplayStore.getState().load();
       void usePongStore.getState().load();
       useUpdateStore.subscribe(showPendingInvite);
       await onInvite(() => void receiveInvite());

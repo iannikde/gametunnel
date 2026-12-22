@@ -174,6 +174,7 @@ mod tests {
                 .collect(),
             friends: (0..online)
                 .map(|i| FriendView {
+                    app_version: None,
                     id: format!("f{i}"),
                     name: "Max".into(),
                     online: true,
@@ -190,6 +191,7 @@ mod tests {
             hosts: states
                 .into_iter()
                 .map(|state| HostView {
+                    app_version: None,
                     id: "h".into(),
                     name: "Alex".into(),
                     state,

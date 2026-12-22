@@ -15,4 +15,4 @@ loopback: string,
 /**
  * Das System kennt nur 127.0.0.1 (macOS ohne Alias).
  */
-loopback_fallback: boolean, path: PathSnapshot | null, servers: Array<ServerView>, web_invites: Array<WebInvite>, };
+loopback_fallback: boolean, path: PathSnapshot | null, app_version: string | null, servers: Array<ServerView>, web_invites: Array<WebInvite>, };

@@ -10,7 +10,7 @@ import { useSplitStore } from "./split-store";
 vi.mock("../requests/couch", () => ({ couchPreview: vi.fn(), couchSplit: vi.fn() }));
 
 const image = { width: 1281, height: 721, image: "data:image/jpeg;base64,abc" };
-const online = { online: true, web_supported: true, path: null };
+const online = { online: true, app_version: null, web_supported: true, path: null };
 const host: HostStatus = {
   host_id: "host",
   name: "Host",

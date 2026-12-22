@@ -22,6 +22,7 @@ const host: HostView = {
   state: { kind: "online" },
   servers: [],
   path: null,
+  app_version: null,
   web_invites: [{ id: "spiel", name: "Himmelsinsel" }],
 };
 const status = { name: "Alex", hosts: [host] };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { displayName, formatPath, formatPorts, passwordReason, sessionStatus, shortId } from "./format";
+import { displayName, formatPath, formatPorts, passwordReason, peerVersion, sessionStatus, shortId } from "./format";
 
 describe("format", () => {
   it("unterscheidet gleichnamige Mitspieler vor dem Einladen", () => {
@@ -9,6 +9,20 @@ describe("format", () => {
     expect(displayName(first, [first])).toBe("Max");
     expect(displayName(first, [first, other])).toBe("Max (…1234)");
     expect(displayName(other, [first, other])).toBe("Max (…5678)");
+  });
+
+  it("zeigt die vollständige Version nur auf Wunsch und nur für verbundene Kontakte", () => {
+    const version = "0.3.1-experimental.2";
+    const friend = { online: true, app_version: version };
+    const host = { state: { kind: "online" as const }, app_version: "0.4.0" };
+    for (const contact of [friend, host]) {
+      expect(peerVersion(contact, false)).toBeNull();
+      expect(peerVersion(contact, true)).toBe(contact.app_version);
+      expect(peerVersion({ ...contact, app_version: null }, true)).toBeNull();
+    }
+    expect(peerVersion({ ...friend, online: false }, true)).toBeNull();
+    expect(peerVersion({ ...host, state: { kind: "connecting" } }, true)).toBeNull();
+    expect(peerVersion({ ...host, state: { kind: "offline", reason: "Getrennt" } }, true)).toBeNull();
   });
 
   it("schreibt Ports wie im Spiel", () => {

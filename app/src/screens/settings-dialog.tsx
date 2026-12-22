@@ -1,10 +1,13 @@
 // Einstellungen: Name, Adresse der Spielserver, Ordner mit relays.toml.
 import { FolderOpen } from "lucide-react";
 import { useId, type FormEvent } from "react";
+import { useStore, type StoreApi } from "zustand";
 
 import { useAppStore } from "../store/app-store";
+import { useDisplayStore } from "../store/display-store";
 import { useHostStore } from "../store/host-store";
 import { usePongStore } from "../store/pong-store";
+import type { PreferenceState } from "../store/preference-store";
 import { Button } from "../ui/button";
 import { Code } from "../ui/code";
 import { Field } from "../ui/field";
@@ -70,6 +73,7 @@ export function SettingsDialog() {
       <HttpsSettings />
       <div className="flex flex-col gap-3 border-t border-border pt-4 text-sm">
         <UpdateSettings version={info?.version} />
+        <PreferenceSwitch label="Versionen anderer anzeigen" store={useDisplayStore} />
         <div className="flex items-center justify-between gap-3">
           <p className="text-muted">Relays und Einstellungsdateien</p>
           <Button onClick={() => void openConfigDir()}>
@@ -84,25 +88,25 @@ export function SettingsDialog() {
           </div>
         )}
         <p className="text-xs text-muted">Schließen lässt GameTunnel im Infobereich weiterlaufen. Beenden über das Symbol dort.</p>
-        <PongSwitch />
+        <PreferenceSwitch label="Pong" store={usePongStore} />
       </div>
     </Dialog>
   );
 }
 
-function PongSwitch() {
+function PreferenceSwitch({ label, store }: { label: string; store: StoreApi<PreferenceState> }) {
   const id = useId();
-  const enabled = usePongStore((s) => s.enabled);
-  const busy = usePongStore((s) => s.busy);
-  const error = usePongStore((s) => s.error);
-  const change = usePongStore((s) => s.change);
+  const enabled = useStore(store, (s) => s.enabled);
+  const busy = useStore(store, (s) => s.busy);
+  const error = useStore(store, (s) => s.error);
+  const change = useStore(store, (s) => s.change);
   return (
     <div className="border-t border-border pt-2">
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={id} className="flex min-h-11 flex-1 items-center">
-          Pong
+          {label}
         </label>
-        <Switch id={id} label="Pong" checked={enabled} disabled={busy} onCheckedChange={(value) => void change(value)} />
+        <Switch id={id} label={label} checked={enabled} disabled={busy} onCheckedChange={(value) => void change(value)} />
       </div>
       {error && (
         <p role="alert" className="text-danger">

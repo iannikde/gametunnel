@@ -238,6 +238,7 @@ describe("Updates installieren", () => {
               path: null,
               loopback: "127.0.0.2",
               loopback_fallback: false,
+              app_version: null,
               web_invites: [],
               state: { kind: playing ? "online" : "connecting" },
               servers: [],

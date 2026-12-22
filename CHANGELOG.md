@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Unter **Einstellungen → Versionen anderer anzeigen** kannst du die GameTunnel-Version verbundener Freunde und Hosts einblenden. Bei älteren Apps ohne Versionsangabe bleibt der gewohnte Status stehen.
+
 ## 0.3.1-experimental.2 – Vorabversion
 
 Diese Änderungen gibt es über **Einstellungen → Experimentelle Updates erhalten**. Für den regulären Update-Kanal bleibt 0.3.0 aktuell.

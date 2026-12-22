@@ -28,6 +28,7 @@ const game: friend.ServerView = {
 const max: friend.HostView = {
   id: "max",
   name: "Max",
+  app_version: null,
   state: { kind: "online" },
   servers: [game],
   loopback: "127.0.0.2",

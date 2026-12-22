@@ -113,6 +113,7 @@ mod tests {
         FriendStatus {
             name: "Alex".into(),
             hosts: vec![HostView {
+                app_version: None,
                 id: "host".into(),
                 name: "Sam".into(),
                 state: SessionState::Online,

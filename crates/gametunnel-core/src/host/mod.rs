@@ -110,6 +110,7 @@ pub struct FriendView {
     pub online: bool,
     pub web_supported: bool,
     pub path: Option<PathSnapshot>,
+    pub app_version: Option<String>,
 }
 
 /// Der Host-Dienst. Günstig zu klonen.
@@ -184,6 +185,7 @@ impl Access {
 
 struct Session {
     name: String,
+    app_version: Option<String>,
     conn: Connection,
     web_supported: bool,
     grants: watch::Sender<Vec<WebGrant>>,
@@ -690,6 +692,7 @@ impl Inner {
                     online: session.is_some(),
                     web_supported: session.is_some_and(|s| s.web_supported),
                     path: session.and_then(|s| s.path.clone()),
+                    app_version: session.and_then(|s| s.app_version.clone()),
                 }
             })
             .collect();
@@ -841,6 +844,7 @@ async fn accept_loop(inner: Arc<Inner>) {
 struct Login {
     chat_supported: bool,
     name: String,
+    app_version: Option<String>,
     web_supported: bool,
     confirm: Option<Vec<u8>>,
     revision: u64,
@@ -873,6 +877,7 @@ impl Inner {
         let removed = self.shutdown.child_token();
         let session = Session {
             name: login.name,
+            app_version: login.app_version,
             conn: conn.clone(),
             web_supported: login.web_supported,
             grants,
@@ -885,6 +890,7 @@ impl Inner {
         self.refresh_status(&access);
         let welcome = HostMessage::Welcome {
             host_name: access.config.name.clone(),
+            app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
             servers: self.servers.borrow().clone(),
             confirm: login.confirm,
             chat_supported: login.chat_supported && self.chat.enabled,
@@ -1000,6 +1006,7 @@ async fn authenticate(
         .map_err(|_| DenyReason::VersionMismatch)?;
     let FriendMessage::Hello {
         version,
+        app_version,
         name,
         auth,
         web_supported,
@@ -1020,6 +1027,7 @@ async fn authenticate(
         if access.allowlist.contains(&friend_id) {
             return Ok(Login {
                 name,
+                app_version,
                 web_supported,
                 chat_supported,
                 confirm: None,
@@ -1052,6 +1060,7 @@ async fn authenticate(
             attempt.succeed();
             Ok(Login {
                 name,
+                app_version,
                 web_supported,
                 chat_supported,
                 confirm: Some(confirm),
@@ -1135,6 +1144,7 @@ mod tests {
         let prior = Login {
             chat_supported: false,
             name: "Alex".into(),
+            app_version: None,
             web_supported: false,
             confirm: None,
             revision: 0,

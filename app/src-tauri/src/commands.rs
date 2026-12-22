@@ -8,6 +8,7 @@ use std::net::IpAddr;
 use std::str::FromStr;
 
 use gametunnel_core::auth::AuthError;
+use gametunnel_core::config::{load_toml, save_toml};
 use gametunnel_core::detect::detect_servers;
 use gametunnel_core::friend::{FriendError, FriendStatus};
 use gametunnel_core::host::{HostError, HostStatus};
@@ -139,6 +140,35 @@ pub fn app_info<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>) -> Ap
 #[tauri::command]
 pub fn profiles() -> Vec<GameProfile> {
     builtin_profiles()
+}
+
+/// Nur die lokale Anzeige speichern. Versionsangaben gehören zur laufenden Verbindung.
+#[derive(Default, serde::Deserialize, Serialize)]
+#[serde(default)]
+struct DisplayPreferences {
+    show_peer_versions: bool,
+}
+
+#[tauri::command]
+pub fn show_peer_versions(state: State<'_, AppState>) -> CmdResult<bool> {
+    load_toml::<DisplayPreferences>(&state.tunnel()?.dir.path().join("display.toml"))
+        .map(|prefs| prefs.show_peer_versions)
+        .map_err(|_| {
+            CommandError::failed("Die Einstellung zur Versionsanzeige konnte nicht gelesen werden.")
+        })
+}
+
+#[tauri::command]
+pub fn set_show_peer_versions(state: State<'_, AppState>, enabled: bool) -> CmdResult<()> {
+    save_toml(
+        &state.tunnel()?.dir.path().join("display.toml"),
+        &DisplayPreferences {
+            show_peer_versions: enabled,
+        },
+    )
+    .map_err(|_| {
+        CommandError::failed("Die Einstellung zur Versionsanzeige konnte nicht gespeichert werden.")
+    })
 }
 
 #[tauri::command]

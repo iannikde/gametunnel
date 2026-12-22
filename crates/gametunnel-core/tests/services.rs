@@ -288,6 +288,7 @@ async fn web_invites_require_support_and_do_not_grant_raw_tcp() {
     send.write_all(&[StreamKind::Control as u8]).await.unwrap();
     let hello = FriendMessage::Hello {
         version: PROTOCOL_VERSION,
+        app_version: None,
         name: "Älterer Client".into(),
         auth: HelloAuth::Password { spake },
         web_supported: false,
@@ -306,6 +307,7 @@ async fn web_invites_require_support_and_do_not_grant_raw_tcp() {
     };
     assert_eq!(servers.len(), 1);
     assert!(!s.host.snapshot().friends[0].web_supported);
+    assert_eq!(s.host.snapshot().friends[0].app_version, None);
     s.host
         .add_web_game("Spiel", "127.0.0.1:5173".parse().unwrap())
         .unwrap();
@@ -441,6 +443,7 @@ async fn password_rotation_during_login_rejects_the_pending_confirmation() {
     send.write_all(&[StreamKind::Control as u8]).await.unwrap();
     let hello = FriendMessage::Hello {
         version: PROTOCOL_VERSION,
+        app_version: None,
         name: "Testspieler".into(),
         auth: HelloAuth::Password { spake },
         web_supported: false,
@@ -498,6 +501,7 @@ async fn known_friend_remains_online_and_can_return_after_password_rotation() {
         s.host.set_password("neu").unwrap();
         assert!(s.host.snapshot().friends[0].online);
         friend.shutdown();
+        assert!(friend.snapshot().hosts.is_empty());
         ep.close().await;
     }
     // Neustart der App: derselbe Schlüssel, derselbe Ordner, kein Passwort.
@@ -524,7 +528,13 @@ async fn changing_target_disconnects_the_old_session_before_reconnecting() {
     let mut status = friend.status();
     let online =
         |st: &FriendStatus| host_view(st, &id).is_some_and(|h| h.state == SessionState::Online);
-    wait_for(&mut status, "erste Anmeldung", online).await;
+    let version = Some(env!("CARGO_PKG_VERSION"));
+    let first = wait_for(&mut status, "erste Anmeldung", online).await;
+    assert_eq!(
+        host_view(&first, &id).unwrap().app_version.as_deref(),
+        version
+    );
+    assert_eq!(s.host.snapshot().friends[0].app_version.as_deref(), version);
 
     let new_target = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
     s.host.set_target_ip(Some(new_target)).unwrap();
@@ -532,11 +542,18 @@ async fn changing_target_disconnects_the_old_session_before_reconnecting() {
     assert_eq!(snapshot.target_ip, Some(new_target.to_string()));
     assert_eq!(snapshot.friends.len(), 1);
     assert!(!snapshot.friends[0].online);
-    wait_for(&mut status, "alte Sitzung getrennt", |st| {
+    assert_eq!(snapshot.friends[0].app_version, None);
+    let offline = wait_for(&mut status, "alte Sitzung getrennt", |st| {
         host_view(st, &id).is_some_and(|h| matches!(h.state, SessionState::Offline { .. }))
     })
     .await;
-    wait_for(&mut status, "neue Sitzung", online).await;
+    assert_eq!(host_view(&offline, &id).unwrap().app_version, None);
+    let reconnected = wait_for(&mut status, "neue Sitzung", online).await;
+    assert_eq!(
+        host_view(&reconnected, &id).unwrap().app_version.as_deref(),
+        version
+    );
+    assert_eq!(s.host.snapshot().friends[0].app_version.as_deref(), version);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

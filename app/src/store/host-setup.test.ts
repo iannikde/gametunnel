@@ -98,7 +98,7 @@ describe("Einrichtung zum Hosten", () => {
   it("lässt im Splitscreen nur bereits zugewiesene Gäste erneut einladen", async () => {
     vi.useFakeTimers();
     const game = { id: "split", name: "Rennen", couch: "split" as const, split_guests: ["a"], port: 0 };
-    const friend = { id: "a", name: "Max", path: null, online: true, web_supported: true };
+    const friend = { id: "a", name: "Max", path: null, app_version: null, online: true, web_supported: true };
     useHostStore.setState({ status: { ...ready, enabled: true, friends: [friend, { ...friend, id: "b" }], web_games: [game] } });
     const store = useHostStore.getState();
     store.openFriend("b");
@@ -139,7 +139,7 @@ describe("Einrichtung zum Hosten", () => {
   it("hostet auch nur ein Browser-Spiel und lädt ausschließlich den ausgewählten, kompatiblen Freund ein", async () => {
     vi.useFakeTimers();
     const game = { id: "spiel", name: "Rennen", port: 5173 };
-    const friend = { id: "a", name: "Max", path: null, online: true, web_supported: true };
+    const friend = { id: "a", name: "Max", path: null, app_version: null, online: true, web_supported: true };
     const friends = [friend, { ...friend, id: "b", online: false }, { ...friend, id: "c", web_supported: false }];
     const status = { ...ready, servers: [], web_games: [game], friends };
     expect(hostStep({ ...status, has_password: false })).toBe("password");
