@@ -1929,7 +1929,7 @@ dependencies = [
 
 [[package]]
 name = "gametunnel-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gametunnel-core",
  "getrandom 0.4.4",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "gametunnel-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1976,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "gametunnel-controller-test"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "sha2 0.10.9",
@@ -1987,7 +1987,7 @@ dependencies = [
 
 [[package]]
 name = "gametunnel-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "bytes",

@@ -51,7 +51,7 @@ Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich a
 
 Bei **Valheim mit Crossplay** nutzt ihr den Beitrittscode aus Valheim. Für **Factorio** bietet GameTunnel bei erkannter Standardinstallation unter Windows auch **Factorio starten und beitreten** an.
 
-## Browser-Spiel teilen (in Entwicklung)
+## Browser-Spiel teilen (ab 0.3.0, experimentell)
 
 Beide Seiten brauchen eine App mit dieser Funktion. Zum Öffnen per HTTPS wird derzeit Windows benötigt. Ältere Clients können weiterhin an normalen Spielservern teilnehmen.
 
@@ -69,7 +69,7 @@ Am besten funktionieren Spiele mit einer HTML-Startseite unter `/`, relativen UR
 
 ## Häufige Fragen
 
-**Müssen alle dieselbe GameTunnel-Version haben?** Innerhalb derselben Hauptversion könnt ihr zusammen spielen. 0.1.0 und 0.2.0 funktionieren in beiden Rollen. Für die Sicherheitskorrekturen empfehlen wir allen die aktuelle Version. Die Spielversionen selbst müssen zueinander passen.
+**Müssen alle dieselbe GameTunnel-Version haben?** Für normale Spielserver könnt ihr mit 0.1.0, 0.2.0 und 0.3.0 in beiden Rollen zusammenspielen. Browser-Spiele benötigen auf beiden Seiten mindestens 0.3.0. Für die Sicherheitskorrekturen empfehlen wir allen die aktuelle Version. Die Spielversionen selbst müssen zueinander passen.
 
 **Was kostet das?** Nichts. Verbindungen laufen direkt zwischen euren PCs. Klappt das nicht, helfen kostenlose öffentliche Relays von [n0](https://www.iroh.computer/) (dem Team hinter iroh) aus.
 

@@ -108,7 +108,7 @@ export function fakePlatform(): Platform {
     ],
   };
 
-  const info: AppInfo = { version: "0.2.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
+  const info: AppInfo = { version: "0.3.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
   // Erst bei der nächsten Suche ein Beispiel zeigen. Die Vorschau lädt nichts herunter.
   const update: UpdateInfo = { version: "1.0.0", major: true, notes: "Beispiel für eine neue Hauptversion in der Vorschau." };
   let firstCheck = true;

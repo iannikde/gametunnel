@@ -1,6 +1,6 @@
 # Aufbau
 
-So ist GameTunnel gebaut, Stand Version 0.2.
+So ist GameTunnel gebaut, Stand Version 0.3.
 
 ## Schichten
 

@@ -2,10 +2,22 @@
 
 ## Unveröffentlicht
 
+## 0.3.0 – 2026-12-22
+
+Spiele jetzt Browser-Spiele mit Freunden. Starte dein Spiel lokal und wähle unter „Hosten“ die Option „Browser-Spiel hinzufügen“. Über die drei Punkte neben einem verbundenen Freund kannst du ihn einladen.
+
+Für Browser-Spiele brauchen beide Seiten 0.3.0. Normale Spielserver funktionieren weiterhin mit 0.1.0 und 0.2.0, egal wer hostet.
+
+### Browser-Spiele unter Windows (experimentell)
+
 - Lokale Browser-Spiele lassen sich per HTTP hinzufügen und einzeln für verbundene Freunde freigeben. Ein Rechtsklick oder **…** öffnet die Auswahl. Die Einladung erscheint mit einem kurzen Systemton und öffnet das Spiel auf Wunsch im Browser.
 - Die Windows-App kann dafür lokales HTTPS einschließlich WebSockets einrichten. Das Zertifikat lässt sich in den Einstellungen wieder entfernen. Der Host kann sein Spiel auch allein per HTTPS ausprobieren.
+- Bestätige die Einrichtung des lokalen Zertifikats nur, wenn du sie selbst gestartet hast. Brich bei einer Zertifikatswarnung im Browser ab. Lade nur vertraute Personen ein, da sie auf den gesamten ausgewählten Webserver zugreifen können, bei Entwicklungsservern auch auf Quellcode.
+
+### Weitere Änderungen
+
 - Die Desktop-App hat eine feste Fenstergröße von 420 × 600. Listen und Dialoge lassen sich ohne sichtbare Scrollbalken weiter durchblättern.
-- Für Mitwirkende gibt es einen separaten [Controller-Test unter Windows](README.md#optionaler-controller-test-für-windows-11-x64). Er prüft lokal mit C-Dogs SDL, ob sich zwei Figuren unabhängig steuern lassen. Die normale App bleibt treiberfrei.
+- Für Mitwirkende gibt es einen separaten [Controller-Test unter Windows](https://github.com/iannikde/gametunnel#optionaler-controller-test-für-windows-11-x64). Er prüft lokal mit C-Dogs SDL, ob sich zwei Figuren unabhängig steuern lassen. Die normale App bleibt treiberfrei.
 
 ## 0.2.0 – 2026-12-20
 
