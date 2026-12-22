@@ -14,14 +14,15 @@ import {
   type HostStatus,
   type NewServer,
 } from "../requests/host";
+import { detectWebGames, inviteToWebGame, shareWebGame, stopWebGame } from "../requests/web";
 
-export type HostDialog = "password" | "add-server" | null;
-export type AddStep = "pick" | "custom";
+export type HostDialog = "password" | "add-server" | "friend" | null;
+export type AddStep = "pick" | "custom" | "web";
 
 /** Den nächsten Schritt immer aus dem bestätigten Zustand des Dienstes ableiten. */
 export function hostStep(status: HostStatus) {
   if (!status.target_ip && (status.enabled || status.target_ip_fixed)) return "network";
-  if (status.servers.length === 0) return "game";
+  if (!status.servers.length && !status.web_games.length) return "game";
   if (!status.has_password) return "password";
   if (!status.target_ip) return "network";
   return status.enabled ? "invite" : "start";
@@ -33,18 +34,29 @@ interface HostState {
   detected: string[];
   dialog: HostDialog;
   addStep: AddStep;
+  actionFriendId: string | null;
+  invitedFriendId: string | null;
+  webAddress: string;
+  webPorts: number[] | null;
+  findingWeb: boolean;
   formError: string | null;
   busy: boolean;
   error: string | null;
   inviteCopied: boolean;
   start: () => Promise<boolean>;
   setEnabled: (enabled: boolean) => Promise<boolean>;
-  openDialog: (dialog: Exclude<HostDialog, null>) => void;
+  openDialog: (dialog: "password" | "add-server", step?: AddStep) => void;
+  openFriend: (friendId: string) => void;
   closeDialog: () => void;
   setAddStep: (step: AddStep) => void;
   savePassword: (password: string) => Promise<boolean>;
   addServer: (server: NewServer, confirmSharing?: () => Promise<boolean>) => Promise<boolean>;
   removeServer: (id: string) => Promise<boolean>;
+  setWebAddress: (address: string) => void;
+  detectWeb: () => Promise<boolean>;
+  shareWeb: (name: string) => Promise<boolean>;
+  stopWeb: (id: string) => Promise<boolean>;
+  inviteWeb: (gameId: string) => Promise<boolean>;
   removeFriend: (id: string) => Promise<boolean>;
   detect: () => Promise<boolean>;
   copyInvite: () => Promise<boolean>;
@@ -56,10 +68,13 @@ const INVITE_COPIED_MS = 3000;
 export const useHostStore = create<HostState>()((set, get) => {
   let started = false;
   let detection = 0;
+  let webDetection = 0;
   let inviteTimer: ReturnType<typeof setTimeout> | undefined;
+  let sentTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Ein Vorschlag vom bisherigen Server-PC gilt am neuen Ziel nicht. */
   function applyStatus(status: HostStatus) {
+    if (get().dialog === "friend" && !status.friends.some((friend) => friend.id === get().actionFriendId)) get().closeDialog();
     if (get().status?.target_ip === status.target_ip) {
       set({ status });
       return;
@@ -94,6 +109,11 @@ export const useHostStore = create<HostState>()((set, get) => {
     detected: [],
     dialog: null,
     addStep: "pick",
+    actionFriendId: null,
+    invitedFriendId: null,
+    webAddress: "",
+    webPorts: null,
+    findingWeb: false,
     formError: null,
     busy: false,
     error: null,
@@ -119,14 +139,22 @@ export const useHostStore = create<HostState>()((set, get) => {
       return ok;
     },
 
-    openDialog: (dialog) => {
-      set({ dialog, addStep: "pick", formError: null });
-      if (dialog === "add-server") void get().detect();
+    openDialog: (dialog, addStep = "pick") => {
+      set({ dialog, addStep, formError: null, webAddress: "", webPorts: null });
+      if (dialog === "add-server" && addStep === "pick") void get().detect();
     },
 
-    closeDialog: () => set({ dialog: null, formError: null }),
+    openFriend: (actionFriendId) => set({ dialog: "friend", actionFriendId, formError: null }),
 
-    setAddStep: (addStep) => set({ addStep, formError: null }),
+    closeDialog: () => {
+      webDetection++;
+      set({ dialog: null, formError: null, findingWeb: false });
+    },
+
+    setAddStep: (addStep) => {
+      webDetection++;
+      set({ addStep, formError: null, findingWeb: false });
+    },
 
     savePassword: (password) => submit(() => setHostPassword(password)),
 
@@ -145,7 +173,35 @@ export const useHostStore = create<HostState>()((set, get) => {
       return ok;
     },
 
-    removeFriend: (id) => run(() => removeFriend(id)),
+    removeFriend: (id) => submit(() => removeFriend(id)),
+
+    setWebAddress: (webAddress) => set({ webAddress, formError: null }),
+
+    detectWeb: async () => {
+      const current = ++webDetection;
+      set({ findingWeb: true, webPorts: null, formError: null });
+      const [webPorts, error] = await detectWebGames();
+      if (current !== webDetection) return false;
+      set({ findingWeb: false, webPorts, formError: error?.message ?? null });
+      return !error;
+    },
+
+    shareWeb: (name) => submit(() => shareWebGame(name.trim() || "Browser-Spiel", get().webAddress.trim())),
+
+    stopWeb: (id) => run(() => stopWebGame(id)),
+
+    inviteWeb: async (gameId) => {
+      const { actionFriendId, status, dialog } = get();
+      const friend = status?.friends.find((item) => item.id === actionFriendId);
+      if (dialog !== "friend" || !friend?.online || !friend.web_supported || !status?.enabled) return false;
+      const ok = await submit(() => inviteToWebGame(friend.id, gameId));
+      if (ok) {
+        clearTimeout(sentTimer);
+        set({ invitedFriendId: friend.id });
+        sentTimer = setTimeout(() => set({ invitedFriendId: null }), INVITE_COPIED_MS);
+      }
+      return ok;
+    },
 
     detect: async () => {
       const current = ++detection;

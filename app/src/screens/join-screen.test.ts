@@ -32,6 +32,7 @@ const max: friend.HostView = {
   servers: [game],
   loopback: "127.0.0.2",
   loopback_fallback: false,
+  web_invites: [],
   path: null,
 };
 const second: friend.HostView = { ...max, id: "lena", name: "Lena", state: { kind: "needs_password", reason: "Passwort nötig" } };

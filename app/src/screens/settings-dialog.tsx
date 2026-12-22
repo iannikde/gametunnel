@@ -10,6 +10,7 @@ import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Dialog, DialogActions, DialogClose } from "../ui/motion/dialog";
+import { HttpsSettings } from "./browser-play";
 import { UpdateSettings } from "./update-notice";
 
 export function SettingsDialog() {
@@ -64,6 +65,7 @@ export function SettingsDialog() {
         </DialogActions>
       </form>
 
+      <HttpsSettings />
       <div className="flex flex-col gap-3 border-t border-border pt-4 text-sm">
         <UpdateSettings version={info?.version} />
         <div className="flex items-center justify-between gap-3">

@@ -1,5 +1,5 @@
 // Reiter „Hosten“: Vom Spiel zur Einladung, dann Server und Freunde verwalten.
-import { Check, Copy, Gamepad2, KeyRound, Play, Plus, Settings, Trash2, TriangleAlert, UserMinus } from "lucide-react";
+import { Check, Copy, Ellipsis, Gamepad2, Globe, KeyRound, Play, Plus, Settings, Trash2, TriangleAlert } from "lucide-react";
 
 import type { HostStatus, NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
@@ -15,7 +15,8 @@ import { Notice } from "../ui/notice";
 import { Section } from "../ui/section";
 import { StatusDot, StatusText } from "../ui/status-text";
 import { AddServerDialog } from "./add-server-dialog";
-import { formatPath, formatPorts, serverStatus } from "./format";
+import { displayName, formatPath, formatPorts, serverStatus } from "./format";
+import { FriendActions, WebGameRow } from "./host-web";
 import { PasswordDialog } from "./password-dialog";
 
 type AddServer = (server: NewServer, label: string) => void;
@@ -26,6 +27,9 @@ export function HostScreen() {
   const confirm = useConfirm();
 
   if (!status) return null;
+  const hasGames = status.servers.length > 0 || status.web_games.length > 0;
+  const inviteFirst = status.enabled && status.web_games.length > 0 && status.friends.length > 0;
+  const friends = (status.has_password || status.friends.length > 0) && <Friends status={status} />;
 
   const onAdd: AddServer = (server, label) => {
     void addServer(server, () =>
@@ -40,9 +44,10 @@ export function HostScreen() {
   return (
     <div className="flex flex-col gap-4">
       <HostGuide status={status} onAdd={onAdd} />
-      {status.servers.length > 0 && <Servers servers={status.servers} />}
-      {(status.has_password || status.friends.length > 0) && <Friends status={status} />}
-      {(status.servers.length > 0 || status.friends.length > 0) && <ConnectionDetails status={status} />}
+      {inviteFirst && friends}
+      {hasGames && <Servers servers={status.servers} web_games={status.web_games} />}
+      {!inviteFirst && friends}
+      {(hasGames || status.friends.length > 0) && <ConnectionDetails status={status} />}
       <PasswordDialog hasPassword={status.has_password} />
       <AddServerDialog onAdd={onAdd} />
     </div>
@@ -61,7 +66,8 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
 
   const step = hostStep(status);
   const suggestion = step === "game" && detected.length === 1 ? profiles.find((p) => p.id === detected[0]) : undefined;
-  const offline = step === "invite" && status.servers.every((server) => server.status === "offline");
+  const hasWeb = status.web_games.length > 0;
+  const offline = step === "invite" && !hasWeb && status.servers.every((server) => server.status === "offline");
   const chooseGame = () => openDialog("add-server");
   const next = {
     game: {
@@ -82,7 +88,11 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
     },
     start: {
       title: "Bereit zum Hosten",
-      hint: "Beim Start gibst du alle aufgeführten Server für deine Freunde frei.",
+      hint: !hasWeb
+        ? "Beim Start gibst du alle aufgeführten Server für deine Freunde frei."
+        : status.servers.length
+          ? "Deine Spielserver sind für alle Freunde erreichbar. Zum Browser-Spiel lädst du einzeln ein."
+          : "Nach dem Start kannst du einzelne Freunde zum Browser-Spiel einladen.",
       label: "Hosten starten",
       icon: Play,
       run: () => void setEnabled(true),
@@ -91,8 +101,10 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
       title: "Hosten aktiv",
       hint: inviteCopied
         ? "Einladung kopiert. Füge sie in euren Chat ein und teile das Passwort getrennt."
-        : "Schick deinen Freunden die Einladung und teile das Passwort getrennt.",
-      label: inviteCopied ? "Kopiert" : "Einladung kopieren",
+        : hasWeb
+          ? "Neue Freunde verbinden sich per Link und Passwort. Lade sie danach über die drei Punkte zum Spiel ein."
+          : "Schick deinen Freunden die Einladung und teile das Passwort getrennt.",
+      label: inviteCopied ? "Kopiert" : hasWeb ? "Verbindungslink kopieren" : "Einladung kopieren",
       icon: inviteCopied ? Check : Copy,
       run: () => void copyInvite(),
     },
@@ -136,6 +148,12 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
           Anderes Spiel wählen
         </Button>
       )}
+      {step === "game" && (
+        <Button disabled={busy} onClick={() => openDialog("add-server", "web")}>
+          <Icon icon={Globe} size={16} />
+          Browser-Spiel hinzufügen
+        </Button>
+      )}
       {offline && (
         <Notice tone="warning" icon={TriangleAlert}>
           Noch kein Spielserver online. Du kannst schon einladen und den Server vor dem Spielen starten.
@@ -145,7 +163,7 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
   );
 }
 
-function Servers({ servers }: Pick<HostStatus, "servers">) {
+function Servers({ servers, web_games: games }: Pick<HostStatus, "servers" | "web_games">) {
   const openDialog = useHostStore((s) => s.openDialog);
   const removeServer = useHostStore((s) => s.removeServer);
   const busy = useHostStore((s) => s.busy);
@@ -163,15 +181,18 @@ function Servers({ servers }: Pick<HostStatus, "servers">) {
 
   return (
     <Section
-      title="Meine Server"
+      title="Meine Spiele"
       action={
         <Button variant="ghost" disabled={busy} onClick={() => openDialog("add-server")}>
           <Icon icon={Plus} size={16} />
-          Server hinzufügen
+          Hinzufügen
         </Button>
       }
     >
-      <ItemGroup label="Meine Server">
+      <ItemGroup label="Meine Spiele">
+        {games.map((game) => (
+          <WebGameRow key={game.id} game={game} />
+        ))}
         {servers.map((server) => {
           const state = serverStatus(server.status);
           return (
@@ -205,20 +226,9 @@ function Servers({ servers }: Pick<HostStatus, "servers">) {
 
 function Friends({ status }: { status: HostStatus }) {
   const openDialog = useHostStore((s) => s.openDialog);
-  const removeFriend = useHostStore((s) => s.removeFriend);
+  const openFriend = useHostStore((s) => s.openFriend);
+  const invited = useHostStore((s) => s.invitedFriendId);
   const busy = useHostStore((s) => s.busy);
-  const confirm = useConfirm();
-
-  async function askRemoveFriend(id: string, name: string) {
-    const ok = await confirm({
-      title: `${name} entfernen?`,
-      description:
-        "Die Verbindung wird sofort getrennt. Wer das aktuelle Passwort kennt, kann erneut beitreten. Ändere es vorher, um das zu verhindern.",
-      confirmLabel: "Entfernen",
-      tone: "danger",
-    });
-    if (ok) await removeFriend(id);
-  }
 
   return (
     <Section
@@ -236,25 +246,39 @@ function Friends({ status }: { status: HostStatus }) {
         <p className="text-sm text-muted">Hier siehst du, wer deiner Einladung folgt.</p>
       ) : (
         <ItemGroup label="Freunde">
-          {status.friends.map((friend) => (
-            <Item
-              key={friend.id}
-              title={friend.name}
-              description={<StatusText tone={friend.online ? "success" : "muted"}>{friend.online ? "online" : "offline"}</StatusText>}
-              trailing={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`${friend.name} entfernen`}
-                  onClick={() => void askRemoveFriend(friend.id, friend.name)}
-                >
-                  <Icon icon={UserMinus} />
-                </Button>
-              }
-            />
-          ))}
+          {status.friends.map((friend) => {
+            const name = displayName(friend, status.friends);
+            return (
+              <Item
+                key={friend.id}
+                title={name}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  if (!busy) openFriend(friend.id);
+                }}
+                description={
+                  <StatusText tone={friend.online ? "success" : "muted"}>
+                    <span role="status">{!friend.online ? "offline" : invited === friend.id ? "Einladung gesendet" : "online"}</span>
+                  </StatusText>
+                }
+                trailing={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Aktionen für ${name}`}
+                    aria-haspopup="dialog"
+                    disabled={busy}
+                    onClick={() => openFriend(friend.id)}
+                  >
+                    <Icon icon={Ellipsis} />
+                  </Button>
+                }
+              />
+            );
+          })}
         </ItemGroup>
       )}
+      <FriendActions status={status} />
     </Section>
   );
 }

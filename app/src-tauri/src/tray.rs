@@ -32,8 +32,10 @@ impl TrayLevel {
 }
 
 pub fn level(host: &HostStatus, friend: &FriendStatus) -> TrayLevel {
-    let host_incomplete =
-        host.enabled && (!host.has_password || host.servers.is_empty() || host.target_ip.is_none());
+    let host_incomplete = host.enabled
+        && (!host.has_password
+            || (host.servers.is_empty() && host.web_games.is_empty())
+            || host.target_ip.is_none());
     let friend_blocked = friend.hosts.iter().any(|h| {
         matches!(
             h.state,
@@ -159,6 +161,7 @@ mod tests {
             has_password,
             target_ip: Some("192.0.2.1".into()),
             target_ip_fixed: false,
+            web_games: vec![],
             servers: (0..servers)
                 .map(|i| ServerInfo {
                     id: format!("s{i}"),
@@ -174,6 +177,7 @@ mod tests {
                     id: format!("f{i}"),
                     name: "Max".into(),
                     online: true,
+                    web_supported: true,
                     path: None,
                 })
                 .collect(),
@@ -191,6 +195,7 @@ mod tests {
                     state,
                     loopback: "127.0.0.2".into(),
                     loopback_fallback: false,
+                    web_invites: vec![],
                     path: None,
                     servers: vec![],
                 })

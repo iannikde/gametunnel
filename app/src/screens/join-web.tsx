@@ -1,0 +1,88 @@
+import { Globe } from "lucide-react";
+
+import type { HostView } from "../requests/friend";
+import { useAppStore } from "../store/app-store";
+import { useConfirmStore } from "../store/confirm-store";
+import { useFriendStore } from "../store/friend-store";
+import { sameTarget, useHttpsStore } from "../store/https-store";
+import { useHostStore } from "../store/host-store";
+import { useUpdateStore } from "../store/update-store";
+import { Button } from "../ui/button";
+import { Icon } from "../ui/icon";
+import { Item, ItemGroup } from "../ui/item";
+import { Dialog, DialogActions } from "../ui/motion/dialog";
+import { OpenError, PlayButton } from "./browser-play";
+import { displayName } from "./format";
+
+export function InvitedGames({ host }: { host: HostView }) {
+  return (
+    <ItemGroup label="Browser-Spiele">
+      {host.web_invites.map((game) => {
+        const invite = { hostId: host.id, inviteId: game.id };
+        return (
+          <Item
+            key={game.id}
+            leading={<Icon icon={Globe} />}
+            title={game.name}
+            description="Browser-Spiel · HTTPS"
+            trailing={<PlayButton target={invite} label={`${game.name} im Browser öffnen`} />}
+          >
+            <OpenError target={invite} />
+          </Item>
+        );
+      })}
+    </ItemGroup>
+  );
+}
+
+/** Einladungen warten, bis laufende Eingaben oder Updates abgeschlossen sind. */
+export function WebInvitation() {
+  const status = useFriendStore((s) => s.status);
+  const invite = useFriendStore((s) => s.invitations[0]);
+  const acknowledge = useFriendStore((s) => s.acknowledge);
+  const adding = useFriendStore((s) => s.addOpen);
+  const settings = useAppStore((s) => s.settingsOpen);
+  const hostDialog = useHostStore((s) => s.dialog);
+  const confirming = useConfirmStore((s) => s.pending !== null);
+  const updating = useUpdateStore((s) => s.phase === "confirming" || s.phase === "installing");
+  const busy = useHttpsStore((s) => s.busy);
+  const opening = useHttpsStore((s) => s.opening);
+  const dismissError = useHttpsStore((s) => s.dismissError);
+
+  if (!invite || !status || adding || settings || hostDialog || updating || ((confirming || busy) && !sameTarget(opening, invite)))
+    return null;
+  const host = status.hosts.find((h) => h.id === invite.hostId);
+  const game = host?.web_invites.find((item) => item.id === invite.inviteId);
+  if (!host || !game) return null;
+
+  function decline() {
+    if (busy || !invite) return;
+    dismissError();
+    acknowledge(invite);
+  }
+
+  return (
+    <Dialog
+      key={game.id}
+      open
+      onOpenChange={(value) => !value && decline()}
+      title={`${displayName(host, status.hosts)} lädt dich ein`}
+      description="Öffne das Spiel nur, wenn du dieser Person vertraust. Unter „Mitspielen“ findest du die Einladung auch später."
+    >
+      <div className="flex items-center gap-3 rounded-md bg-surface-muted p-4">
+        <Icon icon={Globe} />
+        <div>
+          <p className="font-medium">{game.name}</p>
+          <p className="text-sm text-muted">Browser-Spiel · HTTPS</p>
+        </div>
+      </div>
+      <OpenError target={invite} />
+      <DialogActions>
+        <Button onClick={decline} disabled={busy}>
+          Ablehnen
+        </Button>
+        <PlayButton target={invite} label={`${game.name} im Browser öffnen`} primary />
+      </DialogActions>
+    </Dialog>
+  );
+}

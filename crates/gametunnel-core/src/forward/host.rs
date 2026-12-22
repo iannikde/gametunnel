@@ -8,7 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -17,6 +17,7 @@ use super::{
     send_udp, splice_tcp,
 };
 use crate::profile::PortSpec;
+use crate::web::{ID_LEN, WebGrant};
 use crate::wire::{DatagramHeader, FlowId, MAX_UDP_PAYLOAD, StreamKind, decode_datagram};
 
 /// Fehlercode, wenn ein Port nicht freigegeben ist.
@@ -27,6 +28,8 @@ const TARGET_UNREACHABLE: VarInt = VarInt::from_u32(3);
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HOST_UDP_FLOWS: usize = 256;
+const MAX_HOST_WEB_STREAMS: usize = 128;
+const MAX_PEER_WEB_STREAMS: usize = 32;
 
 type Grants = BTreeMap<PortSpec, CancellationToken>;
 
@@ -35,6 +38,7 @@ type Grants = BTreeMap<PortSpec, CancellationToken>;
 pub struct PortGrants {
     ports: Arc<Mutex<Arc<Grants>>>,
     udp_slots: Arc<Semaphore>,
+    web_slots: Arc<Semaphore>,
 }
 
 impl Default for PortGrants {
@@ -42,6 +46,7 @@ impl Default for PortGrants {
         Self {
             ports: Default::default(),
             udp_slots: Arc::new(Semaphore::new(MAX_HOST_UDP_FLOWS)),
+            web_slots: Arc::new(Semaphore::new(MAX_HOST_WEB_STREAMS)),
         }
     }
 }
@@ -76,17 +81,19 @@ impl PortGrants {
 
 /// Leitet die Daten eines Freundes an die Spielserver weiter.
 ///
-/// Weitergeleitet wird nur an `target_ip` und nur auf freigegebene Ports.
-/// Die Freigabe kann sich zur Laufzeit ändern.
+/// TCP und UDP gehen nur an `target_ip` und nur auf freigegebene Ports.
+/// Für HTTP gelten eigene, an genau diese Sitzung gebundene Einladungen.
 #[derive(Clone)]
 pub struct HostForwarder {
     inner: Arc<Inner>,
+    web: Option<watch::Receiver<Vec<WebGrant>>>,
 }
 
 struct Inner {
     target_ip: IpAddr,
     allowed: PortGrants,
     udp_idle: Duration,
+    web_slots: Semaphore,
 }
 
 impl HostForwarder {
@@ -100,8 +107,15 @@ impl HostForwarder {
                 target_ip,
                 allowed,
                 udp_idle,
+                web_slots: Semaphore::new(MAX_PEER_WEB_STREAMS),
             }),
+            web: None,
         }
+    }
+
+    pub(crate) fn with_web(mut self, web: watch::Receiver<Vec<WebGrant>>) -> Self {
+        self.web = Some(web);
+        self
     }
 
     /// Bedient eine Verbindung, bis sie endet. Gibt den Grund des Endes zurück.
@@ -154,9 +168,13 @@ impl HostForwarder {
     }
 
     async fn handle_stream(&self, mut send: SendStream, mut recv: RecvStream, grants: Arc<Grants>) {
-        let header = tokio::time::timeout(HEADER_TIMEOUT, read_tcp_header(&mut recv)).await;
+        let header = tokio::time::timeout(HEADER_TIMEOUT, read_stream_header(&mut recv)).await;
         let port = match header {
-            Ok(Ok(port)) => port,
+            Ok(Ok(StreamHeader::Tcp(port))) => port,
+            Ok(Ok(StreamHeader::Web(id))) => {
+                drop(grants);
+                return self.forward_web(&id, send, recv).await;
+            }
             Ok(Err(e)) => {
                 debug!("ungültiger Stream: {e}");
                 let _ = send.reset(PORT_NOT_ALLOWED);
@@ -182,6 +200,30 @@ impl HostForwarder {
                 let _ = recv.stop(PORT_NOT_ALLOWED);
             }
             _ = self.forward_tcp(port, &mut send, &mut recv) => {}
+        }
+    }
+
+    async fn forward_web(&self, id: &[u8; ID_LEN], mut send: SendStream, mut recv: RecvStream) {
+        let grant = self.web.as_ref().and_then(|web| {
+            web.borrow()
+                .iter()
+                .find(|g| g.invite.id.as_bytes() == id && !g.cancel.is_cancelled())
+                .map(|g| (g.target, g.cancel.child_token()))
+        });
+        let (Some((target, cancel)), Ok(_local), Ok(_global)) = (
+            grant,
+            self.inner.web_slots.try_acquire(),
+            self.inner.allowed.web_slots.try_acquire(),
+        ) else {
+            let _ = send.reset(PORT_NOT_ALLOWED);
+            let _ = recv.stop(PORT_NOT_ALLOWED);
+            return;
+        };
+        let _guard = cancel.clone().drop_guard();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {}
+            _ = crate::browser_proxy::serve_host(target, send, recv, cancel.clone()) => {}
         }
     }
 
@@ -390,25 +432,36 @@ fn unspecified_for(ip: IpAddr) -> SocketAddr {
     }
 }
 
-async fn read_tcp_header(recv: &mut RecvStream) -> std::io::Result<u16> {
+enum StreamHeader {
+    Tcp(u16),
+    Web([u8; ID_LEN]),
+}
+
+async fn read_stream_header(recv: &mut RecvStream) -> std::io::Result<StreamHeader> {
     let mut kind = [0u8; 1];
     recv.read_exact(&mut kind)
         .await
         .map_err(std::io::Error::other)?;
     match StreamKind::try_from(kind[0]) {
-        Ok(StreamKind::Tcp) => {}
-        Ok(other) => {
-            return Err(std::io::Error::other(format!(
-                "Stream-Art {other:?} hier nicht erlaubt"
-            )));
+        Ok(StreamKind::Tcp) => {
+            let mut port = [0u8; 2];
+            recv.read_exact(&mut port)
+                .await
+                .map_err(std::io::Error::other)?;
+            Ok(StreamHeader::Tcp(u16::from_be_bytes(port)))
         }
-        Err(e) => return Err(std::io::Error::other(e)),
+        Ok(StreamKind::Web) => {
+            let mut id = [0u8; ID_LEN];
+            recv.read_exact(&mut id)
+                .await
+                .map_err(std::io::Error::other)?;
+            Ok(StreamHeader::Web(id))
+        }
+        Ok(other) => Err(std::io::Error::other(format!(
+            "Stream-Art {other:?} hier nicht erlaubt"
+        ))),
+        Err(e) => Err(std::io::Error::other(e)),
     }
-    let mut port = [0u8; 2];
-    recv.read_exact(&mut port)
-        .await
-        .map_err(std::io::Error::other)?;
-    Ok(u16::from_be_bytes(port))
 }
 
 struct HostFlow {

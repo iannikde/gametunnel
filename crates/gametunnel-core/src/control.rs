@@ -8,6 +8,7 @@
 //! 2. Host → `Challenge` (nur mit Passwort), Freund → `Confirm`
 //! 3. Host → `Welcome` mit Server-Liste oder `Denied`
 //! 4. danach: Host → `Servers` bei jeder Änderung, `Ping`/`Pong` als Lebenszeichen
+//! 5. Nur nach ausdrücklichem Angebot im `Hello`: Host → `WebInvites`
 
 use iroh::endpoint::{RecvStream, SendStream};
 use serde::de::DeserializeOwned;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::profile::PortSpec;
+use crate::web::WebInvite;
 
 /// Version des Steuerprotokolls.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -31,6 +33,9 @@ pub enum FriendMessage {
         /// Selbst gewählter Anzeigename, standardmäßig „Spieler“.
         name: String,
         auth: HelloAuth,
+        /// Vor der Einführung von Browser-Spielen fehlte dieses Feld.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        web_supported: bool,
     },
     Confirm {
         mac: Vec<u8>,
@@ -66,6 +71,9 @@ pub enum HostMessage {
     },
     Servers {
         servers: Vec<ServerInfo>,
+    },
+    WebInvites {
+        invites: Vec<WebInvite>,
     },
     Pong,
     /// Der Host hat diesen Freund entfernt.
@@ -192,6 +200,7 @@ mod tests {
             version: PROTOCOL_VERSION,
             name: "Max".into(),
             auth: HelloAuth::Known,
+            web_supported: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(

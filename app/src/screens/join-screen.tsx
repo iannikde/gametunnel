@@ -7,18 +7,8 @@ import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { StatusDot } from "../ui/status-text";
 import { AddHostDialog } from "./add-host-dialog";
-import { sessionStatus } from "./format";
+import { displayName, sessionStatus } from "./format";
 import { HostCard } from "./host-card";
-
-function contactName(host: HostView) {
-  return host.name.length >= 8 && host.id.startsWith(host.name) ? "Neuer Kontakt" : host.name;
-}
-
-function displayName(host: HostView, hosts: HostView[]) {
-  const name = contactName(host);
-  const duplicate = hosts.some((other) => other.id !== host.id && contactName(other) === name);
-  return duplicate ? `${name} (…${host.id.slice(-4)})` : name;
-}
 
 function connectionLabel(host: HostView, name: string) {
   return host.state.kind === "online" ? `Mit ${name} verbunden` : `${name} · ${sessionStatus(host.state).label}`;

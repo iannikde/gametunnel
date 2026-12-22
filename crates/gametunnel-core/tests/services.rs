@@ -1,8 +1,8 @@
 //! Host- und Freundes-Dienst zusammen: Anmeldung mit Passwort, Allowlist,
 //! Server-Liste, Weiterleitung, Entfernen.
 //!
-//! Der Host darf keine Loopback-Ziele freigeben. Nur der Datentest braucht
-//! einen echten Spielserver und nutzt dafür die eigene private LAN-Adresse.
+//! Der Host darf Loopback nur für explizit eingeladene Browser-Spiele
+//! freigeben. Der TCP/UDP-Datentest nutzt die eigene private LAN-Adresse.
 
 mod common;
 
@@ -23,7 +23,8 @@ use gametunnel_core::friend::{FriendService, FriendStatus, HostView, SessionStat
 use gametunnel_core::host::{HostError, HostService, HostStatus};
 use gametunnel_core::net::lan_ip;
 use gametunnel_core::profile::{CUSTOM_PROFILE_ID, PortSpec};
-use gametunnel_core::wire::StreamKind;
+use gametunnel_core::web::{WebError, WebInvite};
+use gametunnel_core::wire::{StreamKind, tcp_stream_header};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
@@ -160,6 +161,189 @@ fn local(view: &HostView, port: u16) -> SocketAddr {
     format!("{}:{port}", view.loopback).parse().unwrap()
 }
 
+async fn web_friend(host: &Endpoint) -> (EndpointId, FriendService) {
+    let ep = friend_endpoint(SecretKey::generate(), host).await;
+    let id = ep.id();
+    let friend = FriendService::start_with_web(ep, temp_dir("web-friend")).unwrap();
+    friend.add_host(host.id(), Some("geheim")).unwrap();
+    wait_for(&mut friend.status(), "online", |s| {
+        s.hosts[0].state == SessionState::Online
+    })
+    .await;
+    (id, friend)
+}
+
+async fn next_invite(friend: &FriendService, previous: &str) -> WebInvite {
+    let status = wait_for(&mut friend.status(), "neue Einladung", |s| {
+        s.hosts[0].web_invites.iter().any(|i| i.id != previous)
+    })
+    .await;
+    assert_eq!(status.hosts[0].web_invites.len(), 1);
+    status.hosts[0].web_invites[0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_local_preview_works_without_hosting_and_stops_with_the_game() {
+    let host = HostService::start(host_endpoint().await, temp_dir("web-preview")).unwrap();
+    host.set_enabled(false).unwrap();
+    let add = || {
+        host.add_web_game("Spiel", "127.0.0.1:5173".parse().unwrap())
+            .unwrap();
+        host.snapshot().web_games[0].id.clone()
+    };
+    let id = add();
+    let preview = host.local_web_game(&id).unwrap().cancellation();
+    assert!(!preview.is_cancelled());
+    host.remove_web_game(&id).unwrap();
+    assert!(preview.is_cancelled());
+    let next = add();
+    assert!(host.local_web_game(&id).is_err());
+    let preview = host.local_web_game(&next).unwrap().cancellation();
+    assert!(!preview.is_cancelled());
+    host.shutdown();
+    assert!(preview.is_cancelled());
+    assert!(host.local_web_game(&next).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_only_host_invites_individually_and_revokes_per_game_or_session() {
+    let host_ep = host_endpoint().await;
+    let host_id = host_ep.id();
+    let dir = temp_dir("web-only");
+    let host = HostService::start(host_ep.clone(), dir.clone()).unwrap();
+    host.set_target_ip(Some(TEST_TARGET)).unwrap();
+    host.set_password("geheim").unwrap();
+    let target = "127.0.0.1:5173".parse().unwrap();
+    host.add_web_game("Kartenspiel", target).unwrap();
+    assert_eq!(
+        host.add_web_game("Doppelt", target),
+        Err(WebError::Duplicate)
+    );
+    host.set_enabled(true).unwrap();
+    let game_id = host.snapshot().web_games[0].id.clone();
+    let (a, alice) = web_friend(&host_ep).await;
+    let (b, bob) = web_friend(&host_ep).await;
+    assert!(host.snapshot().friends.iter().all(|f| f.web_supported));
+    assert!(alice.snapshot().hosts[0].servers.is_empty());
+    assert!(alice.snapshot().hosts[0].web_invites.is_empty());
+    host.invite_web_game(&a, &game_id).unwrap();
+    let first = next_invite(&alice, "").await;
+    assert_eq!(first.name, "Kartenspiel");
+    assert!(bob.snapshot().hosts[0].web_invites.is_empty());
+    assert!(bob.web_access(&host_id, &first.id).is_err());
+    let access = alice.web_access(&host_id, &first.id).unwrap();
+    assert!(!access.cancellation().is_cancelled());
+
+    host.invite_web_game(&b, &game_id).unwrap();
+    let other = next_invite(&bob, "").await;
+    assert_ne!(other.id, first.id);
+    let bob_access = bob.web_access(&host_id, &other.id).unwrap();
+    host.invite_web_game(&a, &game_id).unwrap();
+    let second = next_invite(&alice, &first.id).await;
+    assert!(access.cancellation().is_cancelled());
+    assert!(access.open().await.is_err());
+    assert!(alice.web_access(&host_id, &first.id).is_err());
+    let renewed = alice.web_access(&host_id, &second.id).unwrap();
+
+    host.remove_friend(&a).unwrap();
+    tokio::time::timeout(WAIT, renewed.cancellation().cancelled())
+        .await
+        .unwrap();
+    assert_eq!(host.invite_web_game(&a, &game_id), Err(WebError::Offline));
+    assert!(!bob_access.cancellation().is_cancelled());
+    host.remove_web_game(&game_id).unwrap();
+    wait_for(&mut bob.status(), "Spiel entfernt", |s| {
+        s.hosts[0].state == SessionState::Online && s.hosts[0].web_invites.is_empty()
+    })
+    .await;
+    assert!(bob_access.cancellation().is_cancelled());
+    assert_eq!(
+        host.invite_web_game(&b, &game_id),
+        Err(WebError::UnknownGame)
+    );
+
+    host.add_web_game("Nächste Runde", target).unwrap();
+    host.invite_web_game(&b, &host.snapshot().web_games[0].id)
+        .unwrap();
+    let last = next_invite(&bob, "").await;
+    let access = bob.web_access(&host_id, &last.id).unwrap();
+    host.set_enabled(false).unwrap();
+    tokio::time::timeout(WAIT, access.cancellation().cancelled())
+        .await
+        .unwrap();
+    host.shutdown();
+    let restarted = HostService::start(host_endpoint().await, dir).unwrap();
+    assert!(restarted.snapshot().web_games.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_invites_require_support_and_do_not_grant_raw_tcp() {
+    let s = hosting("geheim").await;
+    let host_id = s.host_ep.id();
+    let ep = friend_endpoint(SecretKey::generate(), &s.host_ep).await;
+    let key = derive_password_key(&host_id, "geheim").unwrap();
+    let (auth, spake) = FriendAuth::start(&key, &ep.id(), &host_id);
+    let conn = ep.connect(host_id, ALPN).await.unwrap();
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    send.write_all(&[StreamKind::Control as u8]).await.unwrap();
+    let hello = FriendMessage::Hello {
+        version: PROTOCOL_VERSION,
+        name: "Älterer Client".into(),
+        auth: HelloAuth::Password { spake },
+        web_supported: false,
+    };
+    write_message(&mut send, &hello).await.unwrap();
+    let HostMessage::Challenge { spake } = read_message(&mut recv).await.unwrap() else {
+        panic!("Rückfrage des Hosts fehlt");
+    };
+    let (mac, _) = auth.finish(&spake).unwrap();
+    write_message(&mut send, &FriendMessage::Confirm { mac })
+        .await
+        .unwrap();
+    let HostMessage::Welcome { servers, .. } = read_message(&mut recv).await.unwrap() else {
+        panic!("Willkommen fehlt");
+    };
+    assert_eq!(servers.len(), 1);
+    assert!(!s.host.snapshot().friends[0].web_supported);
+    s.host
+        .add_web_game("Spiel", "127.0.0.1:5173".parse().unwrap())
+        .unwrap();
+    let game_id = s.host.snapshot().web_games[0].id.clone();
+    assert_eq!(
+        s.host.invite_web_game(&ep.id(), &game_id),
+        Err(WebError::Unsupported)
+    );
+    let (a, alice) = web_friend(&s.host_ep).await;
+    s.host.invite_web_game(&a, &game_id).unwrap();
+    let invite = next_invite(&alice, "").await;
+    let status = alice.snapshot();
+    assert_eq!(status.hosts[0].servers.len(), 1);
+    assert_eq!(
+        status.hosts[0].servers[0].ports,
+        vec![PortSpec::udp(s.port)]
+    );
+
+    // Auch mit der Kennung eines anderen Freundes gibt es keinen Zugriff.
+    let mut web = vec![StreamKind::Web as u8];
+    web.extend_from_slice(invite.id.as_bytes());
+    for header in [web, tcp_stream_header(5173).to_vec()] {
+        let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+        tx.write_all(&header).await.unwrap();
+        let response = tokio::time::timeout(WAIT, rx.read_to_end(1024))
+            .await
+            .unwrap();
+        assert!(response.is_err(), "Stream wurde nicht zurückgesetzt");
+    }
+    // Der ältere Client erhält keine ihm unbekannte Steuernachricht.
+    write_message(&mut send, &FriendMessage::Ping)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_message::<HostMessage>(&mut recv).await.unwrap(),
+        HostMessage::Pong
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn password_login_lists_servers_and_forwards() {
     let password = "Gras-Tisch 42";
@@ -217,6 +401,7 @@ async fn password_login_lists_servers_and_forwards() {
     })
     .await;
     assert_eq!(hs.friends.len(), 1);
+    assert!(!hs.friends[0].web_supported);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -257,6 +442,7 @@ async fn password_rotation_during_login_rejects_the_pending_confirmation() {
         version: PROTOCOL_VERSION,
         name: "Testspieler".into(),
         auth: HelloAuth::Password { spake },
+        web_supported: false,
     };
     write_message(&mut send, &hello).await.unwrap();
     let HostMessage::Challenge { spake } = read_message(&mut recv).await.unwrap() else {

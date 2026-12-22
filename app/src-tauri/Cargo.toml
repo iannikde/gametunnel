@@ -10,6 +10,12 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 gametunnel-core = { path = "../../crates/gametunnel-core", features = ["ts"] }
+getrandom = "0.4.4"
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "zeroize"] }
+tempfile = "3.27"
+time = "0.3.55"
+x509-parser = { version = "0.18.1", default-features = false }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 iroh = { version = "1.7", default-features = false, features = ["metrics", "tls-ring-ml-kem"] }
 semver = "1"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -21,11 +27,14 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["time", "sync", "macros"] }
+tokio = { version = "1.54.2", features = ["time", "sync", "macros", "net", "io-util"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 ts-rs = "12"
 zeroize = "1.9.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tauri = { version = "2", features = ["tray-icon", "test"] }

@@ -17,6 +17,7 @@ pub struct AppState {
     quitting: AtomicBool,
     /// Nur das vom Updater geprüfte Manifest, nie URLs aus dem Webview.
     pub update: tokio::sync::Mutex<Option<serde_json::Value>>,
+    pub browsers: tokio::sync::Mutex<crate::web::Sessions>,
 }
 
 impl AppState {
@@ -26,6 +27,7 @@ impl AppState {
             pending_invite: Mutex::new(None),
             quitting: AtomicBool::new(false),
             update: tokio::sync::Mutex::new(None),
+            browsers: Default::default(),
         }
     }
 

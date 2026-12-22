@@ -18,6 +18,26 @@ export function selectedHost(hosts: HostView[], id: string | null) {
   return hosts.find((host) => host.id === id) ?? hosts.find((host) => host.state.kind === "online") ?? hosts[0];
 }
 
+export type Invitation = { hostId: string; inviteId: string };
+
+export function activeGame(status: FriendStatus | null, { hostId, inviteId }: Invitation) {
+  const host = status?.hosts.find((item) => item.id === hostId && item.state.kind === "online");
+  return host?.web_invites.find((game) => game.id === inviteId);
+}
+
+/** Unveränderte Statusmeldungen dürfen übergangene Einladungen nicht erneut zeigen. */
+export function pendingInvites(status: FriendStatus, previous: FriendStatus | null, pending: Invitation[]) {
+  const retained = pending.filter((entry) => activeGame(status, entry));
+  for (const host of status.hosts) {
+    if (host.state.kind !== "online") continue;
+    for (const game of host.web_invites) {
+      const entry = { hostId: host.id, inviteId: game.id };
+      if (!activeGame(previous, entry)) retained.push(entry);
+    }
+  }
+  return retained;
+}
+
 export function selectedServer(servers: ServerView[], id?: string) {
   const free = servers.filter((server) => !server.conflicts.length);
   return (
@@ -48,6 +68,8 @@ function preferredServer(host: HostView, games: SavedGame[]) {
 
 interface FriendState {
   status: FriendStatus | null;
+  invitations: Invitation[];
+  acknowledge: (invitation: Invitation) => void;
   hostId: string | null;
   serverIds: Record<string, string>;
   savedGames: SavedGame[];
@@ -100,11 +122,17 @@ export const useFriendStore = create<FriendState>()((set, get) => {
     );
     // Beim Start den ersten erreichbaren Freund wählen. Beim Eingeben und Kopieren nie umschalten.
     const keep = host && (known || state.hostId === host.id || host.state.kind === "online" || host.state.kind === "needs_password");
-    set({ status, serverIds, hostId: keep ? host.id : null, ...(known && { ...closed, crossplayKey: null }) });
+    const invitations = pendingInvites(status, state.status, state.invitations);
+    set({ status, invitations, serverIds, hostId: keep ? host.id : null, ...(known && { ...closed, crossplayKey: null }) });
   }
 
   return {
     status: null,
+    invitations: [],
+    acknowledge: ({ hostId, inviteId }) =>
+      set({
+        invitations: get().invitations.filter((entry) => entry.hostId !== hostId || entry.inviteId !== inviteId),
+      }),
     ...closed,
     hostId: null,
     serverIds: {},

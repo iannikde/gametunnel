@@ -32,6 +32,7 @@ use crate::host::{CLOSE_REMOVED, MAX_PORTS, MAX_SERVERS, clean_name, read_messag
 use crate::net::{choose_loopback, friend_loopback};
 use crate::paths::{PathSnapshot, current_path};
 use crate::profile::{PortSpec, Protocol};
+use crate::web::{WebAccess, WebError, WebInvite, valid_invites};
 use crate::wire::StreamKind;
 
 const MAX_LISTENERS: usize = 512;
@@ -80,6 +81,7 @@ pub struct HostView {
     pub loopback_fallback: bool,
     pub path: Option<PathSnapshot>,
     pub servers: Vec<ServerView>,
+    pub web_invites: Vec<WebInvite>,
 }
 
 /// Verbindungszustand zu einem Host.
@@ -127,6 +129,7 @@ pub struct FriendService {
 struct Inner {
     endpoint: Endpoint,
     dir: ConfigDir,
+    web_supported: bool,
     // Änderungen an Datei und laufenden Sitzungen gehören zusammen.
     edits: Mutex<()>,
     config: Mutex<FriendConfig>,
@@ -138,6 +141,7 @@ struct Inner {
 
 struct SessionHandle {
     cancel: CancellationToken,
+    web: Arc<Mutex<Vec<WebAccess>>>,
     password: mpsc::Sender<PasswordKey>,
     task: JoinHandle<()>,
 }
@@ -157,10 +161,21 @@ impl FriendService {
     /// Lädt die bekannten Hosts und verbindet sich mit allen.
     pub fn start(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, FriendError> {
         let config = dir.load_friend()?;
-        Ok(Self::from_config(endpoint, dir, config))
+        Ok(Self::from_config(endpoint, dir, config, false))
     }
 
-    pub(crate) fn from_config(endpoint: Endpoint, dir: ConfigDir, config: FriendConfig) -> Self {
+    /// Wie [`Self::start`], aber mit Empfang von Browser-Spiel-Einladungen.
+    pub fn start_with_web(endpoint: Endpoint, dir: ConfigDir) -> Result<Self, FriendError> {
+        let config = dir.load_friend()?;
+        Ok(Self::from_config(endpoint, dir, config, true))
+    }
+
+    pub(crate) fn from_config(
+        endpoint: Endpoint,
+        dir: ConfigDir,
+        config: FriendConfig,
+        web_supported: bool,
+    ) -> Self {
         let status = FriendStatus {
             name: config.name.clone(),
             hosts: Vec::new(),
@@ -170,6 +185,7 @@ impl FriendService {
             inner: Arc::new(Inner {
                 endpoint,
                 dir,
+                web_supported,
                 edits: Mutex::new(()),
                 config: Mutex::new(config),
                 listener_slots: Arc::new(Semaphore::new(MAX_LISTENERS)),
@@ -190,6 +206,13 @@ impl FriendService {
 
     pub fn snapshot(&self) -> FriendStatus {
         self.inner.status.borrow().clone()
+    }
+
+    /// Nur der einladende Host und die noch aktive Sitzung sind zulässig.
+    pub fn web_access(&self, host_id: &EndpointId, invite_id: &str) -> Result<WebAccess, WebError> {
+        let sessions = lock(&self.inner.sessions);
+        let handle = sessions.get(host_id).ok_or(WebError::Expired)?;
+        WebAccess::find(&lock(&handle.web), invite_id).ok_or(WebError::Expired)
     }
 
     pub fn set_name(&self, name: &str) -> Result<(), FriendError> {
@@ -278,15 +301,19 @@ impl FriendService {
             loopback_fallback: fallback,
             path: None,
             servers: Vec::new(),
+            web_invites: Vec::new(),
         };
         lock(&self.inner.views).insert(host.id, view);
         self.inner.publish();
         let cancel = CancellationToken::new();
+        let web = Arc::default();
         let (password_tx, password_rx) = mpsc::channel(1);
         let session = Session {
             inner: self.inner.clone(),
             host_id: host.id,
             ip,
+            cancel: cancel.clone(),
+            web: Arc::clone(&web),
         };
         let task = {
             let cancel = cancel.clone();
@@ -301,6 +328,7 @@ impl FriendService {
             host.id,
             SessionHandle {
                 cancel,
+                web,
                 password: password_tx,
                 task,
             },
@@ -351,6 +379,8 @@ struct Session {
     inner: Arc<Inner>,
     host_id: EndpointId,
     ip: Ipv4Addr,
+    cancel: CancellationToken,
+    web: Arc<Mutex<Vec<WebAccess>>>,
 }
 
 /// Wie ein Verbindungsversuch endete.
@@ -390,6 +420,11 @@ impl Session {
                 outcome = self.connect_once(&mut key, &tunnel, &conn_tx, &mut listeners) => outcome,
             };
             conn_tx.send_replace(None);
+            lock(&self.web).clear();
+            self.inner.update_view(&self.host_id, |v| {
+                v.path = None;
+                v.web_invites.clear();
+            });
             if matches!(
                 outcome,
                 Outcome::Disconnected | Outcome::Removed | Outcome::InvalidServers
@@ -404,7 +439,6 @@ impl Session {
                 listeners.apply(&[]).await;
                 self.inner.update_view(&self.host_id, |v| v.servers.clear());
             }
-            self.inner.update_view(&self.host_id, |v| v.path = None);
             let wait = match outcome {
                 Outcome::Disconnected => {
                     retry = RETRY_MIN;
@@ -505,6 +539,7 @@ impl Session {
                 self.host_id,
                 &name,
                 key.as_ref(),
+                self.inner.web_supported,
             ),
         )
         .await;
@@ -555,6 +590,8 @@ impl Session {
         tunnel: &FriendTunnel,
         listeners: &mut Listeners,
     ) -> Outcome {
+        let web_session = self.cancel.child_token();
+        let _guard = web_session.clone().drop_guard();
         let (msg_tx, mut msg_rx) = mpsc::channel::<HostMessage>(8);
         let reader = read_messages(recv, msg_tx);
         tokio::pin!(reader);
@@ -575,6 +612,13 @@ impl Session {
                             break Outcome::InvalidServers;
                         }
                         self.apply_servers(listeners, &servers).await;
+                    }
+                    Some(HostMessage::WebInvites { invites }) => {
+                        if !self.inner.web_supported || !valid_invites(&invites) {
+                            break Outcome::InvalidServers;
+                        }
+                        WebAccess::update(&mut lock(&self.web), &invites, conn, &web_session);
+                        self.inner.update_view(&self.host_id, |v| v.web_invites = invites);
                     }
                     Some(HostMessage::Removed) => break Outcome::Removed,
                     Some(HostMessage::Pong) => {}
@@ -647,6 +691,7 @@ async fn login(
     host_id: EndpointId,
     name: &str,
     password: Option<&PasswordKey>,
+    web_supported: bool,
 ) -> Result<(SendStream, RecvStream, String, Vec<ServerInfo>), LoginError> {
     let failed = |e: &dyn std::fmt::Display| LoginError::Failed(format!("Anmeldung gestört: {e}"));
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| failed(&e))?;
@@ -664,6 +709,7 @@ async fn login(
         version: PROTOCOL_VERSION,
         name: name.to_owned(),
         auth,
+        web_supported,
     };
     write_message(&mut send, &hello)
         .await

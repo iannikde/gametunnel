@@ -1,0 +1,193 @@
+import { Globe, Search, Send, Trash2, TriangleAlert, UserMinus } from "lucide-react";
+import type { FormEvent } from "react";
+
+import type { FriendView, HostStatus } from "../requests/host";
+import { useConfirm } from "../store/confirm-store";
+import { useHostStore } from "../store/host-store";
+import { Button } from "../ui/button";
+import { Field } from "../ui/field";
+import { Icon } from "../ui/icon";
+import { Input } from "../ui/input";
+import { Item, ItemGroup } from "../ui/item";
+import { Dialog, DialogActions } from "../ui/motion/dialog";
+import { Notice } from "../ui/notice";
+import { OpenError, PlayButton } from "./browser-play";
+import { displayName } from "./format";
+
+type WebGame = HostStatus["web_games"][number];
+
+export function WebGameForm() {
+  const address = useHostStore((s) => s.webAddress);
+  const setAddress = useHostStore((s) => s.setWebAddress);
+  const ports = useHostStore((s) => s.webPorts);
+  const searching = useHostStore((s) => s.findingWeb);
+  const detect = useHostStore((s) => s.detectWeb);
+  const share = useHostStore((s) => s.shareWeb);
+  const busy = useHostStore((s) => s.busy);
+  const error = useHostStore((s) => s.formError);
+  const setStep = useHostStore((s) => s.setAddStep);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void share(String(new FormData(event.currentTarget).get("name") ?? ""));
+  }
+
+  return (
+    <form className="flex flex-col gap-3" onSubmit={submit}>
+      <Field
+        label="Lokale Adresse oder Port"
+        error={error}
+        input={(wiring) => (
+          <div className="flex gap-2">
+            <Input
+              {...wiring}
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              required
+              placeholder="http://localhost:5173"
+              className="min-w-0"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Button disabled={busy || searching} onClick={() => void detect()} aria-label="Lokale Server suchen" className="px-3">
+              <Icon icon={Search} size={16} />
+              {searching ? "Suche…" : "Suchen"}
+            </Button>
+          </div>
+        )}
+      />
+      {ports && (
+        <div className="flex flex-wrap items-center gap-2" role="status">
+          <p className="w-full text-sm text-muted">
+            {ports.length ? "Adresse wählen" : "Nichts gefunden. Füge die Adresse aus dem Terminal ein."}
+          </p>
+          {ports.map((port) => (
+            <Button key={port} className="px-3 font-mono" onClick={() => setAddress(`http://localhost:${port}`)}>
+              localhost:{port}
+            </Button>
+          ))}
+        </div>
+      )}
+      <Field
+        label="Name (optional)"
+        input={(wiring) => <Input {...wiring} name="name" placeholder="Browser-Spiel" maxLength={32} autoComplete="off" />}
+      />
+      <Notice tone="warning" icon={TriangleAlert}>
+        Prüfe die Adresse. Eingeladene Freunde erhalten Zugriff auf den ganzen Server, bei Entwicklungsservern auch auf Quellcode. Lade nur
+        Personen ein, denen du vertraust.
+      </Notice>
+      <DialogActions>
+        <Button disabled={busy} onClick={() => setStep("pick")}>
+          Zurück
+        </Button>
+        <Button type="submit" variant="action" disabled={busy || searching || !address.trim()}>
+          Hinzufügen
+        </Button>
+      </DialogActions>
+    </form>
+  );
+}
+
+export function WebGameRow({ game }: { game: WebGame }) {
+  const stop = useHostStore((s) => s.stopWeb);
+  const confirm = useConfirm();
+  const target = { gameId: game.id };
+
+  async function askStop() {
+    const ok = await confirm({
+      title: `„${game.name}“ entfernen?`,
+      description: "Alle Einladungen verfallen. Der Server auf deinem PC läuft weiter.",
+      confirmLabel: "Entfernen",
+      tone: "danger",
+    });
+    if (ok) await stop(game.id);
+  }
+
+  return (
+    <Item
+      leading={<Icon icon={Globe} size={32} />}
+      title={game.name}
+      description={`Browser · localhost:${game.port}`}
+      trailing={
+        <>
+          <PlayButton target={target} label={`${game.name} im Browser öffnen`} />
+          <Button variant="ghost" size="icon" aria-label={`${game.name} entfernen`} onClick={() => void askStop()}>
+            <Icon icon={Trash2} />
+          </Button>
+        </>
+      }
+    >
+      <OpenError target={target} />
+    </Item>
+  );
+}
+
+function inviteHint(status: HostStatus, friend: FriendView) {
+  if (!status.web_games.length) return "Füge zum Einladen zuerst ein Browser-Spiel hinzu.";
+  if (!status.enabled) return "Starte das Hosten, um eine Einladung zu senden.";
+  if (!friend.online) return "Du kannst diese Person einladen, sobald sie wieder online ist.";
+  if (!friend.web_supported) return "Diese Person braucht die GameTunnel-App für Windows mit Unterstützung für Browser-Spiele.";
+  return null;
+}
+
+export function FriendActions({ status }: { status: HostStatus }) {
+  const open = useHostStore((s) => s.dialog === "friend");
+  const close = useHostStore((s) => s.closeDialog);
+  const id = useHostStore((s) => s.actionFriendId);
+  const busy = useHostStore((s) => s.busy);
+  const error = useHostStore((s) => s.formError);
+  const invite = useHostStore((s) => s.inviteWeb);
+  const remove = useHostStore((s) => s.removeFriend);
+  const confirm = useConfirm();
+  const friend = status.friends.find((item) => item.id === id);
+  if (!friend) return null;
+  const hint = inviteHint(status, friend);
+
+  async function askRemoveFriend(person: FriendView) {
+    const ok = await confirm({
+      title: `${person.name} entfernen?`,
+      description:
+        "Die Verbindung wird sofort getrennt. Wer das aktuelle Passwort kennt, kann erneut beitreten. Ändere es vorher, um das zu verhindern.",
+      confirmLabel: "Entfernen",
+      tone: "danger",
+    });
+    if (ok) await remove(person.id);
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(value) => !value && close()}
+      title={displayName(friend, status.friends)}
+      description={
+        hint ??
+        "Lade nur vertraute Freunde ein. Sie bekommen Zugriff auf den ganzen ausgewählten Server. Zum Mitspielen brauchen sie Windows."
+      }
+    >
+      {error && (
+        <Notice tone="danger" icon={TriangleAlert}>
+          {error}
+        </Notice>
+      )}
+      {status.web_games.length > 0 && (
+        <ItemGroup label="Zum Browser-Spiel einladen">
+          {status.web_games.map((game) => (
+            <Item
+              key={game.id}
+              title={game.name}
+              description={`localhost:${game.port}`}
+              trailing={
+                <Button disabled={busy || !!hint} aria-label={`Zu ${game.name} einladen`} onClick={() => void invite(game.id)}>
+                  <Icon icon={Send} size={16} /> Einladen
+                </Button>
+              }
+            />
+          ))}
+        </ItemGroup>
+      )}
+      <Button variant="ghost" disabled={busy} onClick={() => void askRemoveFriend(friend)}>
+        <Icon icon={UserMinus} size={16} /> Freund entfernen
+      </Button>
+    </Dialog>
+  );
+}

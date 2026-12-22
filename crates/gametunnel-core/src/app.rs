@@ -54,8 +54,21 @@ impl GameTunnel {
         Self::start_with(dir, false).await
     }
 
+    /// Die Desktop-App kann Einladungen anzeigen und Browser-Spiele öffnen.
+    pub async fn start_desktop(dir: ConfigDir) -> Result<Self, StartError> {
+        Self::start_configured(dir, false, true).await
+    }
+
     /// Wie [`Self::start`], mit `relay_only` nur über Relays (zum Messen).
     pub async fn start_with(dir: ConfigDir, relay_only: bool) -> Result<Self, StartError> {
+        Self::start_configured(dir, relay_only, false).await
+    }
+
+    async fn start_configured(
+        dir: ConfigDir,
+        relay_only: bool,
+        web_supported: bool,
+    ) -> Result<Self, StartError> {
         let lock = lock_instance(&dir)?;
         let secret_key = load_or_create_secret_key(&dir.key()).map_err(StartError::Key)?;
         let relay_settings = RelaySettings::load_or_create(&dir.relays())?;
@@ -67,7 +80,8 @@ impl GameTunnel {
         })
         .await
         .map_err(|e| StartError::Bind(e.to_string()))?;
-        let mut app = Self::with_endpoint(endpoint, dir, relay_settings)?;
+        let mut app =
+            Self::with_endpoint_and_web_support(endpoint, dir, relay_settings, web_supported)?;
         app._lock = Some(lock);
         Ok(app)
     }
@@ -78,11 +92,22 @@ impl GameTunnel {
         dir: ConfigDir,
         relay_settings: RelaySettings,
     ) -> Result<Self, StartError> {
+        Self::with_endpoint_and_web_support(endpoint, dir, relay_settings, false)
+    }
+
+    /// Nur Clients mit lokaler HTTPS-Unterstützung dürfen Einladungen anbieten.
+    pub fn with_endpoint_and_web_support(
+        endpoint: Endpoint,
+        dir: ConfigDir,
+        relay_settings: RelaySettings,
+        web_supported: bool,
+    ) -> Result<Self, StartError> {
         // Erst alle fehleranfälligen Lesevorgänge abschließen. Nach dem Start
         // der Host-Aufgaben darf kein Fehler einen unsichtbaren Host hinterlassen.
         let friend_config = dir.load_friend().map_err(FriendError::from)?;
         let host = HostService::start(endpoint.clone(), dir.clone())?;
-        let friend = FriendService::from_config(endpoint.clone(), dir.clone(), friend_config);
+        let friend =
+            FriendService::from_config(endpoint.clone(), dir.clone(), friend_config, web_supported);
         let relays_task = tokio::spawn(watch_relays(endpoint.clone(), dir.clone(), relay_settings));
         Ok(Self {
             endpoint,

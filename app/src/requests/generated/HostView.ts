@@ -2,6 +2,7 @@
 import type { PathSnapshot } from "./PathSnapshot";
 import type { ServerView } from "./ServerView";
 import type { SessionState } from "./SessionState";
+import type { WebInvite } from "./WebInvite";
 
 /**
  * Ein Host aus Sicht des Freundes.
@@ -14,4 +15,4 @@ loopback: string,
 /**
  * Das System kennt nur 127.0.0.1 (macOS ohne Alias).
  */
-loopback_fallback: boolean, path: PathSnapshot | null, servers: Array<ServerView>, };
+loopback_fallback: boolean, path: PathSnapshot | null, servers: Array<ServerView>, web_invites: Array<WebInvite>, };

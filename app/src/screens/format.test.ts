@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { formatPath, formatPorts, passwordReason, sessionStatus, shortId } from "./format";
+import { displayName, formatPath, formatPorts, passwordReason, sessionStatus, shortId } from "./format";
 
 describe("format", () => {
+  it("unterscheidet gleichnamige Mitspieler vor dem Einladen", () => {
+    const first = { id: "host1234", name: "Max" };
+    const other = { id: "host5678", name: "Max" };
+    expect(displayName(first, [first])).toBe("Max");
+    expect(displayName(first, [first, other])).toBe("Max (…1234)");
+    expect(displayName(other, [first, other])).toBe("Max (…5678)");
+  });
+
   it("schreibt Ports wie im Spiel", () => {
     expect(
       formatPorts([

@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Lokale Browser-Spiele lassen sich per HTTP hinzufügen und einzeln für verbundene Freunde freigeben. Ein Rechtsklick oder **…** öffnet die Auswahl. Die Einladung erscheint mit einem kurzen Systemton und öffnet das Spiel auf Wunsch im Browser.
+- Die Windows-App kann dafür lokales HTTPS einschließlich WebSockets einrichten. Das Zertifikat lässt sich in den Einstellungen wieder entfernen. Der Host kann sein Spiel auch allein per HTTPS ausprobieren.
 - Die Desktop-App hat eine feste Fenstergröße von 420 × 600. Listen und Dialoge lassen sich ohne sichtbare Scrollbalken weiter durchblättern.
 - Für Mitwirkende gibt es einen separaten [Controller-Test unter Windows](README.md#optionaler-controller-test-für-windows-11-x64). Er prüft lokal mit C-Dogs SDL, ob sich zwei Figuren unabhängig steuern lassen. Die normale App bleibt treiberfrei.
 

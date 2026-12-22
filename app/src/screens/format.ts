@@ -20,6 +20,18 @@ export function shortId(id: string): string {
   return id.length > 20 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id;
 }
 
+type Contact = { id: string; name: string };
+
+function contactName(host: Contact) {
+  return host.name.length >= 8 && host.id.startsWith(host.name) ? "Neuer Kontakt" : host.name;
+}
+
+export function displayName(host: Contact, hosts: Contact[]) {
+  const name = contactName(host);
+  const duplicate = hosts.some((other) => other.id !== host.id && contactName(other) === name);
+  return duplicate ? `${name} (…${host.id.slice(-4)})` : name;
+}
+
 export function serverStatus(status: ServerStatus): { tone: Tone; label: string } {
   switch (status) {
     case "online":

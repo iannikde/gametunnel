@@ -107,6 +107,35 @@ impl Drop for TestApp {
 }
 
 #[test]
+fn web_commands_require_a_local_game_and_an_invitation() {
+    let app = TestApp::start();
+    let peer = SecretKey::generate().public().to_string();
+    assert_eq!(
+        app.ok("web_https_status", json!({})),
+        if cfg!(windows) {
+            "missing"
+        } else {
+            "unsupported"
+        }
+    );
+    for (command, args) in [
+        (
+            "web_open",
+            json!({"hostId": peer, "inviteId": "https://example.com"}),
+        ),
+        (
+            "web_share",
+            json!({"name": "Spiel", "address": "http://192.168.1.2:5173/"}),
+        ),
+        ("web_stop", json!({"gameId": "unknown"})),
+        ("web_open_local", json!({"gameId": "unknown"})),
+        ("web_invite", json!({"friendId": peer, "gameId": "unknown"})),
+    ] {
+        assert_eq!(app.err(command, args)["kind"], "invalid");
+    }
+}
+
+#[test]
 fn factorio_needs_an_active_tunnel() {
     let app = TestApp::start();
     let available = app.ok("factorio_available", json!({}));

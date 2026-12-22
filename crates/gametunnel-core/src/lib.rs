@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod auth;
+pub mod browser_proxy;
 pub mod config;
 pub mod control;
 pub mod detect;
@@ -19,6 +20,7 @@ pub mod paths;
 pub mod profile;
 pub mod query;
 pub mod relays;
+pub mod web;
 pub mod wire;
 
 pub use endpoint::ALPN;

@@ -1932,7 +1932,9 @@ name = "gametunnel-app"
 version = "0.2.0"
 dependencies = [
  "gametunnel-core",
+ "getrandom 0.4.4",
  "iroh",
+ "rcgen",
  "semver",
  "serde",
  "serde_json",
@@ -1943,11 +1945,16 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "windows-sys 0.61.2",
+ "x509-parser",
  "zeroize",
 ]
 
@@ -1985,7 +1992,11 @@ dependencies = [
  "argon2",
  "bytes",
  "dirs",
+ "getrandom 0.4.4",
  "hmac",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "iroh",
  "n0-future",
  "proptest",
@@ -1996,6 +2007,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "toml",
  "tracing",
@@ -4756,6 +4768,7 @@ dependencies = [
  "time",
  "x509-parser",
  "yasna",
+ "zeroize",
 ]
 
 [[package]]

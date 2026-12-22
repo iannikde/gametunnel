@@ -2,9 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { onHostStatus } from "../requests/events";
 import * as host from "../requests/host";
+import * as web from "../requests/web";
 import { hostStep, useHostStore } from "./host-store";
 
 vi.mock("../requests/events", () => ({ onHostStatus: vi.fn() }));
+vi.mock("../requests/web", () => ({
+  detectWebGames: vi.fn(async () => [[5173], null]),
+  shareWebGame: vi.fn(async () => [null, null]),
+  inviteToWebGame: vi.fn(async () => [null, null]),
+}));
 
 vi.mock("../requests/host", () => ({
   addServer: vi.fn(async () => [null, null]),
@@ -25,6 +31,7 @@ const ready: host.HostStatus = {
     { id: "s1", profile_id: "minecraft", name: "Minecraft Java", hint: "", ports: [{ protocol: "tcp", port: 25565 }], status: "offline" },
   ],
   friends: [],
+  web_games: [],
 };
 
 describe("Einrichtung zum Hosten", () => {
@@ -66,6 +73,49 @@ describe("Einrichtung zum Hosten", () => {
 
   it("führt bei einer gesperrten alten Serveradresse direkt zu den Einstellungen", () => {
     expect(hostStep({ ...ready, servers: [], target_ip_fixed: true, target_ip: null })).toBe("network");
+  });
+
+  it("findet lokale Spiele nur auf Wunsch und verwirft verspätete Ergebnisse", async () => {
+    const store = useHostStore.getState();
+    store.openDialog("add-server", "web");
+    expect(web.detectWebGames).not.toHaveBeenCalled();
+    const pending = store.detectWeb();
+    store.closeDialog();
+    expect(await pending).toBe(false);
+    expect(useHostStore.getState().webPorts).toBeNull();
+    store.openDialog("add-server", "web");
+    expect(await store.detectWeb()).toBe(true);
+    expect(useHostStore.getState().webPorts).toEqual([5173]);
+    expect(web.shareWebGame).not.toHaveBeenCalled();
+    store.setWebAddress(" http://localhost:5173/ ");
+    expect(await store.shareWeb(" ")).toBe(true);
+    expect(web.shareWebGame).toHaveBeenCalledExactlyOnceWith("Browser-Spiel", "http://localhost:5173/");
+    expect(web.inviteToWebGame).not.toHaveBeenCalled();
+  });
+
+  it("hostet auch nur ein Browser-Spiel und lädt ausschließlich den ausgewählten, kompatiblen Freund ein", async () => {
+    vi.useFakeTimers();
+    const game = { id: "spiel", name: "Rennen", port: 5173 };
+    const friend = { id: "a", name: "Max", path: null, online: true, web_supported: true };
+    const friends = [friend, { ...friend, id: "b", online: false }, { ...friend, id: "c", web_supported: false }];
+    const status = { ...ready, servers: [], web_games: [game], friends };
+    expect(hostStep({ ...status, has_password: false })).toBe("password");
+    useHostStore.setState({ status });
+    const store = useHostStore.getState();
+    expect(await store.setEnabled(true)).toBe(true);
+    store.openFriend("a");
+    expect(await store.inviteWeb(game.id)).toBe(false);
+    useHostStore.setState({ status: { ...status, enabled: true } });
+    for (const id of ["b", "c"]) {
+      store.openFriend(id);
+      expect(await store.inviteWeb(game.id)).toBe(false);
+    }
+    store.openFriend("a");
+    expect(await store.inviteWeb(game.id)).toBe(true);
+    expect(web.inviteToWebGame).toHaveBeenCalledExactlyOnceWith("a", "spiel");
+    expect(useHostStore.getState()).toMatchObject({ dialog: null, invitedFriendId: "a" });
+    vi.runAllTimers();
+    expect(useHostStore.getState().invitedFriendId).toBeNull();
   });
 
   it("erlaubt die Einladung schon vor dem Start des Spielservers", async () => {

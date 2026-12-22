@@ -2,6 +2,7 @@
 //!
 //! - Jeder bidirektionale Stream beginnt mit einem Art-Byte ([`StreamKind`]).
 //!   Ein TCP-Stream trägt danach den Ziel-Port (u16, Big Endian).
+//!   Ein Browser-Spiel trägt stattdessen die Einladungskennung (32 Hex-Zeichen).
 //! - Jedes UDP-Datagramm trägt einen Kopf aus Ziel-Port (u16) und
 //!   Spieler-Kennung ([`FlowId`], u32), danach die Nutzdaten.
 //! - Zu große UDP-Pakete gehen über einen unidirektionalen Stream mit
@@ -26,6 +27,8 @@ pub enum StreamKind {
     Tcp = 1,
     /// Ein UDP-Paket, das nicht in ein Datagramm passt.
     UdpOversize = 2,
+    /// HTTP für ein eingeladenes Browser-Spiel.
+    Web = 3,
 }
 
 impl TryFrom<u8> for StreamKind {
@@ -36,6 +39,7 @@ impl TryFrom<u8> for StreamKind {
             0 => Ok(Self::Control),
             1 => Ok(Self::Tcp),
             2 => Ok(Self::UdpOversize),
+            3 => Ok(Self::Web),
             other => Err(WireError::UnknownStreamKind(other)),
         }
     }
@@ -123,6 +127,7 @@ mod tests {
             StreamKind::Control,
             StreamKind::Tcp,
             StreamKind::UdpOversize,
+            StreamKind::Web,
         ] {
             assert_eq!(StreamKind::try_from(kind as u8), Ok(kind));
         }

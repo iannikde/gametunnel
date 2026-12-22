@@ -51,6 +51,22 @@ Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich a
 
 Bei **Valheim mit Crossplay** nutzt ihr den Beitrittscode aus Valheim. Für **Factorio** bietet GameTunnel bei erkannter Standardinstallation unter Windows auch **Factorio starten und beitreten** an.
 
+## Browser-Spiel teilen (in Entwicklung)
+
+Beide Seiten brauchen eine App mit dieser Funktion. Zum Öffnen per HTTPS wird derzeit Windows benötigt. Ältere Clients können weiterhin an normalen Spielservern teilnehmen.
+
+1. Starte dein Spiel wie gewohnt, etwa mit `npm run dev`. Lass den Server laufen.
+2. Wähle **Hosten → Browser-Spiel hinzufügen**. Hast du schon Spiele eingerichtet, nimm **Hinzufügen → Browser-Spiel**. Klicke auf **Suchen** und wähle die angezeigte Adresse oder füge die lokale HTTP-Adresse aus deinem Terminal ein. Prüfe, dass es wirklich dein Spiel ist.
+3. Zum Ausprobieren auf demselben PC reicht das Öffnen-Symbol beim Spiel. Für Freunde starte das Hosten. Neue Freunde verbinden sich einmal per Verbindungslink und Passwort mit dir.
+4. Klicke bei einem verbundenen Freund auf **…** oder mit der rechten Maustaste auf die Zeile. Wähle beim gewünschten Spiel **Einladen**.
+5. Dein Freund bekommt in GameTunnel eine Einladung mit einem kurzen Systemton. **Im Browser öffnen** startet das Spiel im Standardbrowser. Solange die Einladung gültig ist, geht das auch später unter **Mitspielen**.
+
+Beim ersten Öffnen fragt GameTunnel, ob es ein eigenes lokales HTTPS-Zertifikat im Windows-Benutzerkonto einrichten darf. Gib deine Zustimmung nur bei deinem eigenen Einrichtungsvorgang. Bei einer Zertifikatswarnung im Browser brich ab. Unter **Einstellungen → Lokales HTTPS → Entfernen** kannst du das Zertifikat wieder löschen. Das beendet die lokalen HTTPS-Verbindungen. Du brauchst weder eine eigene Domain noch eine Änderung am Router.
+
+**Lade nur Personen ein, denen du vertraust.** Du teilst den ganzen ausgewählten Webserver mit ihnen. Bei einem Entwicklungsserver kann das auch Quellcode, Dateien und Schnittstellen umfassen. Entferne das Spiel in GameTunnel, bevor du den Port für etwas anderes nutzt. Das Entfernen trennt laufende Verbindungen. Beim Beenden der App verfallen alle Browser-Freigaben.
+
+Am besten funktionieren Spiele mit einer HTML-Startseite unter `/`, relativen URLs und WebSockets am selben Port. Feste Verweise auf `http://localhost:…` zeigen beim Freund auf dessen PC. Nutze dafür relative Pfade und für WebSockets den Host der aktuellen Seite mit `wss:`. Das Spiel selbst muss den Mehrspielermodus bereitstellen.
+
 ## Häufige Fragen
 
 **Müssen alle dieselbe GameTunnel-Version haben?** Innerhalb derselben Hauptversion könnt ihr zusammen spielen. 0.1.0 und 0.2.0 funktionieren in beiden Rollen. Für die Sicherheitskorrekturen empfehlen wir allen die aktuelle Version. Die Spielversionen selbst müssen zueinander passen.
@@ -65,7 +81,7 @@ Bei **Valheim mit Crossplay** nutzt ihr den Beitrittscode aus Valheim. Für **Fa
 
 **Es ist langsam.** Läuft die Verbindung über ein Relay (siehe „Verbindungsdetails“), ist der Durchsatz begrenzt. Fürs Spielen reicht das meist, der erste Download eines großen Spielstands dauert länger. Oft wechselt die Verbindung nach kurzer Zeit auf direkt, ohne dass das Spiel abbricht.
 
-**Meine Server laufen auf einem anderen PC im Heimnetz.** In den Einstellungen (Zahnrad) die LAN-Adresse dieses PCs eintragen. Ohne nutzbare Zieladresse pausiert das Hosten. Loopback-Adressen wie `127.0.0.1` sind beim Host gesperrt. Die lokale Adresse zum Einfügen ins Spiel beim Freund bleibt unverändert.
+**Meine Server laufen auf einem anderen PC im Heimnetz.** In den Einstellungen (Zahnrad) die LAN-Adresse dieses PCs eintragen. Ohne nutzbare Zieladresse pausiert das Hosten. Loopback-Adressen wie `127.0.0.1` sind für normale TCP- und UDP-Server beim Host gesperrt. Die lokale Adresse zum Einfügen ins Spiel beim Freund bleibt unverändert. Browser-Spiele laufen immer auf dem Host-PC selbst.
 
 **Geht Minecraft Bedrock oder eine Konsole?** Nein, noch nicht.
 

@@ -1,5 +1,5 @@
 // Server hinzufügen: Spiel aus der Liste oder eigene Ports.
-import { ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronRight, Globe, TriangleAlert } from "lucide-react";
 import type { FormEvent } from "react";
 
 import type { NewServer } from "../requests/host";
@@ -14,6 +14,7 @@ import { ItemGroup, PressableItem } from "../ui/item";
 import { Dialog, DialogActions } from "../ui/motion/dialog";
 import { Notice } from "../ui/notice";
 import { StatusText } from "../ui/status-text";
+import { WebGameForm } from "./host-web";
 
 const CUSTOM = "custom";
 
@@ -37,6 +38,19 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
 
   const onOpenChange = (next: boolean) => !next && closeDialog();
   const taken = new Set(servers?.map((server) => server.profile_id));
+
+  if (step === "web") {
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title="Browser-Spiel hinzufügen"
+        description="Starte das Spiel auf diesem PC, zum Beispiel mit npm run dev. Halte den Server beim Spielen geöffnet."
+      >
+        <WebGameForm />
+      </Dialog>
+    );
+  }
 
   if (step === "custom") {
     return (
@@ -78,6 +92,14 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
         </Notice>
       )}
       <ItemGroup label="Spiele">
+        <PressableItem
+          title="Browser-Spiel"
+          leading={<Icon icon={Globe} size={32} />}
+          description="Lokal starten, per HTTPS spielen"
+          disabled={busy}
+          onPress={() => setAddStep("web")}
+          trailing={<Icon icon={ChevronRight} className="text-muted" />}
+        />
         {profiles.map((profile) => {
           const added = taken.has(profile.id);
           return (

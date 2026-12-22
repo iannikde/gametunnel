@@ -118,6 +118,7 @@ mod tests {
                 state: SessionState::Online,
                 loopback: "127.0.0.2".into(),
                 loopback_fallback: false,
+                web_invites: vec![],
                 path: None,
                 servers: vec![ServerView {
                     id: "game".into(),

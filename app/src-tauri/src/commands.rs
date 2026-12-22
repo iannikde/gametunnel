@@ -107,7 +107,7 @@ fn join_error(e: tauri::Error) -> CommandError {
     CommandError::failed(format!("Interner Fehler: {e}"))
 }
 
-fn endpoint_id(text: &str) -> CmdResult<EndpointId> {
+pub(crate) fn endpoint_id(text: &str) -> CmdResult<EndpointId> {
     EndpointId::from_str(text.trim()).map_err(|_| CommandError::invalid("Unbekannte ID"))
 }
 

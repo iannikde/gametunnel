@@ -50,6 +50,7 @@ describe("friend-store", () => {
       name: "Max",
       loopback: "127.0.0.2",
       loopback_fallback: false,
+      web_invites: [],
       state: { kind: "online" },
       servers: [first, last],
       path: null,

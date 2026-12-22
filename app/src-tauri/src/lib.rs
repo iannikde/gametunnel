@@ -10,6 +10,8 @@ mod factorio;
 mod state;
 mod tray;
 mod updates;
+mod web;
+mod web_identity;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,15 +101,29 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         commands::friend_remove_host,
         commands::take_invite,
         commands::open_config_dir,
+        web::web_detect,
+        web::web_share,
+        web::web_stop,
+        web::web_invite,
+        web::web_https_status,
+        web::web_https_install,
+        web::web_https_remove,
+        web::web_open,
+        web::web_open_local,
     ]
 }
 
 fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     updates::setup(app)?;
     let started = match config_dir() {
-        Ok(dir) => {
-            tauri::async_runtime::block_on(GameTunnel::start(dir)).map_err(|e| e.to_string())
-        }
+        Ok(dir) => tauri::async_runtime::block_on(async {
+            if cfg!(windows) {
+                GameTunnel::start_desktop(dir).await
+            } else {
+                GameTunnel::start(dir).await
+            }
+        })
+        .map_err(|e| e.to_string()),
         Err(e) => Err(e.to_string()),
     };
     if let Err(reason) = &started {
@@ -166,12 +182,16 @@ fn forward_status(app: &AppHandle, tunnel: Arc<GameTunnel>) {
     let mut friend_rx = tunnel.friend.status();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut notifications = web::Notifications::default();
         loop {
             let host = host_rx.borrow_and_update().clone();
             let friend = friend_rx.borrow_and_update().clone();
             tray::update(&app, &host, &friend);
             let _ = app.emit(events::HOST_STATUS, &host);
             let _ = app.emit(events::FRIEND_STATUS, &friend);
+            if notifications.received(&friend) {
+                web::notify(&app);
+            }
             tokio::select! {
                 changed = host_rx.changed() => if changed.is_err() { break },
                 changed = friend_rx.changed() => if changed.is_err() { break },

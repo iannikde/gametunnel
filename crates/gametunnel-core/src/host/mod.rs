@@ -29,6 +29,7 @@ use crate::net::{lan_ip, tcp_port_open};
 use crate::paths::{PathSnapshot, current_path, watch_path_switches};
 use crate::profile::{CUSTOM_PROFILE_ID, PortSpec, Protocol, find_builtin};
 use crate::query::{query_port, satisfactory_responds};
+use crate::web::{HostedGame, MAX_WEB_GAMES, WebError, WebGame, WebGrant, WebLocalAccess};
 use crate::wire::StreamKind;
 use limiter::{Attempt, AttemptLimiter};
 
@@ -92,6 +93,7 @@ pub struct HostStatus {
     /// Die Adresse ist fest eingestellt, sonst die LAN-Adresse dieses PCs.
     pub target_ip_fixed: bool,
     pub servers: Vec<ServerInfo>,
+    pub web_games: Vec<WebGame>,
     pub friends: Vec<FriendView>,
 }
 
@@ -102,6 +104,7 @@ pub struct FriendView {
     pub id: String,
     pub name: String,
     pub online: bool,
+    pub web_supported: bool,
     pub path: Option<PathSnapshot>,
 }
 
@@ -129,6 +132,7 @@ struct Access {
     config: HostConfig,
     allowlist: Allowlist,
     sessions: HashMap<EndpointId, Session>,
+    web_games: Vec<HostedGame>,
     target: Option<IpAddr>,
     revision: u64,
 }
@@ -157,11 +161,28 @@ impl Access {
 struct Session {
     name: String,
     conn: Connection,
+    web_supported: bool,
+    grants: watch::Sender<Vec<WebGrant>>,
     removed: CancellationToken,
     path: Option<PathSnapshot>,
 }
 
 impl Session {
+    /// Für dieses Spiel hat ein Freund höchstens eine aktive Einladung.
+    fn replace_grant(&self, game_id: &str, grant: Option<WebGrant>) {
+        self.grants.send_if_modified(|grants| {
+            let old = grants.iter().position(|g| g.game_id == game_id);
+            if let Some(index) = old {
+                grants.remove(index).cancel.cancel();
+            }
+            if let Some(grant) = grant {
+                grants.push(grant);
+                return true;
+            }
+            old.is_some()
+        });
+    }
+
     fn close(self, code: VarInt, reason: &[u8]) {
         self.removed.cancel();
         self.conn.close(code, reason);
@@ -218,6 +239,7 @@ impl HostService {
             target_ip: None,
             target_ip_fixed: config.target_ip.is_some(),
             servers: Vec::new(),
+            web_games: Vec::new(),
             friends: Vec::new(),
         };
         let inner = Arc::new(Inner {
@@ -228,6 +250,7 @@ impl HostService {
                 config,
                 allowlist,
                 sessions: HashMap::new(),
+                web_games: Vec::new(),
                 revision: 0,
             }),
             limiter: Mutex::new(AttemptLimiter::default()),
@@ -349,6 +372,68 @@ impl HostService {
         })
     }
 
+    /// Merkt sich das Spiel nur lokal. Noch hat kein Freund Zugriff.
+    pub fn add_web_game(&self, name: &str, target: SocketAddr) -> Result<(), WebError> {
+        let game = HostedGame::new(name, target)?;
+        let mut access = lock(&self.inner.access);
+        if self.inner.shutdown.is_cancelled() {
+            return Err(WebError::UnknownGame);
+        }
+        if access.web_games.iter().any(|g| g.target == target) {
+            return Err(WebError::Duplicate);
+        }
+        if access.web_games.len() >= MAX_WEB_GAMES {
+            return Err(WebError::TooManyGames);
+        }
+        access.web_games.push(game);
+        self.inner.refresh_status(&access);
+        Ok(())
+    }
+
+    /// Für die lokale Vorschau muss Hosten nicht eingeschaltet sein.
+    pub fn local_web_game(&self, id: &str) -> Result<WebLocalAccess, WebError> {
+        lock(&self.inner.access)
+            .web_games
+            .iter()
+            .find(|g| g.info.id == id)
+            .map(HostedGame::local_access)
+            .ok_or(WebError::UnknownGame)
+    }
+
+    /// Beendet laufende Übertragungen und entfernt alle Einladungen zum Spiel.
+    pub fn remove_web_game(&self, id: &str) -> Result<(), WebError> {
+        let mut access = lock(&self.inner.access);
+        let Some(index) = access.web_games.iter().position(|g| g.info.id == id) else {
+            return Err(WebError::UnknownGame);
+        };
+        access.web_games.remove(index);
+        for session in access.sessions.values() {
+            session.replace_grant(id, None);
+        }
+        self.inner.refresh_status(&access);
+        Ok(())
+    }
+
+    /// Ersetzt nur die Einladung dieses Freundes zu diesem Spiel.
+    pub fn invite_web_game(&self, friend_id: &EndpointId, game_id: &str) -> Result<(), WebError> {
+        let access = lock(&self.inner.access);
+        let game = access
+            .web_games
+            .iter()
+            .find(|g| g.info.id == game_id)
+            .ok_or(WebError::UnknownGame)?;
+        let session = access
+            .sessions
+            .get(friend_id)
+            .filter(|s| !s.removed.is_cancelled() && s.conn.close_reason().is_none())
+            .ok_or(WebError::Offline)?;
+        if !session.web_supported {
+            return Err(WebError::Unsupported);
+        }
+        session.replace_grant(game_id, Some(game.grant(&session.removed)?));
+        Ok(())
+    }
+
     /// Entfernt einen Freund aus der Allowlist und trennt ihn.
     pub fn remove_friend(&self, id: &EndpointId) -> Result<(), HostError> {
         let mut access = lock(&self.inner.access);
@@ -369,8 +454,11 @@ impl HostService {
     /// Beendet Annahme und Statusprüfung und trennt alle Freunde.
     pub fn shutdown(&self) {
         self.inner.shutdown.cancel();
-        lock(&self.inner.access).disconnect_all();
+        let mut access = lock(&self.inner.access);
+        access.disconnect_all();
+        access.web_games.clear();
         self.inner.allowed_ports.replace(BTreeSet::new());
+        self.inner.refresh_status(&access);
     }
 }
 
@@ -473,6 +561,7 @@ impl Inner {
                     id: f.id.to_string(),
                     name: session.map_or_else(|| f.name.clone(), |s| s.name.clone()),
                     online: session.is_some(),
+                    web_supported: session.is_some_and(|s| s.web_supported),
                     path: session.and_then(|s| s.path.clone()),
                 }
             })
@@ -487,6 +576,7 @@ impl Inner {
             target_ip: access.target.map(|ip| ip.to_string()),
             target_ip_fixed: config.target_ip.is_some(),
             servers: self.servers.borrow().clone(),
+            web_games: access.web_games.iter().map(|g| g.info.clone()).collect(),
             friends,
         };
         self.status.send_if_modified(|current| {
@@ -623,6 +713,7 @@ async fn accept_loop(inner: Arc<Inner>) {
 /// Der Nachweis bezieht sich nur auf den beim Start gelesenen Stand.
 struct Login {
     name: String,
+    web_supported: bool,
     confirm: Option<Vec<u8>>,
     revision: u64,
 }
@@ -634,6 +725,7 @@ impl Inner {
         &self,
         conn: &Connection,
         login: Login,
+        grants: watch::Sender<Vec<WebGrant>>,
     ) -> Result<(HostMessage, IpAddr, CancellationToken), DenyReason> {
         let id = conn.remote_id();
         let mut access = lock(&self.access);
@@ -654,6 +746,8 @@ impl Inner {
         let session = Session {
             name: login.name,
             conn: conn.clone(),
+            web_supported: login.web_supported,
+            grants,
             removed: removed.clone(),
             path: current_path(conn),
         };
@@ -685,26 +779,28 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemap
     };
     // Vor der Momentaufnahme abonnieren, damit uns kein Wechsel entgeht.
     let servers = inner.servers.subscribe();
-    let (welcome, target, removed) = match result.and_then(|login| inner.register(&conn, login)) {
-        Ok(session) => session,
-        Err(reason) => {
-            info!(
-                "[{}] abgewiesen: {}",
-                friend_id.fmt_short(),
-                reason.message()
-            );
-            let _ = tokio::time::timeout(
-                Duration::from_secs(2),
-                write_message(&mut send, &HostMessage::Denied { reason }),
-            )
-            .await;
-            let _ = send.finish();
-            // Der Freund schließt, sobald er die Abweisung gelesen hat.
-            let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
-            conn.close(CLOSE_DENIED, b"denied");
-            return;
-        }
-    };
+    let (grants, web) = watch::channel(Vec::new());
+    let (welcome, target, removed) =
+        match result.and_then(|login| inner.register(&conn, login, grants)) {
+            Ok(session) => session,
+            Err(reason) => {
+                info!(
+                    "[{}] abgewiesen: {}",
+                    friend_id.fmt_short(),
+                    reason.message()
+                );
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    write_message(&mut send, &HostMessage::Denied { reason }),
+                )
+                .await;
+                let _ = send.finish();
+                // Der Freund schließt, sobald er die Abweisung gelesen hat.
+                let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
+                conn.close(CLOSE_DENIED, b"denied");
+                return;
+            }
+        };
 
     let welcomed = tokio::select! {
         biased;
@@ -714,7 +810,8 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemap
     if welcomed {
         drop(slot);
         info!("[{}] verbunden", friend_id.fmt_short());
-        let forwarder = HostForwarder::new(target, inner.allowed_ports.clone());
+        let forwarder =
+            HostForwarder::new(target, inner.allowed_ports.clone()).with_web(web.clone());
         let paths = watch_path_switches(conn.clone(), |_| {
             let mut access = lock(&inner.access);
             if let Some(s) = access.sessions.get_mut(&friend_id) {
@@ -726,12 +823,13 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemap
             biased;
             _ = removed.cancelled() => {}
             _ = forwarder.serve_until(conn.clone(), removed.clone()) => {}
-            _ = control_loop(servers, send, recv) => {}
+            _ = control_loop(servers, web, send, recv) => {}
             _ = paths => {}
         }
     }
     // Bei explizitem Entzug bestimmt Session::close den Schließcode.
     if !removed.is_cancelled() {
+        removed.cancel();
         conn.close(CLOSE_REPLACED, b"session ended");
     }
     let mut access = lock(&inner.access);
@@ -767,6 +865,7 @@ async fn authenticate(
         version,
         name,
         auth,
+        web_supported,
     } = hello
     else {
         return Err(DenyReason::VersionMismatch);
@@ -783,6 +882,7 @@ async fn authenticate(
         if access.allowlist.contains(&friend_id) {
             return Ok(Login {
                 name,
+                web_supported,
                 confirm: None,
                 revision: access.revision,
             });
@@ -813,6 +913,7 @@ async fn authenticate(
             attempt.succeed();
             Ok(Login {
                 name,
+                web_supported,
                 confirm: Some(confirm),
                 revision,
             })
@@ -825,6 +926,7 @@ async fn authenticate(
 /// select Vorrang vor allen Lese- und Schreibvorgängen.
 async fn control_loop(
     mut servers: watch::Receiver<Vec<ServerInfo>>,
+    mut web: watch::Receiver<Vec<WebGrant>>,
     mut send: SendStream,
     recv: RecvStream,
 ) {
@@ -833,6 +935,13 @@ async fn control_loop(
     tokio::pin!(reader);
     loop {
         tokio::select! {
+            changed = web.changed() => {
+                if changed.is_err() { break; }
+                let invites = web.borrow_and_update().iter().map(|g| g.invite.clone()).collect();
+                if write_message(&mut send, &HostMessage::WebInvites { invites }).await.is_err() {
+                    break;
+                }
+            }
             changed = servers.changed() => {
                 if changed.is_err() { break; }
                 let list = servers.borrow_and_update().clone();
@@ -879,11 +988,13 @@ mod tests {
             },
             allowlist: Allowlist::default(),
             sessions: HashMap::new(),
+            web_games: Vec::new(),
             target: None,
             revision: 1,
         };
         let prior = Login {
             name: "Alex".into(),
+            web_supported: false,
             confirm: None,
             revision: 0,
         };

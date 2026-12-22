@@ -1,4 +1,4 @@
-import { Children, Fragment, type ReactNode } from "react";
+import { Children, Fragment, type MouseEventHandler, type ReactNode } from "react";
 
 import { cx } from "./cx";
 
@@ -44,9 +44,9 @@ function ItemRow({ leading, title, description, trailing }: Omit<ItemProps, "chi
   );
 }
 
-export function Item({ children, ...row }: ItemProps) {
+export function Item({ children, onContextMenu, ...row }: ItemProps & { onContextMenu?: MouseEventHandler<HTMLDivElement> }) {
   return (
-    <div role="listitem" className="flex flex-col gap-2 px-4 py-2.5">
+    <div role="listitem" className="flex flex-col gap-2 px-4 py-2.5" onContextMenu={onContextMenu}>
       <ItemRow {...row} />
       {children}
     </div>
@@ -67,7 +67,7 @@ export function PressableItem({ onPress, disabled, ...row }: PressableItemProps)
         type="button"
         onClick={onPress}
         disabled={disabled}
-        className={cx("flex-1 rounded-md px-4 py-2.5 text-left transition-colors hover:bg-surface-muted", disabled && "opacity-50")}
+        className={cx("min-w-0 flex-1 rounded-md px-4 py-2.5 text-left transition-colors hover:bg-surface-muted", disabled && "opacity-50")}
       >
         <ItemRow {...row} />
       </button>

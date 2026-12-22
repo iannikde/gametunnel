@@ -61,15 +61,24 @@ ALPN `gametunnel/1`. Auf einer Verbindung:
   - Freund → Host: `Hello` (Version, Name, Anmeldung), `Confirm`, `Ping`
   - Host → Freund: `Challenge`, `Welcome`, `Denied` (Grund), `Servers` (Liste mit Name, Profil, Ports, Status), `Pong`. Der Freund versteht auch noch `Removed` von früheren Hosts.
 - **TCP:** je Verbindung ein bidirektionaler Stream, Art-Byte 1 und Ziel-Port (u16).
+- **Browser-Spiele** werden optional im `Hello` über `web_supported` angeboten. Nur dann darf der Host die Liste `WebInvites` für genau diese Verbindung senden. Eine HTTP-Anfrage nutzt einen bidirektionalen Stream mit Art-Byte 3 und der zufälligen Einladungskennung (128 Bit in 32 Hex-Zeichen). Bei einem WebSocket-Upgrade bleibt der Stream offen. Ältere Versionen bekommen keine neuen Nachrichtentypen.
 - **UDP:** QUIC-Datagramme mit 6-Byte-Kopf aus Ziel-Port (u16) und Spieler-Kennung (u32). Pakete über der Datagramm-Grenze gehen über einen unidirektionalen Stream (Art-Byte 2) mit demselben Kopf.
 
 ## Weiterleitung
 
 - **Freund:** je Host eine eigene Loopback-Adresse `127.0.0.N` (N ab 2) mit Listenern auf den **Originalportnummern**, weil Satisfactory das verlangt. Ist ein Port belegt, meldet die App den Konflikt am Server. macOS kennt ohne `sudo ifconfig lo0 alias` nur 127.0.0.1; dann fällt der Freund dorthin zurück und sagt das an.
-- Der Host erreicht Spielserver über die automatisch ermittelte LAN-Adresse oder eine eingestellte Zieladresse. Loopback-Ziele sind gesperrt, weil Spiele lokalen Verbindungen Sonderrechte geben können (Satisfactory mit `AllowInsecureLocalAccess`). Bei fehlender Adresse pausiert das Hosten. Ein Wechsel des Ziels beendet bestehende Sitzungen.
+- Der Host erreicht normale TCP- und UDP-Spielserver über die automatisch ermittelte LAN-Adresse oder eine eingestellte Zieladresse. Loopback-Ziele sind dafür gesperrt, weil Spiele lokalen Verbindungen Sonderrechte geben können (Satisfactory mit `AllowInsecureLocalAccess`). Bei fehlender Adresse pausiert das Hosten. Ein Wechsel des Ziels beendet bestehende Sitzungen.
 - Jede Portfreigabe hat ein eigenes Abbruchsignal für TCP, UDP und große UDP-Pakete in Streams. Ein erneutes Freigeben belebt alte Verbindungen nicht wieder.
 - Eine UDP-Zuordnung bleibt bis zu 120 Sekunden ohne Verkehr bestehen. Je Verbindung sind es höchstens 64, auf dem Host insgesamt 256. Für große UDP-Pakete gilt eine Frist von 10 Sekunden.
 - Beide Seiten prüfen die Grenze von 20 Servern und 128 Port-Protokoll-Paaren je Host. Für alle Hosts zusammen öffnet der Freund bis zu 512 lokale Listener. Bei einem Konflikt bleibt die Kopierfunktion für den betroffenen Server gesperrt.
+
+### Browser-Spiele
+
+- Die Desktop-App prüft auf Wunsch typische lokale HTTP-Ports oder die eingegebene Adresse auf eine HTML-Startseite. Als Ziel kommen ausschließlich `127.0.0.1` und `::1` mit einem festen Port infrage. Die Auswahl gibt noch niemandem Zugriff. Der Host kann sein Spiel auch ohne laufendes Hosten im Browser öffnen.
+- Bis zu 20 Browser-Spiele bleiben im Arbeitsspeicher. Eine Einladung ist an das Spiel und genau eine angemeldete Verbindung gebunden. Der Gast bekommt Name und Kennung und kann kein Ziel vorgeben. Erneutes Einladen ersetzt nur die bisherige Einladung dieses Freundes zu diesem Spiel. Das Entfernen des Spiels oder des Freundes und das Ende der Verbindung widerrufen betroffene Zugänge einschließlich offener WebSockets. Je Freund sind 32 Web-Streams gleichzeitig möglich, je Host 128.
+- `browser_proxy` verbindet HTTP/1.1 über den authentisierten iroh-Kanal mit dem Spiel. Beide Seiten prüfen Host, Zielpfad und Herkunft. Die Browserseite prüft zusätzlich den konkreten TLS-Namen und Port. Für WebSockets und schreibende Anfragen muss der Origin genau passen. Ein Upgrade ist nur für WebSockets möglich. Normale TCP- und UDP-Freigaben sind unabhängig davon.
+- Zum Öffnen erzeugt die App auf dem jeweiligen PC eine eigene zufällige Adresse unter `*.gt-<Zufall>.localhost` und bindet nur an Loopback. Der Browser erhält ausschließlich die lokal erzeugte HTTPS-URL. Es gibt keine Änderung an DNS oder Hosts-Datei.
+- `web_identity` erstellt unter Windows nach Zustimmung ein selbstsigniertes TLS-Serverzertifikat für diesen Namensraum mit 180 Tagen Laufzeit. Es ist als Endzertifikat mit Serverauthentifizierung ausgestellt. Der öffentliche Teil kommt in den ROOT-Speicher des aktuellen Benutzers, der private Schlüssel bleibt mit DPAPI geschützt. Vor dem Öffnen werden Name, Schlüsselzuordnung, Gültigkeit und Windows-Vertrauen geprüft. Erneuerung erfordert eine neue Bestätigung. Entfernen beendet die lokalen HTTPS-Sitzungen und löscht den exakten Zertifikatseintrag und die Schlüsseldatei.
 
 ## Wege und Relays
 
@@ -94,6 +103,7 @@ Konfigurationsordner: Windows `%APPDATA%\GameTunnel\`, macOS `~/Library/Applicat
 | Datei | Inhalt |
 |---|---|
 | `key` | geheimer Schlüssel dieser Installation |
+| `browser-https.dpapi` | optionales Zertifikat und geschützter privater Schlüssel für lokales HTTPS unter Windows |
 | `host.toml` | Name, Hosten an/aus, Passwort-Schlüssel, Server, Zieladresse |
 | `allowlist.toml` | angemeldete Freunde |
 | `friend.toml` | gespeicherte Hosts |
@@ -119,7 +129,7 @@ Jedes Profil trägt einen Hinweis, wo die Adresse im Spiel hingehört. Die App e
 ## Desktop-App
 
 - **Tauri 2**, ein festes Fenster (420 × 600) mit den Reitern „Hosten“ und „Mitspielen“ und Einstellungen. Listen und Dialoge bleiben ohne sichtbare Scrollbalken bedienbar.
-- **Befehle:** 20 Tauri-Befehle in `commands.rs` und drei in `updates.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status`, `invite` und `update-progress`.
+- **Befehle** liegen in `commands.rs`, `web.rs` und `updates.rs`. Fehler kommen als `{ kind, message }` mit deutscher Meldung. Zustände schickt die App als Ereignisse `host-status`, `friend-status`, `invite` und `update-progress`. Neue Browser-Einladungen kommen im Freundesstatus an. Die App zeigt ihr Fenster und spielt höchstens einmal in fünf Sekunden einen Systemton.
 - **Typen:** `ts-rs` erzeugt beim `cargo test` die TypeScript-Typen nach `app/src/requests/generated/`.
 - **Infobereich:** Schließen versteckt das Fenster. Das Symbol zeigt grau (nichts aktiv), grün (hostet oder verbunden) oder orange (Passwort fehlt, Host weist ab). Beenden meldet bei Freunden und Hosts ab, höchstens 3 s.
 - **Einladung:** Die Nachricht enthält den Link `gametunnel://join/<ID>` genau einmal. Eine neue Verbindung erfordert die Bestätigung im Dialog. Für bereits bekannte Hosts zeigt die App direkt die Verbindung. Das Eingabefeld akzeptiert auch alte Nachrichten und einzelne IDs.

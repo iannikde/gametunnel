@@ -5,6 +5,7 @@ import type { AppInfo } from "../requests/generated/AppInfo";
 import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
 import type { HostStatus } from "../requests/generated/HostStatus";
+import type { HttpsStatus } from "../requests/generated/HttpsStatus";
 import type { UpdateInfo } from "../requests/generated/UpdateInfo";
 
 const OWN_ID = "4f45862b5bb41ec2c6fd4a67404f1bcd35c5df5cba6da840a88b517b74d76771";
@@ -61,13 +62,14 @@ export function fakePlatform(): Platform {
     has_password: true,
     target_ip: "192.168.178.141",
     target_ip_fixed: false,
+    web_games: [],
     servers: [
       { id: "s1", name: "Satisfactory", profile_id: "satisfactory", hint: profiles[0]!.hint, ports: profiles[0]!.ports, status: "online" },
       { id: "s2", name: "Valheim", profile_id: "valheim", hint: profiles[2]!.hint, ports: profiles[2]!.ports, status: "unknown" },
     ],
     friends: [
-      { id: OTHER_ID, name: "Max", online: true, path: { kind: "direct", remote: "[2a02::1]:50665", rtt_ms: 18 } },
-      { id: THIRD_ID, name: "Lena", online: false, path: null },
+      { id: OTHER_ID, name: "Max", online: true, web_supported: true, path: { kind: "direct", remote: "[2a02::1]:50665", rtt_ms: 18 } },
+      { id: THIRD_ID, name: "Lena", online: false, web_supported: false, path: null },
     ],
   };
 
@@ -80,6 +82,7 @@ export function fakePlatform(): Platform {
         state: { kind: "online" },
         loopback: "127.0.0.2",
         loopback_fallback: false,
+        web_invites: [],
         path: { kind: "relay", remote: "https://euc1-1.relay.n0.iroh.link./", rtt_ms: 51 },
         servers: profiles.map((profile) => ({
           id: profile.id,
@@ -98,6 +101,7 @@ export function fakePlatform(): Platform {
         state: { kind: "needs_password", reason: "Passwort falsch" },
         loopback: "127.0.0.3",
         loopback_fallback: false,
+        web_invites: [],
         path: null,
         servers: [],
       },
@@ -108,6 +112,8 @@ export function fakePlatform(): Platform {
   // Erst bei der nächsten Suche ein Beispiel zeigen. Die Vorschau lädt nichts herunter.
   const update: UpdateInfo = { version: "1.0.0", major: true, notes: "Beispiel für eine neue Hauptversion in der Vorschau." };
   let firstCheck = true;
+  let localHttps: HttpsStatus = "missing";
+  let inviteNumber = 0;
   const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
   const changed = () => {
     emit("host-status", structuredClone(host));
@@ -139,6 +145,44 @@ export function fakePlatform(): Platform {
     factorio_available: () => false,
     take_invite: () => null,
     host_detect_servers: () => (host.servers.some((s) => s.profile_id === "minecraft") ? [] : ["minecraft"]),
+    web_detect: () => [5173, 3000],
+    web_share: ({ name, address }) => {
+      const port = Number(String(address).match(/^(?:http:\/\/(?:localhost|127\.0\.0\.1):)?(\d{1,5})\/?$/)?.[1]);
+      if (!port || port > 65535) return invalid("Bitte eine lokale Spieladresse mit gültigem Port angeben.");
+      if (host.web_games.some((game) => game.port === port)) return invalid("Das Spiel wurde bereits hinzugefügt.");
+      host.web_games.push({ id: String(port), name: String(name), port });
+      changed();
+      return null;
+    },
+    web_stop: ({ gameId }) => {
+      host.web_games = host.web_games.filter((game) => game.id !== gameId);
+      for (const contact of friend.hosts) contact.web_invites = contact.web_invites.filter((game) => !game.id.startsWith(`${gameId}-`));
+      changed();
+      return null;
+    },
+    // Zum Ausprobieren beide Rollen im selben Vorschaufenster zeigen.
+    web_invite: ({ friendId, gameId }) => {
+      const contact = friend.hosts.find((h) => h.id === friendId);
+      const game = host.web_games.find((g) => g.id === gameId);
+      if (!contact || !game || !host.enabled) return invalid("Spiel oder Freund gerade nicht erreichbar.");
+      contact.web_invites = [
+        ...contact.web_invites.filter((g) => !g.id.startsWith(`${game.id}-`)),
+        { id: `${game.id}-${++inviteNumber}`, name: game.name },
+      ];
+      changed();
+      return null;
+    },
+    web_https_status: () => localHttps,
+    web_https_install: () => {
+      localHttps = "ready";
+      return null;
+    },
+    web_https_remove: () => {
+      localHttps = "missing";
+      return null;
+    },
+    web_open: () => null,
+    web_open_local: () => null,
     copy_text: () => null,
     copy_invite: () => null,
     open_config_dir: () => null,

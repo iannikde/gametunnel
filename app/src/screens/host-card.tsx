@@ -11,6 +11,7 @@ import { GameIcon } from "../ui/game-icon";
 import { Icon } from "../ui/icon";
 import { Notice } from "../ui/notice";
 import { formatPath, formatPorts, passwordReason } from "./format";
+import { InvitedGames } from "./join-web";
 import { PasswordInput } from "./password-input";
 import { ServerGuide } from "./server-guide";
 
@@ -28,8 +29,11 @@ export function HostCard({ host, name }: HostProps) {
           {state.reason}. {state.kind === "offline" && "GameTunnel versucht es weiter."}
         </Notice>
       )}
-      {state.kind === "online" && !server && (
-        <Notice icon={Info}>Noch kein Spiel freigegeben. Lass GameTunnel geöffnet, bis {name} einen Server hinzufügt.</Notice>
+      {state.kind === "online" && host.web_invites.length > 0 && <InvitedGames host={host} />}
+      {state.kind === "online" && !server && !host.web_invites.length && (
+        <Notice icon={Info}>
+          Noch kein Spiel freigegeben. Lass GameTunnel geöffnet, bis {name} einen Server hinzufügt oder dich einlädt.
+        </Notice>
       )}
       {server && (
         <div className="flex flex-col rounded-md border border-border bg-surface">

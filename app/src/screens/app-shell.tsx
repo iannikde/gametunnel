@@ -15,6 +15,7 @@ import { panelId, tabId, Tabs } from "../ui/tabs";
 import { ConfirmHost } from "./confirm-host";
 import { HostScreen } from "./host-screen";
 import { JoinScreen } from "./join-screen";
+import { WebInvitation } from "./join-web";
 import { SettingsDialog } from "./settings-dialog";
 import { UpdateNotice } from "./update-notice";
 
@@ -90,10 +91,18 @@ export function AppShell() {
           </div>
         </Appear>
       </div>
-      <main key={tab} id={panelId(tab)} role="tabpanel" aria-labelledby={tabId(tab)} className="flex-1 overflow-y-auto px-4 pb-6">
+      <main
+        key={tab}
+        id={panelId(tab)}
+        role="tabpanel"
+        tabIndex={0}
+        aria-labelledby={tabId(tab)}
+        className="flex-1 overflow-y-auto px-4 pb-6"
+      >
         {tab === "host" ? <HostScreen /> : <JoinScreen />}
       </main>
       <SettingsDialog />
+      <WebInvitation />
       <ConfirmHost />
     </div>
   );
