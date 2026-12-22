@@ -111,9 +111,19 @@ Ohne Passwort stehen die Nachrichten auf diesem PC im Klartext. Öffne eine Unte
 Das Spiel muss schon lokalen Mehrspielerbetrieb mit einem zweiten Controller unterstützen. Nur der Host startet das Spiel. Der Gast bekommt das Bild im Browser und steuert ein virtuelles Xbox-Gamepad. Die Funktion braucht keine Änderung an den Spieldateien und keinen Steam-Remote-Play-Aufruf. Prüfe die Nutzungsbedingungen des jeweiligen Spiels.
 
 - Nur der Host braucht für den Fenstertest Windows 11 x64 und den separat installierten [Treiber usbip-win2](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1). Der Treiber bleibt nach Spielende installiert. Starte GameTunnel ohne Administratorrechte.
-- Starte das Spiel im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes. Wähle **Couch-Koop → Spielfenster auswählen**. Prüfe den Fenstertitel. Erst bei deiner Bestätigung lädt GameTunnel [VIIPER 0.10.1](https://github.com/Alia5/VIIPER/releases/tag/v0.10.1) vorübergehend herunter und prüft die Datei. Der virtuelle Controller ist systemweit sichtbar.
-- Lade nur eine vertraute Person ein. Wechsle ins Spiel. Dein Gast lässt alle Tasten los, öffnet die Einladung und klickt auf **Controller aktivieren**. Zum Beitreten kann er **Start** oder **A** ausprobieren. An der Tastatur entsprechen ihnen **Enter** und **J**. Der Gast kann ein Standard-Gamepad oder die eingeblendete Tastenbelegung verwenden.
-- Das Bild und die Steuerung pausieren, sobald das gewählte Fenster den Fokus verliert. Mit **Beenden** in GameTunnel stoppst du die Freigabe und trennst den Controller. Der Versuch überträgt bislang keinen Ton. Spiele mit exklusivem Vollbild, gesperrter Aufnahme oder fehlender Erkennung nachträglich angeschlossener Controller können scheitern. Ein erfolgreicher Test mit LEGO unter Windows steht aus.
+- Starte das Spiel im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes. Wähle **Couch-Koop → Spielfenster auswählen**. Prüfe den Fenstertitel. Erst bei deiner Bestätigung lädt GameTunnel [VIIPER 0.10.1](https://github.com/Alia5/VIIPER/releases/tag/v0.10.1) vorübergehend herunter und prüft die Datei. Die virtuellen Controller sind systemweit sichtbar. Lade nur vertraute Personen ein.
+- Bei einem gemeinsamen Bild oder einer beweglichen Trennlinie wählst du **Ganzes Fenster teilen** und lädst einen Gast über das Freundemenü ein. Für feste Bildausschnitte folge der Anleitung unten.
+- Wechsle ins Spiel. Dein Gast lässt alle Tasten los, öffnet die Einladung und klickt auf **Controller aktivieren**. Zum Beitreten kann er **Start** oder **A** ausprobieren. An der Tastatur entsprechen ihnen **Enter** und **J**. Der Gast kann ein Standard-Gamepad oder die eingeblendete Tastenbelegung verwenden.
+- Das Bild und die Steuerung pausieren, sobald das gewählte Fenster den Fokus verliert. Mit **Beenden** in GameTunnel stoppst du die Freigabe und trennst die Controller. Der Versuch überträgt bislang keinen Ton. Spiele mit exklusivem Vollbild, gesperrter Aufnahme oder fehlender Erkennung nachträglich angeschlossener Controller können scheitern. Ein erfolgreicher Test mit LEGO unter Windows steht aus.
+
+### Fester Split-Screen mit persönlichen Einladungen
+
+1. Stelle im Spiel eine feste Aufteilung ein. Starte das Hosten und lass deine Freunde in GameTunnel beitreten. Wähle das Spielfenster und dann **Bild aufteilen**.
+2. Wähle zwei bis vier Plätze inklusive dir. Du spielst auf Platz 1. Ordne jedem weiteren Platz einen verbundenen Freund zu. Das Spiel muss so viele lokale Spieler unterstützen und auf dem Host muss pro Gast ein Xbox-Controllerplatz frei sein.
+3. Öffne **Lokale Vorschau**. Wähle eine Vorlage oder lösche die Bereiche mit dem Radierer und ziehe je Platz ein Rechteck auf. Prüfe auch deinen eigenen Ausschnitt. Bei **Eigene Ansicht vergrößern** zeigt GameTunnel ihn auf dem Spielmonitor mit unverändertem Seitenverhältnis. Mit **Alt+Tab** kommst du zurück.
+4. Prüfe über **Weiter** die Zuordnung und bestätige **Starten und einladen**. Jeder Gast erhält seine eigene Einladung, sieht nur die Pixel seines Bereichs und steuert einen eigenen Controller. Über **Vollbild** lässt sich der Ausschnitt im Browser vergrößern. Wechsle ins Spiel. Lasst die Gäste in Platzreihenfolge beitreten und prüft die Zuordnung der Figuren im Spiel.
+
+Die Ausschnitte bleiben auch in Menüs und Zwischensequenzen an derselben Stelle. Bei einer Größenänderung stoppt die Übertragung. Beende die Runde und richte die Ausschnitte neu ein. Die Vorschau des ganzen Fensters bleibt auf deinem PC.
 
 ## Häufige Fragen
 

@@ -1932,6 +1932,7 @@ dependencies = [
 name = "gametunnel-app"
 version = "0.3.1-experimental.1"
 dependencies = [
+ "base64 0.22.1",
  "gametunnel-controller-test",
  "gametunnel-core",
  "getrandom 0.4.4",

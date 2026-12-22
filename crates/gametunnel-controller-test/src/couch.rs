@@ -1,5 +1,5 @@
-//! Lokal ausgewähltes Spielfenster, ein abtrennbares Gast-Gamepad.
-use crate::{assets, capture, controller::Controller, limits::GuestPad, platform};
+//! Lokal ausgewähltes Spielfenster mit einem abtrennbaren Gamepad pro Gast.
+use crate::{assets, capture, controller::Hub, crop::Split, limits::GuestPad, platform};
 use anyhow::{Context, Result, ensure};
 use std::sync::{
     Mutex,
@@ -22,7 +22,7 @@ use windows_sys::Win32::{
 static PICKS: Mutex<Vec<(u64, GameWindow)>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct GameWindow {
     handle: usize,
     pid: u32,
@@ -83,14 +83,18 @@ impl GameWindow {
         }
     }
 
-    pub(crate) fn foreground(&self) -> Result<bool> {
+    pub(crate) fn visible_selection(&self) -> Result<bool> {
         let hwnd = self.hwnd();
         ensure!(
             Self::read(hwnd).as_ref() == Some(self),
             "Das gewählte Fenster wurde geschlossen oder umbenannt. Wähle es erneut aus."
         );
+        Ok(Self::visible(hwnd))
+    }
+
+    pub(crate) fn foreground(&self) -> Result<bool> {
         // SAFETY: Vergleicht nur die Kennung des aktuellen Vordergrundfensters.
-        Ok(unsafe { GetForegroundWindow() } == hwnd && Self::visible(hwnd))
+        Ok(self.visible_selection()? && unsafe { GetForegroundWindow() } == self.hwnd())
     }
 }
 
@@ -125,7 +129,7 @@ pub fn windows() -> Result<Vec<(u64, String)>> {
     Ok(picks.iter().map(|(id, w)| (*id, w.title.clone())).collect())
 }
 
-fn selected(id: u64) -> Result<GameWindow> {
+fn selected(id: u64, consume: bool) -> Result<GameWindow> {
     let mut picks = PICKS
         .lock()
         .map_err(|_| anyhow::anyhow!("Fensterauswahl ist nicht verfügbar."))?;
@@ -133,9 +137,33 @@ fn selected(id: u64) -> Result<GameWindow> {
         .iter()
         .position(|(key, _)| *key == id)
         .context("Bitte das Spielfenster neu auswählen.")?;
-    let selected = picks.swap_remove(i).1;
-    picks.clear();
+    let selected = picks[i].1.clone();
+    ensure!(
+        selected.visible_selection()?,
+        "Bitte das sichtbare Spielfenster erneut auswählen."
+    );
+    if consume {
+        picks.clear();
+    }
     Ok(selected)
+}
+
+/// Nur für den lokalen Anzeigecode. Die Kennung darf nie an Gäste gelangen.
+pub fn selected_handle(id: u64) -> Result<usize> {
+    Ok(selected(id, false)?.handle)
+}
+
+/// Ein einzelnes Bild an den Host, ohne Controller oder Spielstart. Die
+/// Auswahl bleibt gültig, auch wenn GameTunnel im Vordergrund ist.
+pub fn preview_window(id: u64) -> Result<(Vec<u8>, u32, u32)> {
+    ensure!(
+        !platform::elevated(),
+        "Bitte GameTunnel ohne Administratorrechte starten."
+    );
+    let game = selected(id, false)?;
+    thread::spawn(move || capture::preview(&game))
+        .join()
+        .map_err(|_| anyhow::anyhow!("Die Vorschau ist abgebrochen."))?
 }
 
 /// Blockierend auf eigenem Thread nach lokaler Zustimmung starten.
@@ -147,6 +175,46 @@ pub fn run_window(
     frame: impl Fn(Vec<u8>) + Send + Sync + 'static,
     status: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<()> {
+    play(
+        id,
+        None,
+        move |_| input(),
+        move |_, data| frame(data),
+        status,
+        None,
+    )
+}
+
+/// Die Regionen beziehen sich auf das Originalfenster in Pixeln. Platz 0
+/// bleibt lokal, nur Plätze ab 1 erhalten ein eigenes komprimiertes Bild.
+pub fn run_split(
+    id: u64,
+    size: (u32, u32),
+    regions: Vec<[u16; 4]>,
+    input: impl Fn(usize) -> Option<(u16, i16, i16)> + Send + Sync + 'static,
+    frame: impl Fn(usize, Vec<u8>) + Send + Sync + 'static,
+    status: impl Fn(String) + Send + Sync + 'static,
+    host: Option<impl Fn(&[u8]) -> bool + Send + Sync + 'static>,
+) -> Result<()> {
+    let split = Split::new(size, regions)?;
+    play(
+        id,
+        Some(split),
+        input,
+        frame,
+        status,
+        host.as_ref().map(|view| view as &capture::HostView),
+    )
+}
+
+fn play(
+    id: u64,
+    split: Option<Split>,
+    input: impl Fn(usize) -> Option<(u16, i16, i16)>,
+    frame: impl Fn(usize, Vec<u8>) + Send,
+    status: impl Fn(String) + Send,
+    host: Option<&capture::HostView>,
+) -> Result<()> {
     ensure!(
         !platform::elevated(),
         "Bitte GameTunnel ohne Administratorrechte starten."
@@ -155,12 +223,16 @@ pub fn run_window(
         platform::driver_present()?,
         "Der Treiber usbip-win2 fehlt. Prüfe die Installation und starte Windows neu."
     );
-    let game = selected(id)?;
-    let active = || input().is_some();
+    let game = selected(id, true)?;
+    let count = split.as_ref().map_or(1, Split::guests);
+    let active = || (1..=count).all(|seat| input(seat).is_some());
     if !active() {
         return Ok(());
     }
-    game.foreground()?;
+    ensure!(
+        platform::slots().iter().filter(|s| s.is_none()).count() >= count,
+        "Für die Gäste fehlen freie Xbox-Plätze. Trenne ungenutzte Controller."
+    );
     status("VIIPER wird geladen und geprüft …".into());
     let dir = tempfile::Builder::new().prefix("GameTunnel-").tempdir()?;
     let exe = assets::fetch_controller(dir.path(), active)?;
@@ -168,39 +240,57 @@ pub fn run_window(
         return Ok(());
     }
     game.foreground()?;
-    status("Der zweite Controller wird geprüft …".into());
-    let before = platform::slots();
-    ensure!(
-        before.contains(&None),
-        "Alle vier Xbox-Plätze sind belegt. Trenne einen Controller und versuche es erneut."
-    );
-    let mut pad = Controller::connect(&exe, dir.path(), active)?;
-    let slot = pad.verify(before, active)?;
+    let hub = Hub::connect(&exe, dir.path(), active)?;
+    let mut pads = Vec::with_capacity(count);
+    for seat in 1..=count {
+        if !active() {
+            return Ok(());
+        }
+        status(format!(
+            "Controller für Spieler {} wird geprüft …",
+            seat + 1
+        ));
+        let before = platform::slots();
+        ensure!(
+            before.contains(&None),
+            "Alle Xbox-Plätze sind belegt. Trenne ungenutzte Controller."
+        );
+        let mut pad = hub.attach()?;
+        let slot = pad.verify(before, active)?;
+        ensure!(
+            pads.iter().all(|(_, existing, _)| *existing != slot),
+            "Ein Xbox-Platz ist doppelt belegt."
+        );
+        pads.push((pad, slot, GuestPad::default()));
+    }
     status("Controller bereit. Wechsle jetzt ins Spielfenster.".into());
 
     // Die Bildkodierung darf das rechtzeitige Loslassen der Tasten nicht blockieren.
     let ready = AtomicBool::new(false);
     thread::scope(|scope| {
         let (stop, stopped) = mpsc::channel();
-        let video = scope.spawn(|| capture::stream(&game, stopped, &ready, frame, status));
-        let mut guard = GuestPad::default();
-        while !video.is_finished() {
-            let Some(values) = input() else {
-                break;
-            };
+        let video = scope
+            .spawn(|| capture::stream(&game, stopped, &ready, frame, status, split.as_ref(), host));
+        'playing: while !video.is_finished() {
             let focused = game.foreground()?;
             if !focused {
                 ready.store(false, Ordering::Release);
             }
-            pad.send(guard.filter(focused && ready.load(Ordering::Acquire), values))?;
-            ensure!(
-                platform::slots()[slot].is_some(),
-                "Der virtuelle Controller wurde getrennt."
-            );
+            let slots = platform::slots();
+            for (index, (pad, slot, guard)) in pads.iter_mut().enumerate() {
+                let Some(values) = input(index + 1) else {
+                    break 'playing;
+                };
+                ensure!(
+                    slots[*slot].is_some(),
+                    "Ein virtueller Controller wurde getrennt."
+                );
+                pad.send(guard.filter(focused && ready.load(Ordering::Acquire), values))?;
+            }
             thread::sleep(Duration::from_millis(10));
         }
         drop(stop);
-        drop(pad);
+        drop(pads);
         video
             .join()
             .map_err(|_| anyhow::anyhow!("Die Fensteraufnahme ist abgebrochen."))?

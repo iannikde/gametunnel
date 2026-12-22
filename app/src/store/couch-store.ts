@@ -13,6 +13,7 @@ interface CouchState {
   refresh: () => Promise<boolean>;
   reset: () => void;
   choose: (windowId: string) => void;
+  selectedWindow: () => { windowId: string; title: string } | null;
   openDriver: () => Promise<boolean>;
   startWindow: (confirm: (title: string) => Promise<boolean>) => Promise<boolean>;
   watch: (gameId: string) => () => void;
@@ -45,17 +46,22 @@ export const useCouchStore = create<CouchState>()((set, get) => {
       if (current === selection) set({ error: error?.message ?? null });
       return !error;
     },
-    startWindow: async (confirm) => {
+    selectedWindow: () => {
       const { options, windowId } = get();
-      if (!options?.supported || !options.driver || !windowId) return false;
+      if (!options?.supported || !options.driver || !windowId) return null;
       const selected = options.windows.find(([id]) => id === windowId);
-      if (!selected) return false;
+      if (!selected) return null;
       const title = selected[1].trim();
       if (options.windows.some(([id, name]) => id !== windowId && name.trim() === title)) {
         set({ error: "Mehrere Fenster heißen gleich. Minimiere die anderen und wähle „Erneut prüfen“." });
-        return false;
+        return null;
       }
-      if (!(await confirm(title))) return false;
+      return { windowId, title };
+    },
+    startWindow: async (confirm) => {
+      const { options, windowId } = get();
+      const selected = get().selectedWindow();
+      if (!selected || !(await confirm(selected.title))) return false;
       if (get().options !== options || get().windowId !== windowId) return false;
       const game = await useHostStore.getState().startCouch(windowId);
       return game !== null;

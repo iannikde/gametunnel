@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import type { NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
 import { useHostStore } from "../store/host-store";
+import { useSplitStore } from "../store/split-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { GameIcon } from "../ui/game-icon";
@@ -22,6 +23,7 @@ const CUSTOM = "custom";
 export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: string) => void }) {
   const open = useHostStore((s) => s.dialog === "add-server");
   const step = useHostStore((s) => s.addStep);
+  const split = useSplitStore((s) => (s.preview ? "Bereiche markieren" : s.selection ? "Bild aufteilen" : null));
   const detected = useHostStore((s) => s.detected);
   const servers = useHostStore((s) => s.status?.servers);
   const couchActive = useHostStore((s) => s.status?.web_games.some((game) => game.couch));
@@ -54,8 +56,8 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
       <Dialog
         open={open}
         onOpenChange={onOpenChange}
-        title="Eigene Spiele zu zweit"
-        description="Starte ein Spiel mit lokalem Koop im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes. Wähle hier sein Fenster aus."
+        title={split ?? "Spielfenster auswählen"}
+        description={split ? undefined : "Starte euer Spiel mit lokalem Koop im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes."}
       >
         <WindowSetup />
       </Dialog>

@@ -10,6 +10,7 @@ Diese Testversion kann Fehler enthalten. 0.3.0 bleibt die aktuelle stabile Versi
 - Über die Sprechblase schreibt ihr euch direkt und verschlüsselt. Der Verlauf liegt als Textdatei auf jedem PC und kann dort einzeln oder vollständig gelöscht werden.
 - Mit **Alle Chats schützen** verschlüsselst du auch bereits gespeicherte Nachrichten auf diesem PC mit einem eigenen Passwort. Nach dem Neustart bleiben die Chats gesperrt, bis du sie wieder entsperrst.
 - **Couch-Koop** bietet ein lokales Doppel-Pong zum Ausprobieren. Unter Windows 11 x64 lässt sich außerdem ein einzelnes Spielfenster mit einem Gast teilen. Diese experimentelle Variante braucht beim Host einen virtuellen Controller und überträgt bisher nur das Bild.
+- Mit **Bild aufteilen** kannst du bei einem festen Split-Screen zwei bis vier Bereiche in einer lokalen Vorschau festlegen. Du behältst Platz 1 und kannst deine Ansicht vergrößern. Jeder zugewiesene Freund erhält per HTTPS-Einladung seinen eigenen Bildausschnitt und steuert einen eigenen virtuellen Controller.
 - Das Eingabefeld für Browser-Spiele zeigt Adresse und Port ohne `http://` als Beispiel. Die volle HTTP-Adresse bleibt gültig.
 - Mit dem Beispielspiel [Sternenjagd](https://github.com/iannikde/gametunnel/tree/v0.3.1-experimental.1/scripts/sternenjagd) könnt ihr Browser-Einladungen und den gemeinsamen Spielstand zu zweit ausprobieren. Nur der Host startet den Spielserver.
 

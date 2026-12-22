@@ -35,12 +35,15 @@ pub(crate) async fn serve_host(
     cancel: CancellationToken,
 ) {
     if !matches!(&target,crate::web::WebTarget::Http(addr) if !addr.ip().is_loopback()) {
-        http::serve(
-            tokio::io::join(recv, send),
-            http::Target::Game(target, None),
-            cancel,
-        )
-        .await;
+        let stop = match &target {
+            crate::web::WebTarget::Couch(room) => room.cancellation(),
+            crate::web::WebTarget::Http(_) => cancel.child_token(),
+        };
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => {},
+            _ = http::serve(tokio::io::join(recv, send), http::Target::Game(target, None), cancel) => {},
+        }
     }
 }
 

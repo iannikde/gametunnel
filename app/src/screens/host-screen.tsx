@@ -66,13 +66,44 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
   const inviteCopied = useHostStore((s) => s.inviteCopied);
   const copyInvite = useHostStore((s) => s.copyInvite);
   const busy = useHostStore((s) => s.busy);
+  const couchLobby = useHostStore((s) => s.couchLobby);
+  const cancelLobby = useHostStore((s) => s.cancelCouchLobby);
 
-  const step = hostStep(status);
+  const step = hostStep(status, couchLobby);
   const suggestion = step === "game" && detected.length === 1 ? profiles.find((p) => p.id === detected[0]) : undefined;
   const hasWeb = status.web_games.length > 0;
   const hasCouch = status.web_games.some((game) => game.couch);
-  const offline = step === "invite" && !hasWeb && status.servers.every((server) => server.status === "offline");
+  const split = status.web_games.some((game) => game.couch === "split");
+  const waiting = couchLobby && !hasCouch;
+  const offline =
+    step === "invite" && !hasWeb && status.servers.length > 0 && status.servers.every((server) => server.status === "offline");
   const chooseGame = () => openDialog("add-server");
+
+  function startHint() {
+    if (waiting && !status.servers.length && !hasWeb)
+      return "Verbinde zuerst deine Freunde. Das Spielfenster teilst du später im Couch-Koop.";
+    if (split)
+      return "Starte das Hosten, um die zugewiesenen Gäste erneut einzuladen. Dabei gibst du auch alle aufgeführten Spielserver frei.";
+    if (hasCouch)
+      return status.servers.length
+        ? "Du gibst alle Spielserver frei. Zum Couch-Koop lädst du eine Person ein."
+        : "Starte das Hosten. Lade dann unter „Freunde“ eine Person zum Couch-Koop ein.";
+    if (!hasWeb) return "Beim Start gibst du alle aufgeführten Server für deine Freunde frei.";
+    return status.servers.length
+      ? "Deine Spielserver sind für alle Freunde erreichbar. Zum Browser-Spiel lädst du einzeln ein."
+      : "Nach dem Start kannst du einzelne Freunde zum Browser-Spiel einladen.";
+  }
+
+  function inviteHint() {
+    if (inviteCopied) return "Einladung kopiert. Füge sie in euren Chat ein und teile das Passwort getrennt.";
+    if (split) return "Die Plätze sind vergeben. Über die drei Punkte bei deinen Gästen kannst du sie erneut einladen.";
+    if (waiting) return "Schicke deinen Freunden den Link und das Passwort getrennt. Sobald sie online sind, richte Couch-Koop ein.";
+    if (hasCouch && status.friends.length)
+      return "Lade unter „Freunde“ über die drei Punkte eine Person zum Couch-Koop ein. Neue Freunde brauchen zuerst den Verbindungslink und das Passwort.";
+    if (hasWeb) return "Neue Freunde verbinden sich per Link und Passwort. Lade sie danach über die drei Punkte zum Spiel ein.";
+    return "Schick deinen Freunden die Einladung und teile das Passwort getrennt.";
+  }
+
   const next = {
     game: {
       title: suggestion ? `${suggestion.name} erkannt` : detected.length > 1 ? "Mehrere Spiele erkannt" : "Was spielt ihr?",
@@ -92,29 +123,15 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
     },
     start: {
       title: "Bereit zum Hosten",
-      hint: hasCouch
-        ? status.servers.length
-          ? "Du gibst alle Spielserver frei. Zum Couch-Koop lädst du eine Person ein."
-          : "Starte das Hosten. Lade dann unter „Freunde“ eine Person zum Couch-Koop ein."
-        : !hasWeb
-          ? "Beim Start gibst du alle aufgeführten Server für deine Freunde frei."
-          : status.servers.length
-            ? "Deine Spielserver sind für alle Freunde erreichbar. Zum Browser-Spiel lädst du einzeln ein."
-            : "Nach dem Start kannst du einzelne Freunde zum Browser-Spiel einladen.",
+      hint: startHint(),
       label: "Hosten starten",
       icon: Play,
       run: () => void setEnabled(true),
     },
     invite: {
       title: "Hosten aktiv",
-      hint: inviteCopied
-        ? "Einladung kopiert. Füge sie in euren Chat ein und teile das Passwort getrennt."
-        : hasCouch && status.friends.length
-          ? "Lade unter „Freunde“ über die drei Punkte eine Person zum Couch-Koop ein. Neue Freunde brauchen zuerst den Verbindungslink und das Passwort."
-          : hasWeb
-            ? "Neue Freunde verbinden sich per Link und Passwort. Lade sie danach über die drei Punkte zum Spiel ein."
-            : "Schick deinen Freunden die Einladung und teile das Passwort getrennt.",
-      label: inviteCopied ? "Kopiert" : hasWeb ? "Verbindungslink kopieren" : "Einladung kopieren",
+      hint: inviteHint(),
+      label: inviteCopied ? "Kopiert" : hasWeb || waiting ? "Verbindungslink kopieren" : "Einladung kopieren",
       icon: inviteCopied ? Check : Copy,
       run: () => void copyInvite(),
     },
@@ -158,16 +175,27 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
           Anderes Spiel wählen
         </Button>
       )}
-      {step === "game" && (
+      {waiting && !status.enabled && (
+        <Button variant="ghost" disabled={busy} onClick={cancelLobby}>
+          Zurück zur Spielauswahl
+        </Button>
+      )}
+      {(step === "game" || (waiting && step === "invite")) && (
         <div className="flex flex-wrap gap-2">
-          <Button
-            className="flex-1 px-2"
-            aria-label="Browser-Spiel hinzufügen"
-            disabled={busy}
-            onClick={() => openDialog("add-server", "web")}
-          >
-            <Icon icon={Globe} size={16} /> Browser-Spiel
-          </Button>
+          {waiting ? (
+            <Button className="flex-1 px-2" disabled={busy} onClick={chooseGame}>
+              Spiel auswählen
+            </Button>
+          ) : (
+            <Button
+              className="flex-1 px-2"
+              aria-label="Browser-Spiel hinzufügen"
+              disabled={busy}
+              onClick={() => openDialog("add-server", "web")}
+            >
+              <Icon icon={Globe} size={16} /> Browser-Spiel
+            </Button>
+          )}
           <Button className="flex-1 px-2" disabled={busy} onClick={() => openDialog("add-server", "couch")}>
             <Icon icon={Sofa} size={16} /> Couch-Koop
           </Button>

@@ -73,3 +73,21 @@ footer { margin-top: 6px; color: var(--muted) }
   footer { justify-content: center }
   #teams { padding: 5px 10px }
 }
+/* Im Vollbild nutzt der Ausschnitt die ganze Fläche über den Bedienelementen.
+   Das Canvas behält durch object-fit auch bei schmalen Bereichen das Bildformat. */
+:root:fullscreen .split main {
+  display: grid;
+  grid-template: "game game" minmax(0, 1fr) "status pad" auto / minmax(0, 1fr) auto;
+  inline-size: 100%;
+  block-size: 100dvh;
+  padding: 0;
+}
+:root:fullscreen .split section { grid-area: game; border: 0; border-radius: 0; box-shadow: none }
+:root:fullscreen .split .screen { aspect-ratio: auto; block-size: 100%; background: black }
+:root:fullscreen .split header { grid-area: status; margin: 0; padding: 4px 8px }
+:root:fullscreen .split footer { grid-area: pad; margin: 0; padding-inline-end: 8px }
+:root:fullscreen .split h1 { font-size: 1rem }
+:root:fullscreen .split :is(.brand, #controls) { display: none }
+@media (max-width: 680px) {
+  :root:fullscreen .split :is(h1, #connection) { display: none }
+}

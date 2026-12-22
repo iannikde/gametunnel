@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 struct Server {
     process: platform::TestProcess,
-    heartbeat: SyncSender<()>,
+    heartbeat: SyncSender<bool>,
 }
 
 impl Server {
@@ -61,10 +61,12 @@ impl Server {
         // Auch wenn ein synchroner Aufruf hängen bleibt, endet der eigene Server.
         thread::spawn(move || {
             let mut deadline = Duration::from_secs(40);
-            while watch.recv_timeout(deadline).is_ok() {
-                // Nach dem ersten Bericht genügt eine kurze Frist. So endet auch
-                // ein festhängender Stream mit gedrückten Tasten zeitnah.
-                deadline = Duration::from_secs(2);
+            while let Ok(playing) = watch.recv_timeout(deadline) {
+                // Weitere Geräte können beim Einrichten einige Sekunden brauchen.
+                // Erst im Spiel gilt die kurze Frist für hängende Eingaben.
+                if playing {
+                    deadline = Duration::from_secs(2);
+                }
             }
             drop(job);
         });
@@ -102,17 +104,20 @@ impl Server {
     }
 }
 
-pub struct Controller {
-    stream: DeviceStream,
+/// Ein Server pro Runde. Jedes Gamepad hat einen eigenen Bus und Eingabestrom.
+pub struct Hub {
     client: ViiperClient,
-    bus: u32,
-    device: String,
     server: Server,
 }
 
-impl Controller {
+impl Hub {
     pub fn connect(exe: &Path, dir: &Path, active: impl Fn() -> bool) -> Result<Self> {
         let (server, client) = Server::start(exe, dir, active)?;
+        Ok(Self { client, server })
+    }
+
+    pub fn attach(&self) -> Result<Controller<'_>> {
+        let client = &self.client;
         let bus = client
             .bus_create(None)
             .context("Virtueller USB-Bus fehlt")?
@@ -128,17 +133,27 @@ impl Controller {
         let stream = client
             .connect_device(bus, &device)
             .context("Steuerung nicht verbunden")?;
-        Ok(Self {
+        Ok(Controller {
             stream,
-            client,
+            hub: self,
             bus,
             device,
-            server,
+            verified: false,
         })
     }
+}
 
+pub struct Controller<'a> {
+    stream: DeviceStream,
+    hub: &'a Hub,
+    bus: u32,
+    device: String,
+    verified: bool,
+}
+
+impl Controller<'_> {
     pub fn send(&mut self, input: Sample) -> Result<()> {
-        let _ = self.server.heartbeat.try_send(());
+        let _ = self.hub.server.heartbeat.try_send(self.verified);
         self.stream
             .send(&input.report())
             .context("Die Verbindung zum Testcontroller ist abgebrochen")
@@ -156,6 +171,7 @@ impl Controller {
                     ensure!(active(), "Die Sitzung wurde beendet.");
                     thread::sleep(Duration::from_millis(20));
                     if platform::slots()[slot] == Some(Sample::default()) {
+                        self.verified = true;
                         return Ok(slot);
                     }
                 }
@@ -167,10 +183,13 @@ impl Controller {
         );
     }
 }
-impl Drop for Controller {
+impl Drop for Controller<'_> {
     fn drop(&mut self) {
         let _ = self.send(Sample::default());
-        let _ = self.client.bus_device_remove(self.bus, Some(&self.device));
-        let _ = self.client.bus_remove(Some(self.bus));
+        let _ = self
+            .hub
+            .client
+            .bus_device_remove(self.bus, Some(&self.device));
+        let _ = self.hub.client.bus_remove(Some(self.bus));
     }
 }

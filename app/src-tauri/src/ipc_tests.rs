@@ -351,6 +351,28 @@ fn chat_password_protects_local_messages_even_when_offline() {
 }
 
 #[test]
+fn split_commands_reject_unselected_windows_and_overlapping_views() {
+    let app = TestApp::start();
+    assert_eq!(
+        app.err("couch_preview", json!({"windowId":"0"}))["kind"],
+        "invalid"
+    );
+    let peer = SecretKey::generate().public().to_string();
+    let mut args = json!({"windowId":"77", "layout":{
+        "width": 640, "height":360, "regions":[[0,0,320,360],[319,0,320,360]],"guests":[peer], "host_view":true
+    }});
+    assert!(
+        app.err("couch_split", args.clone())["message"]
+            .as_str()
+            .unwrap()
+            .contains("überlappen")
+    );
+    args["layout"]["regions"][1][0] = json!(320);
+    assert_eq!(app.err("couch_split", args)["kind"], "invalid");
+    assert_eq!(app.ok("host_status", json!({}))["web_games"], json!([]));
+}
+
+#[test]
 fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     let app = TestApp::start();
     let start = json!({"windowId":null});

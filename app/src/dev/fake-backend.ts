@@ -2,12 +2,14 @@
 // Nur für `pnpm dev` ohne Tauri, nie im fertigen Programm.
 import type { Platform } from "../requests/client";
 import type { ChatView } from "../requests/chat";
+import type { SplitLayout } from "../requests/couch";
 import type { AppInfo } from "../requests/generated/AppInfo";
 import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
 import type { HostStatus } from "../requests/generated/HostStatus";
 import type { HttpsStatus } from "../requests/generated/HttpsStatus";
 import type { UpdateCheck, UpdateInfo } from "../requests/update";
+import { splitPreview } from "./split-preview";
 
 const OWN_ID = "4f45862b5bb41ec2c6fd4a67404f1bcd35c5df5cba6da840a88b517b74d76771";
 const OTHER_ID = "d0c129aa082a9d91f58f0505872a9869df10f86ef3cc771c3755012c8c094946";
@@ -71,6 +73,9 @@ export function fakePlatform(): Platform {
     friends: [
       { id: OTHER_ID, name: "Max", online: true, web_supported: true, path: { kind: "direct", remote: "[2a02::1]:50665", rtt_ms: 18 } },
       { id: THIRD_ID, name: "Lena", online: false, web_supported: false, path: null },
+      { id: "guest-2", name: "Mia", online: true, web_supported: true, path: null },
+      { id: "guest-3", name: "Sam", online: true, web_supported: true, path: null },
+      { id: "guest-4", name: "Kim", online: true, web_supported: true, path: null },
     ],
   };
 
@@ -214,9 +219,20 @@ export function fakePlatform(): Platform {
       windows: [
         ["1", "LEGO Marvel Super Heroes"],
         ["2", "C-Dogs SDL"],
+        ["3", "Abendrennen · 2 Spieler"],
+        ["4", "Abendrennen · 4 Spieler"],
       ],
     }),
     couch_driver: () => null,
+    couch_preview: ({ windowId }) => splitPreview(windowId === "4" ? 4 : 2),
+    couch_split: ({ layout }) => {
+      if (!host.enabled || host.web_games.some((game) => game.couch))
+        return invalid("Prüfe, ob Hosten aktiv und keine andere Runde geöffnet ist.");
+      const { guests } = layout as SplitLayout;
+      host.web_games.push({ id: crypto.randomUUID(), name: "Couch-Koop · Geteiltes Bild", couch: "split", port: 0, split_guests: guests });
+      changed();
+      return null;
+    },
     couch_start: ({ windowId }) => {
       if (host.web_games.some((game) => game.couch)) return invalid("Beende zuerst die laufende Couch-Koop-Runde.");
       const pong = windowId === null;
@@ -229,7 +245,10 @@ export function fakePlatform(): Platform {
       changed();
       return null;
     },
-    couch_status: () => "Controller bereit. Wechsle jetzt ins Spielfenster.",
+    couch_status: ({ gameId }) =>
+      host.web_games.some((game) => game.id === gameId && game.couch === "split")
+        ? "Gäste eingeladen. Wechsle ins Spiel. Mit Alt+Tab kommst du zurück."
+        : "Controller bereit. Wechsle jetzt ins Spielfenster.",
     host_detect_servers: () => (host.servers.some((s) => s.profile_id === "minecraft") ? [] : ["minecraft"]),
     web_detect: () => [5173, 3000],
     web_share: ({ name, address }) => {
@@ -250,6 +269,8 @@ export function fakePlatform(): Platform {
     web_invite: ({ friendId, gameId }) => {
       const contact = friend.hosts.find((h) => h.id === friendId);
       const game = host.web_games.find((g) => g.id === gameId);
+      if (game?.couch === "split")
+        return host.enabled && game.split_guests?.includes(String(friendId)) ? null : invalid("Kein Platz zugewiesen.");
       if (!contact || !game || !host.enabled) return invalid("Spiel oder Freund gerade nicht erreichbar.");
       contact.web_invites = [
         ...contact.web_invites.filter((g) => !g.id.startsWith(`${game.id}-`)),

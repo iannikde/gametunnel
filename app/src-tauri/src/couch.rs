@@ -1,5 +1,7 @@
 //! Nur der Host darf aus der aktuellen, lokal erzeugten Fensterauswahl wählen.
 //! Keine Pfade, Tastatureingaben oder URLs aus dem Webview übernehmen.
+pub mod split;
+
 use crate::{commands::CommandError, state::AppState};
 use gametunnel_core::couch::{CouchMode, Session};
 use tauri::{AppHandle, Runtime, State};

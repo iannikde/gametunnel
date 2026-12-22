@@ -5,6 +5,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
+use iroh::EndpointId;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -27,6 +28,10 @@ pub enum WebError {
     CouchBusy,
     #[error("Es ist schon jemand eingeladen. Beende die Runde, um den Gast zu wechseln")]
     GuestBusy,
+    #[error("Wähle für Split-Screen ein bis drei verschiedene Freunde aus")]
+    InvalidSeats,
+    #[error("Für diesen Freund ist in dieser Runde kein Platz vorgesehen")]
+    Unassigned,
     #[error("Höchstens {MAX_WEB_GAMES} Browser-Spiele gleichzeitig")]
     TooManyGames,
     #[error("Das Browser-Spiel wurde bereits beendet")]
@@ -57,6 +62,10 @@ pub struct WebGame {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub couch: Option<CouchMode>,
+    // Nur lokal beim Host, in der Reihenfolge der Spieler ab Platz 2.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split_guests: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -111,6 +120,7 @@ impl HostedGame {
                     .unwrap_or_else(|| "Browser-Spiel".into()),
                 port: target.port(),
                 couch: None,
+                split_guests: None,
             },
             target: WebTarget::Http(target),
             cancel: CancellationToken::new(),
@@ -121,16 +131,20 @@ impl HostedGame {
         let name = match session.mode() {
             CouchMode::Pong => "Couch-Koop · Doppel-Pong",
             CouchMode::Window => "Couch-Koop · Spielfenster",
+            CouchMode::Split => "Couch-Koop · Split-Screen",
         };
+        let split_guests = (session.mode() == CouchMode::Split)
+            .then(|| session.split_guests().map(ToString::to_string).collect());
         Ok(Self {
             info: WebGame {
                 id: random_id()?,
                 name: name.into(),
                 port: 0,
                 couch: Some(session.mode()),
+                split_guests,
             },
+            cancel: session.cancellation(),
             target: WebTarget::Couch(session),
-            cancel: CancellationToken::new(),
         })
     }
 
@@ -141,14 +155,29 @@ impl HostedGame {
         }
     }
 
-    pub fn grant(&self, session: &CancellationToken) -> Result<WebGrant, WebError> {
+    pub fn grant(
+        &self,
+        friend_id: &EndpointId,
+        session: &CancellationToken,
+    ) -> Result<WebGrant, WebError> {
+        let (target, name) = match &self.target {
+            WebTarget::Couch(room) if room.stopped() => return Err(WebError::UnknownGame),
+            WebTarget::Couch(room) if room.mode() == CouchMode::Split => {
+                let (guest, player) = room.guest_view(friend_id)?;
+                (
+                    WebTarget::Couch(guest),
+                    format!("Split-Screen · Spieler {player}"),
+                )
+            }
+            _ => (self.target.clone(), self.info.name.clone()),
+        };
         Ok(WebGrant {
             game_id: self.info.id.clone(),
             invite: WebInvite {
                 id: random_id()?,
-                name: self.info.name.clone(),
+                name,
             },
-            target: self.target.clone(),
+            target,
             cancel: session.child_token(),
         })
     }
@@ -272,12 +301,13 @@ mod tests {
     #[test]
     fn web_invite_lists_are_bounded_and_unambiguous() {
         let session = CancellationToken::new();
+        let id = iroh::SecretKey::generate().public();
         let game = HostedGame::new("Spiel", "127.0.0.1:5173".parse().unwrap()).unwrap();
         let mut invites = (0..MAX_WEB_GAMES)
-            .map(|_| game.grant(&session).unwrap().invite)
+            .map(|_| game.grant(&id, &session).unwrap().invite)
             .collect::<Vec<_>>();
         assert!(valid_invites(&invites));
-        invites.push(game.grant(&session).unwrap().invite);
+        invites.push(game.grant(&id, &session).unwrap().invite);
         assert!(!valid_invites(&invites));
         invites.pop();
         invites[0] = invites[1].clone();

@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 
 import type { FriendView, HostStatus } from "../requests/host";
 import { useConfirm } from "../store/confirm-store";
-import { useHostStore } from "../store/host-store";
+import { canInvite, useHostStore } from "../store/host-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
@@ -15,6 +15,7 @@ import { OpenError, PlayButton } from "./browser-play";
 import { displayName } from "./format";
 
 type WebGame = HostStatus["web_games"][number];
+const COUCH_NAMES = { pong: "Doppel-Pong", window: "Spielfenster", split: "Geteiltes Bild" };
 
 export function WebGameForm() {
   const address = useHostStore((s) => s.webAddress);
@@ -144,8 +145,10 @@ export function FriendActions({ status }: { status: HostStatus }) {
   const confirm = useConfirm();
   const friend = status.friends.find((item) => item.id === id);
   if (!friend) return null;
-  const hint = inviteHint(status, friend);
-  const couch = status.web_games.some((game) => game.couch);
+  const games = status.web_games.filter((game) => canInvite(game, friend.id));
+  const split = games.some((game) => game.couch === "split");
+  const hint = inviteHint(status, friend) ?? (!games.length ? "Alle Plätze in dieser Runde sind bereits vergeben." : null);
+  const couch = games.some((game) => game.couch);
 
   async function askRemoveFriend(person: FriendView) {
     const ok = await confirm({
@@ -165,9 +168,12 @@ export function FriendActions({ status }: { status: HostStatus }) {
       title={displayName(friend, status.friends)}
       description={
         hint ??
-        (couch
-          ? "Lade nur vertraute Freunde ein. Couch-Koop erlaubt einen Gast pro Runde. Bei Browser-Spielen teilst du den ganzen Server."
-          : "Lade nur vertraute Freunde ein. Sie bekommen Zugriff auf den ganzen ausgewählten Server. Zum Mitspielen brauchen sie Windows.")
+        (split
+          ? "Zum geteilten Bild kannst du diese Person erneut auf ihren Platz einladen." +
+            (games.length > 1 ? " Bei Browser-Spielen teilst du den ganzen Server." : "")
+          : couch
+            ? "Lade nur vertraute Freunde ein. Couch-Koop erlaubt einen Gast pro Runde. Bei Browser-Spielen teilst du den ganzen Server."
+            : "Lade nur vertraute Freunde ein. Sie bekommen Zugriff auf den ganzen ausgewählten Server. Zum Mitspielen brauchen sie Windows.")
       }
     >
       {error && (
@@ -175,13 +181,19 @@ export function FriendActions({ status }: { status: HostStatus }) {
           {error}
         </Notice>
       )}
-      {status.web_games.length > 0 && (
+      {games.length > 0 && (
         <ItemGroup label="Zum Spiel einladen">
-          {status.web_games.map((game) => (
+          {games.map((game) => (
             <Item
               key={game.id}
-              title={game.couch === "pong" ? "Doppel-Pong" : game.couch === "window" ? "Spielfenster" : game.name}
-              description={game.couch ? "Couch-Koop · 1 Gast" : `localhost:${game.port}`}
+              title={game.couch ? COUCH_NAMES[game.couch] : game.name}
+              description={
+                game.couch === "split"
+                  ? `Platz ${(game.split_guests?.indexOf(friend.id) ?? -1) + 2}`
+                  : game.couch
+                    ? "Couch-Koop · 1 Gast"
+                    : `localhost:${game.port}`
+              }
               trailing={
                 <Button disabled={busy || !!hint} aria-label={`Zu ${game.name} einladen`} onClick={() => void invite(game.id)}>
                   <Icon icon={Send} size={16} /> Einladen

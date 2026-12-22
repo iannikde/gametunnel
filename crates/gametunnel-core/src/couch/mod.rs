@@ -4,10 +4,13 @@ mod pong;
 mod viewer;
 
 use bytes::Bytes;
+use iroh::EndpointId;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
+
+use crate::web::WebError;
 
 pub(crate) use viewer::{http_response, play};
 
@@ -17,6 +20,7 @@ pub(crate) use viewer::{http_response, play};
 pub enum CouchMode {
     Pong,
     Window,
+    Split,
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
@@ -88,11 +92,17 @@ impl Seat {
 // Auch der Abbruch einer laufenden Anfrage muss das Gamepad sofort loslassen.
 struct Player<'a> {
     seat: &'a Seat,
+    private_frame: Option<&'a watch::Sender<Bytes>>,
     _permit: tokio::sync::SemaphorePermit<'a>,
 }
 impl Drop for Player<'_> {
     fn drop(&mut self) {
         self.seat.update(None);
+        // Den Ausschnitt vor der Freigabe des Platzes verwerfen. Ein neuer
+        // Browser beginnt immer mit einem leeren Bild und neutralem Gamepad.
+        if let Some(frame) = self.private_frame {
+            frame.send_replace(Bytes::new());
+        }
     }
 }
 
@@ -106,18 +116,92 @@ struct Inner {
     guest: Seat,
     picture: watch::Sender<Bytes>,
     status: watch::Sender<String>,
+    // Nur die lokale Vorschau kennt die Zuordnungen. Gast-Sitzungen behalten
+    // ausschließlich ihren eigenen Platz und teilen sich das Stoppsignal.
+    guests: Vec<(EndpointId, Session)>,
+    index: usize,
 }
 
 impl Session {
     pub fn new(mode: CouchMode) -> Self {
+        Self::create(mode, CancellationToken::new(), 0, Vec::new())
+    }
+
+    fn create(
+        mode: CouchMode,
+        stop: CancellationToken,
+        index: usize,
+        guests: Vec<(EndpointId, Self)>,
+    ) -> Self {
         Self(Arc::new(Inner {
             mode,
-            stop: CancellationToken::new(),
+            stop,
+            guests,
+            index,
             host: Seat::new(),
             guest: Seat::new(),
             picture: watch::channel(Bytes::new()).0,
             status: watch::channel("Warte auf das Spiel …".into()).0,
         }))
+    }
+
+    /// Platz 0 ist die lokale Vorschau. Die Reihenfolge der Gäste legt für
+    /// die ganze Runde fest, wer welchen Ausschnitt und welches Gamepad erhält.
+    pub fn split(guests: Vec<EndpointId>) -> Result<Self, WebError> {
+        if !(1..=3).contains(&guests.len())
+            || guests
+                .iter()
+                .enumerate()
+                .any(|(i, id)| guests[..i].contains(id))
+        {
+            return Err(WebError::InvalidSeats);
+        }
+        let stop = CancellationToken::new();
+        let guests = guests
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| {
+                (
+                    id,
+                    Self::create(CouchMode::Split, stop.clone(), i + 1, Vec::new()),
+                )
+            })
+            .collect();
+        Ok(Self::create(CouchMode::Split, stop, 0, guests))
+    }
+
+    pub(crate) fn split_guests(&self) -> impl Iterator<Item = &EndpointId> {
+        self.0.guests.iter().map(|(id, _)| id)
+    }
+
+    pub(crate) fn guest_view(&self, id: &EndpointId) -> Result<(Self, usize), WebError> {
+        let (_, guest) = self
+            .0
+            .guests
+            .iter()
+            .find(|(assigned, _)| assigned == id)
+            .ok_or(WebError::Unassigned)?;
+        Ok((guest.clone(), guest.0.index + 1))
+    }
+
+    fn guest_at(&self, index: usize) -> Option<&Self> {
+        self.0
+            .guests
+            .get(index.checked_sub(1)?)
+            .map(|(_, room)| room)
+    }
+
+    /// Die Vorschau steuert keinen virtuellen Controller.
+    pub fn slot_input(&self, index: usize) -> Option<(u16, i16, i16)> {
+        self.guest_at(index)?.read_input()
+    }
+
+    pub fn slot_frame(&self, index: usize, jpeg: Vec<u8>) {
+        if index == 0 && !self.0.guests.is_empty() {
+            self.publish(jpeg);
+        } else if let Some(guest) = self.guest_at(index) {
+            guest.publish(jpeg);
+        }
     }
 
     pub fn mode(&self) -> CouchMode {
@@ -128,11 +212,22 @@ impl Session {
         self.0.stop.cancel();
     }
 
+    pub(crate) fn cancellation(&self) -> CancellationToken {
+        self.0.stop.child_token()
+    }
+
     pub fn stopped(&self) -> bool {
         self.0.stop.is_cancelled()
     }
 
     pub fn input(&self) -> Option<(u16, i16, i16)> {
+        if self.mode() == CouchMode::Split {
+            return None;
+        }
+        self.read_input()
+    }
+
+    fn read_input(&self) -> Option<(u16, i16, i16)> {
         if self.stopped() {
             return None;
         }
@@ -141,6 +236,13 @@ impl Session {
     }
 
     pub fn frame(&self, jpeg: Vec<u8>) {
+        // Ein ungeteilter Frame darf niemals in einer Split-Runde landen.
+        if self.mode() != CouchMode::Split {
+            self.publish(jpeg);
+        }
+    }
+
+    fn publish(&self, jpeg: Vec<u8>) {
         if !self.stopped() && !jpeg.is_empty() && jpeg.len() <= 1024 * 1024 {
             // Bei noch fehlendem Gast keine Aufnahme des Spielfensters aufheben.
             let _ = self.0.picture.send(Bytes::from(jpeg));
@@ -159,7 +261,15 @@ impl Session {
 
     pub fn status(&self) -> String {
         let status = self.0.status.borrow().clone();
-        if !self.stopped() && self.0.guest.occupied() {
+        if !self.stopped() && !self.0.guests.is_empty() {
+            let count = self
+                .0
+                .guests
+                .iter()
+                .filter(|(_, slot)| slot.0.guest.occupied())
+                .count();
+            format!("Gäste verbunden: {count}/{}. {status}", self.0.guests.len())
+        } else if !self.stopped() && self.0.guest.occupied() {
             format!("Gast verbunden. {status}")
         } else {
             status
@@ -205,6 +315,39 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_accepts_only_unique_guests_and_never_uses_a_fallback_frame() {
+        let [a, b, c, d] = std::array::from_fn(|_| iroh::SecretKey::generate().public());
+        for invalid in [vec![], vec![a, a], vec![a, b, c, d]] {
+            assert!(matches!(
+                Session::split(invalid),
+                Err(WebError::InvalidSeats)
+            ));
+        }
+        let room = Session::split(vec![a, b, c]).unwrap();
+        let (guest, player) = room.guest_view(&c).unwrap();
+        assert_eq!(player, 4);
+        assert!(guest.guest_view(&b).is_err());
+        assert!(room.guest_view(&d).is_err());
+        assert!(room.slot_input(0).is_none());
+        assert!(room.slot_input(4).is_none());
+        assert_eq!(room.slot_input(3), Some((0, 0, 0)));
+        let host_picture = room.0.picture.subscribe();
+        let guest_picture = guest.0.picture.subscribe();
+        room.frame(vec![7]);
+        room.slot_frame(4, vec![8]);
+        assert!(!host_picture.has_changed().unwrap());
+        assert!(!guest_picture.has_changed().unwrap());
+        room.slot_frame(0, vec![1]);
+        room.slot_frame(3, vec![4]);
+        assert_eq!(host_picture.borrow().as_ref(), &[1]);
+        assert_eq!(guest_picture.borrow().as_ref(), &[4]);
+        room.stop();
+        assert!(guest.stopped());
+        assert!(room.slot_input(3).is_none());
+    }
+
     #[test]
     fn one_pad_only_and_old_input_expires() {
         assert_eq!(Pad::parse(&[0, 4, 0, 0, 0, 0, 0], false), None);

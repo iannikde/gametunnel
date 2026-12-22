@@ -94,12 +94,14 @@ Vor der Umstellung prüft die App vorhandene Verläufe. Bis zum letzten atomaren
 
 ### Couch-Koop
 
-Für die Vorschau und einen eingeladenen Gast verwendet der Host die bestehenden HTTPS-Sitzungen. Der interne Spieltyp ersetzt das HTTP-Ziel. Es gibt keinen zusätzlichen Spielport. Die Rolle ergibt sich aus dem Vorschau- bzw. Einladungsweg. Jede Rolle hat genau einen Platz. Ein Gast kann weder die Rolle noch das zu teilende Fenster vorgeben.
+Für die Vorschau und die eingeladenen Gäste verwendet der Host die bestehenden HTTPS-Sitzungen. Der interne Spieltyp ersetzt das HTTP-Ziel. Es gibt keinen zusätzlichen Spielport. Doppel-Pong und das ganze Spielfenster erlauben einen Gast. Bei festem Split-Screen bindet der Host ein bis drei Gäste vor der ersten Einladung an individuelle Plätze. Die Zuordnung erfolgt nach der angemeldeten GameTunnel-Identität. Der Browser kann weder seinen Platz noch das zu teilende Fenster vorgeben.
 
 Der Browser bekommt JPEG-Einzelbilder über einen WebSocket und liefert die Belegung eines Gamepads zurück. Höchstens drei Bilder warten auf eine Quittung. Unter Last wird nur das neueste weitere Bild vorgehalten. Nach 250 ms ohne Eingabe wird das Gamepad neutral. Bei Abbruch der Freigabe endet der Datenstrom. Der Windows-Adapter verwirft zusätzlich alle Eingaben bei Fokusverlust und wartet nach dem Wechsel auf Neutralstellung.
 
 - `couch/pong.rs` kennt nur zwei lokale Achsen und die verstrichene Zeit. Es gibt eine Simulation auf dem Host. Beim Beitritt ersetzt das Gast-Gamepad die lokale zweite Achse. Beide Browser erhalten das Bild derselben Partie.
 - Für Windows bindet der Host die Aufnahme über Windows.Graphics.Capture an ein ausdrücklich ausgewähltes Fenster. Vor dem Senden wird dessen Identität und der Fokus geprüft. Der Adapter erzeugt bis zu 25 Bilder pro Sekunde mit höchstens 960 × 540 Pixeln. Die App lädt VIIPER nach Zustimmung mit fester Prüfsumme und erzeugt einen virtuellen Xbox-Controller. Es gibt weder Eingriffe in den Spielprozess noch Schreibzugriffe auf Spieldateien oder Fernsteuerung von Tastatur und Maus. Ton wird bisher nicht übertragen.
+- Bei **Bild aufteilen** erhält nur die lokale App ein Standbild zur Auswahl. Die Rechtecke beziehen sich auf Originalpixel, müssen im Fenster liegen und dürfen einander nicht überlappen. Ändert sich die Bildgröße, endet die Übertragung. Die Aufteilung folgt keiner beweglichen Trennlinie. Die optionale Ansicht für Platz 1 zeigt die lokalen BGRA-Pixel über dem Spielfenster an, ohne selbst den Fokus anzunehmen.
+- Der Windows-Adapter schneidet die Bereiche vor der Skalierung und JPEG-Kodierung zu. Jeder Gast hat einen eigenen Bildpuffer, WebSocket, Eingabestatus und virtuellen Controller. Eine VIIPER-Instanz stellt die Geräte bereit. XInput prüft jeden neuen Platz einzeln. Welche Figur das Spiel einem Controller zuweist, entscheidet das Spiel. Ein Abbruch der Runde beendet alle zugehörigen Datenströme.
 
 ## Wege und Relays
 

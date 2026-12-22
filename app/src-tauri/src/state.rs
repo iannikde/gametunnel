@@ -18,6 +18,9 @@ pub struct AppState {
     /// Nur das vom Updater geprüfte Manifest, nie URLs aus dem Webview.
     pub update: tokio::sync::Mutex<Option<serde_json::Value>>,
     pub browsers: tokio::sync::Mutex<crate::web::Sessions>,
+    /// Nur die Kennung und Originalgröße der letzten lokalen Vorschau.
+    #[cfg(windows)]
+    pub split_preview: tokio::sync::Mutex<Option<(u64, u32, u32)>>,
 }
 
 impl AppState {
@@ -28,6 +31,8 @@ impl AppState {
             quitting: AtomicBool::new(false),
             update: tokio::sync::Mutex::new(None),
             browsers: Default::default(),
+            #[cfg(windows)]
+            split_preview: Default::default(),
         }
     }
 

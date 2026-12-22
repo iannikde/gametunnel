@@ -59,6 +59,9 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
         .max_frame_size(Some(128));
     let mut socket = WebSocketStream::from_raw_socket(io, Role::Server, Some(config)).await;
     let room = &session.0;
+    if session.stopped() || room.mode == CouchMode::Split && local != (room.index == 0) {
+        return;
+    }
     let seat = if local { &room.host } else { &room.guest };
     let Ok(permit) = seat.permit.try_acquire() else {
         let _ = socket.send(Message::text("full")).await;
@@ -66,19 +69,22 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     };
     let _player = Player {
         seat,
+        private_frame: (room.mode == CouchMode::Split).then_some(&room.picture),
         _permit: permit,
     };
+    // subscribe() betrachtet das vorherige Bild als gelesen. Erst ein neuer
+    // Frame darf Eingaben von diesem Browser freischalten.
+    let mut picture = room.picture.subscribe();
     let pong = room.mode == CouchMode::Pong;
     let role = if local { "host" } else { "guest" };
-    let kind = if pong { "pong" } else { "window" };
-    if socket
-        .send(Message::text(format!("{kind}:{role}")))
-        .await
-        .is_err()
-    {
+    let hello = match room.mode {
+        CouchMode::Pong => format!("pong:{role}"),
+        CouchMode::Window => format!("window:{role}"),
+        CouchMode::Split => format!("split:{}:{role}", room.index + 1),
+    };
+    if socket.send(Message::text(hello)).await.is_err() {
         return;
     }
-    let mut picture = room.picture.subscribe();
     let mut status = room.status.subscribe();
     status.mark_changed();
     let mut was_joined = None;

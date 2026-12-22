@@ -4,4 +4,4 @@ import type { CouchMode } from "./CouchMode";
 /**
  * Ein nur für diese Laufzeit eingerichtetes Spiel aus Sicht des Hosts.
  */
-export type WebGame = { id: string, name: string, port: number, couch?: CouchMode, };
+export type WebGame = { id: string, name: string, port: number, couch?: CouchMode, split_guests?: Array<string>, };

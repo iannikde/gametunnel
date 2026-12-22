@@ -35,8 +35,9 @@ ts-rs = "12"
 zeroize = "1.9.2"
 
 [target.'cfg(windows)'.dependencies]
+base64 = "0.22"
 gametunnel-controller-test = { path = "../../crates/gametunnel-controller-test" }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tauri = { version = "2", features = ["tray-icon", "test"] }

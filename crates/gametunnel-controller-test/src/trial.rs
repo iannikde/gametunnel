@@ -1,6 +1,6 @@
 use crate::{
     assets::Tools,
-    controller::Controller,
+    controller::{Controller, Hub},
     controls::{Keys, Sample},
     platform,
 };
@@ -67,7 +67,8 @@ pub fn run() -> Result<()> {
         before.contains(&None),
         "Alle vier Xbox-Plätze sind belegt. Trenne einen Controller und starte erneut."
     );
-    let mut pad = Controller::connect(&tools.viiper, dir.path(), || true)?;
+    let hub = Hub::connect(&tools.viiper, dir.path(), || true)?;
+    let mut pad = hub.attach()?;
     let slot = pad.verify(before, || true)?;
     println!(
         "OK  Virtueller Xbox-Controller auf Platz {} reagiert.",
@@ -76,6 +77,7 @@ pub fn run() -> Result<()> {
     println!("\nC-Dogs SDL startet. Wähle 2 Spieler und drücke erst X, dann U.\n");
     let result = play(&tools, &mut pad, slot);
     drop(pad);
+    drop(hub);
     let deadline = Instant::now() + Duration::from_secs(3);
     while platform::slots()[slot].is_some() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(100));
@@ -88,7 +90,7 @@ pub fn run() -> Result<()> {
     result
 }
 
-fn play(tools: &Tools, pad: &mut Controller, slot: usize) -> Result<()> {
+fn play(tools: &Tools, pad: &mut Controller<'_>, slot: usize) -> Result<()> {
     let mut command = Command::new(&tools.game);
     // Eigene Belegung und Netzwerkoptionen einer vorhandenen Installation ignorieren.
     command

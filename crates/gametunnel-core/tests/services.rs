@@ -23,7 +23,7 @@ use gametunnel_core::friend::{FriendService, FriendStatus, HostView, SessionStat
 use gametunnel_core::host::{HostError, HostService, HostStatus};
 use gametunnel_core::net::lan_ip;
 use gametunnel_core::profile::{CUSTOM_PROFILE_ID, PortSpec};
-use gametunnel_core::web::{WebError, WebInvite};
+use gametunnel_core::web::{WebAccess, WebError, WebInvite};
 use gametunnel_core::wire::{StreamKind, tcp_stream_header};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::presets;
@@ -672,16 +672,44 @@ async fn host_rejects_overlapping_ports() {
     assert!(err.to_string().contains("TCP 7777"), "{err}");
 }
 
+type PadSocket = tokio_tungstenite::WebSocketStream<
+    tokio::io::Join<iroh::endpoint::RecvStream, iroh::endpoint::SendStream>,
+>;
+
+async fn open_pad(access: &WebAccess, path: &str, expected: &str) -> PadSocket {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::{
+        client_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+    let (writer, reader) = access.open().await.unwrap();
+    let name = "spiel-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.gt-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.localhost:54000";
+    let mut request = format!("wss://{name}{path}").into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("origin", format!("https://{name}").parse().unwrap());
+    let mut socket =
+        tokio::time::timeout(WAIT, client_async(request, tokio::io::join(reader, writer)))
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+    let role = tokio::time::timeout(WAIT, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(role, Message::text(expected));
+    socket
+}
+
 /// Führt das Bild eines Testfensters und einen Gastcontroller über zwei echte
 /// GameTunnel-Dienste. Keine Fensterfreigabe und kein Treiber im Testprozess.
 #[tokio::test]
 async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
     use futures_util::{SinkExt, StreamExt};
     use gametunnel_core::couch::{CouchMode, Session};
-    use tokio_tungstenite::{
-        client_async,
-        tungstenite::{Message, client::IntoClientRequest},
-    };
+    use tokio_tungstenite::tungstenite::Message;
 
     let ep = host_endpoint().await;
     let host = HostService::start(ep.clone(), temp_dir("couch")).unwrap();
@@ -702,24 +730,7 @@ async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
     assert_eq!(host.invite_web_game(&b, &id), Err(WebError::GuestBusy));
     assert!(bob.web_access(&ep.id(), &invite.id).is_err());
     let access = alice.web_access(&ep.id(), &invite.id).unwrap();
-    let (writer, reader) = access.open().await.unwrap();
-    let name = "spiel-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.gt-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.localhost:54000";
-    let mut request = format!("wss://{name}/pad").into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("origin", format!("https://{name}").parse().unwrap());
-    let mut socket =
-        tokio::time::timeout(WAIT, client_async(request, tokio::io::join(reader, writer)))
-            .await
-            .unwrap()
-            .unwrap()
-            .0;
-    let role = tokio::time::timeout(WAIT, socket.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(role, Message::text("window:guest"));
+    let mut socket = open_pad(&access, "/pad", "window:guest").await;
     let frame = vec![0xff, 0xd8, 0xff, 0xd9];
     tokio::time::timeout(WAIT, async {
         loop {
@@ -754,6 +765,158 @@ async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
     tokio::time::timeout(WAIT, granted.cancellation().cancelled())
         .await
         .unwrap();
+    assert!(host.snapshot().web_games.is_empty());
+    host.shutdown();
+    ep.close().await;
+}
+
+async fn take_picture(socket: &mut PadSocket, expected: &[u8]) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    loop {
+        if let Message::Binary(bytes) = socket.next().await.unwrap().unwrap() {
+            assert_eq!(bytes.as_ref(), expected);
+            socket.send(Message::binary(vec![0])).await.unwrap();
+            return;
+        }
+    }
+}
+
+/// Zwei echte WebSocket-Upgrades auf verschiedenen, angemeldeten Verbindungen.
+/// Ein dritter Freund hat eine Verbindung zum Host, aber keinen Platz.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
+    use futures_util::{SinkExt, StreamExt};
+    use gametunnel_core::couch::{CouchMode, Session};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let ep = host_endpoint().await;
+    let host = HostService::start(ep.clone(), temp_dir("split")).unwrap();
+    host.set_target_ip(Some(TEST_TARGET)).unwrap();
+    host.set_password("geheim").unwrap();
+    host.set_enabled(true).unwrap();
+    let (a, alice) = web_friend(&ep).await;
+    let (b, bob) = web_friend(&ep).await;
+    let (c, carol) = web_friend(&ep).await;
+    let offline = SecretKey::generate().public();
+    let invalid = Session::split(vec![a, offline]).unwrap();
+    assert_eq!(host.add_split(invalid), Err(WebError::Offline));
+    assert!(host.snapshot().web_games.is_empty());
+    assert!(alice.snapshot().hosts[0].web_invites.is_empty());
+
+    let room = Session::split(vec![a, b]).unwrap();
+    host.add_split(room.clone()).unwrap();
+    assert_eq!(
+        host.add_couch(Session::new(CouchMode::Window)),
+        Err(WebError::CouchBusy)
+    );
+    let games = host.snapshot().web_games;
+    assert_eq!(games.len(), 1);
+    let id = &games[0].id;
+    assert_eq!(games[0].couch, Some(CouchMode::Split));
+    assert_eq!(
+        games[0].split_guests,
+        Some(vec![a.to_string(), b.to_string()])
+    );
+    assert_eq!(host.invite_web_game(&c, id), Err(WebError::Unassigned));
+    assert!(carol.snapshot().hosts[0].web_invites.is_empty());
+    let first = next_invite(&alice, "").await;
+    let other = next_invite(&bob, "").await;
+    assert_eq!(first.name, "Split-Screen · Spieler 2");
+    assert_eq!(other.name, "Split-Screen · Spieler 3");
+    assert_ne!(first.id, other.id);
+    assert!(bob.web_access(&ep.id(), &first.id).is_err());
+    assert!(alice.web_access(&ep.id(), &other.id).is_err());
+    assert!(carol.web_access(&ep.id(), &first.id).is_err());
+    let left = alice.web_access(&ep.id(), &first.id).unwrap();
+    let right = bob.web_access(&ep.id(), &other.id).unwrap();
+    // Ein Gast kann seinen Platz weder per URL wechseln noch doppelt besetzen.
+    let mut one = open_pad(&left, "/pad?slot=2", "split:2:guest").await;
+    let mut two = open_pad(&right, "/pad?slot=0", "split:3:guest").await;
+    drop(open_pad(&left, "/pad", "full").await);
+    tokio::time::timeout(WAIT, async {
+        room.slot_frame(0, vec![42]);
+        room.frame(vec![43]);
+        room.slot_frame(1, vec![1, 2, 3]);
+        room.slot_frame(2, vec![4, 5, 6]);
+        take_picture(&mut one, &[1, 2, 3]).await;
+        take_picture(&mut two, &[4, 5, 6]).await;
+        one.send(Message::binary(vec![1, 16, 7, 0, 20, 0, 0]))
+            .await
+            .unwrap();
+        two.send(Message::binary(vec![2, 32, 8, 0, 21, 0, 0]))
+            .await
+            .unwrap();
+        while room.slot_input(1) != Some((4097, 7, 20)) || room.slot_input(2) != Some((8194, 8, 21))
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    alice.remove_host(&ep.id()).unwrap();
+    wait_for(&mut host.status(), "Gast getrennt", |s| {
+        s.friends.iter().any(|f| f.id == a.to_string() && !f.online)
+    })
+    .await;
+    assert!(left.cancellation().is_cancelled());
+    assert!(!right.cancellation().is_cancelled());
+    assert_eq!(host.invite_web_game(&c, id), Err(WebError::Unassigned));
+    alice.add_host(ep.id(), None).unwrap();
+    wait_for(&mut alice.status(), "Erneut verbunden", |s| {
+        s.hosts[0].state == SessionState::Online
+    })
+    .await;
+    assert!(alice.snapshot().hosts[0].web_invites.is_empty());
+    host.invite_web_game(&a, id).unwrap();
+    let renewed = next_invite(&alice, &first.id).await;
+    assert_eq!(renewed.name, first.name);
+    let again = alice.web_access(&ep.id(), &renewed.id).unwrap();
+    let mut new_socket = open_pad(&again, "/pad", "split:2:guest").await;
+    assert_eq!(room.slot_input(1), Some((0, 0, 0)));
+    tokio::time::timeout(WAIT, async {
+        // Bis zur Antwort auf den Ping darf noch kein altes Bild ankommen.
+        new_socket
+            .send(Message::Ping(vec![7].into()))
+            .await
+            .unwrap();
+        loop {
+            let item = new_socket.next().await.unwrap().unwrap();
+            assert!(!item.is_binary());
+            if item.is_pong() {
+                break;
+            }
+        }
+        room.slot_frame(1, vec![7, 8, 9]);
+        take_picture(&mut new_socket, &[7, 8, 9]).await;
+        room.slot_frame(2, vec![10, 11, 12]);
+        take_picture(&mut two, &[10, 11, 12]).await;
+    })
+    .await
+    .unwrap();
+
+    let preview = host.local_web_game(id).unwrap().cancellation();
+    room.stop();
+    room.set_status("Aufnahme beendet".into());
+    assert!(preview.is_cancelled());
+    assert!(host.local_web_game(id).is_err());
+    assert_eq!(host.couch_status(id).unwrap(), "Aufnahme beendet");
+    assert_eq!(host.invite_web_game(&a, id), Err(WebError::UnknownGame));
+    for (index, access) in [(1, again), (2, right)] {
+        assert_eq!(room.slot_input(index), None);
+        tokio::time::timeout(WAIT, access.cancellation().cancelled())
+            .await
+            .unwrap();
+        assert!(access.open().await.is_err());
+    }
+    host.remove_web_game(id).unwrap();
+    assert!(host.snapshot().web_games.is_empty());
+
+    let fresh = Session::split(vec![a, b]).unwrap();
+    host.add_split(fresh.clone()).unwrap();
+    host.set_enabled(false).unwrap();
+    assert!(fresh.stopped());
     assert!(host.snapshot().web_games.is_empty());
     host.shutdown();
     ep.close().await;

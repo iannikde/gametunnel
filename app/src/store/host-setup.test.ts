@@ -75,6 +75,41 @@ describe("Einrichtung zum Hosten", () => {
     expect(hostStep({ ...ready, servers: [], target_ip_fixed: true, target_ip: null })).toBe("network");
   });
 
+  it("verbindet für Couch-Koop ohne Spiel erst nach Passwort und bewusstem Start", async () => {
+    vi.useFakeTimers();
+    const empty = { ...ready, servers: [] };
+    useHostStore.setState({ status: { ...empty, has_password: false } });
+    const store = useHostStore.getState();
+    store.openDialog("add-server", "couch");
+    store.prepareCouch();
+    expect(useHostStore.getState()).toMatchObject({ dialog: "password", couchLobby: true });
+    expect(await store.setEnabled(true)).toBe(false);
+    expect(await store.copyInvite()).toBe(false);
+    useHostStore.setState({ status: empty, dialog: null });
+    expect(host.setHostingEnabled).not.toHaveBeenCalled();
+    expect(await store.setEnabled(true)).toBe(true);
+    useHostStore.setState({ status: { ...empty, enabled: true } });
+    expect(await store.copyInvite()).toBe(true);
+    expect(await store.setEnabled(false)).toBe(true);
+    expect(useHostStore.getState().couchLobby).toBe(false);
+    vi.runAllTimers();
+  });
+
+  it("lässt im Splitscreen nur bereits zugewiesene Gäste erneut einladen", async () => {
+    vi.useFakeTimers();
+    const game = { id: "split", name: "Rennen", couch: "split" as const, split_guests: ["a"], port: 0 };
+    const friend = { id: "a", name: "Max", path: null, online: true, web_supported: true };
+    useHostStore.setState({ status: { ...ready, enabled: true, friends: [friend, { ...friend, id: "b" }], web_games: [game] } });
+    const store = useHostStore.getState();
+    store.openFriend("b");
+    expect(await store.inviteWeb(game.id)).toBe(false);
+    store.openFriend("a");
+    expect(await store.inviteWeb("alt")).toBe(false);
+    expect(await store.inviteWeb(game.id)).toBe(true);
+    expect(web.inviteToWebGame).toHaveBeenCalledExactlyOnceWith("a", game.id);
+    vi.runAllTimers();
+  });
+
   it("findet lokale Spiele nur auf Wunsch und verwirft verspätete Ergebnisse", async () => {
     const store = useHostStore.getState();
     store.openDialog("add-server", "web");

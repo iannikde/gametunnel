@@ -25,12 +25,15 @@ use crate::control::{
     DenyReason, FriendMessage, HelloAuth, HostMessage, PROTOCOL_VERSION, ServerInfo, ServerStatus,
     read_message, write_message,
 };
+use crate::couch::{CouchMode, Session as CouchSession};
 use crate::forward::host::{HostForwarder, PortGrants};
 use crate::net::{lan_ip, tcp_port_open};
 use crate::paths::{PathSnapshot, current_path, watch_path_switches};
 use crate::profile::{CUSTOM_PROFILE_ID, PortSpec, Protocol, find_builtin};
 use crate::query::{query_port, satisfactory_responds};
-use crate::web::{HostedGame, MAX_WEB_GAMES, WebError, WebGame, WebGrant, WebLocalAccess};
+use crate::web::{
+    HostedGame, MAX_WEB_GAMES, WebError, WebGame, WebGrant, WebLocalAccess, WebTarget,
+};
 use crate::wire::StreamKind;
 use limiter::{Attempt, AttemptLimiter};
 
@@ -116,6 +119,7 @@ pub struct HostService {
 }
 
 struct Inner {
+    runtime: tokio::runtime::Handle,
     chat: Chat,
     endpoint: Endpoint,
     dir: ConfigDir,
@@ -144,6 +148,24 @@ impl Access {
         self.revision += 1;
         for (_, session) in self.sessions.drain() {
             session.close(CLOSE_REPLACED, b"hosting changed");
+        }
+    }
+
+    fn web_session(&self, id: &EndpointId) -> Result<&Session, WebError> {
+        let session = self
+            .sessions
+            .get(id)
+            .filter(|s| !s.removed.is_cancelled() && s.conn.close_reason().is_none())
+            .ok_or(WebError::Offline)?;
+        if !session.web_supported {
+            return Err(WebError::Unsupported);
+        }
+        Ok(session)
+    }
+
+    fn revoke_game(&self, id: &str) {
+        for session in self.sessions.values() {
+            session.replace_grant(id, None);
         }
     }
 
@@ -254,6 +276,7 @@ impl HostService {
             friends: Vec::new(),
         };
         let inner = Arc::new(Inner {
+            runtime: tokio::runtime::Handle::current(),
             chat,
             endpoint,
             dir,
@@ -387,45 +410,100 @@ impl HostService {
     /// Merkt sich das Spiel nur lokal. Noch hat kein Freund Zugriff.
     pub fn add_web_game(&self, name: &str, target: SocketAddr) -> Result<(), WebError> {
         let game = HostedGame::new(name, target)?;
-        self.add_game(game)
+        let mut access = self.game_access()?;
+        if access
+            .web_games
+            .iter()
+            .any(|g| matches!(&g.target,WebTarget::Http(addr) if *addr==target))
+        {
+            return Err(WebError::Duplicate);
+        }
+        access.web_games.push(game);
+        self.inner.refresh_status(&access);
+        Ok(())
     }
 
-    pub fn add_couch(&self, session: crate::couch::Session) -> Result<(), WebError> {
-        self.add_game(HostedGame::couch(session.clone())?)?;
-        if session.mode() == crate::couch::CouchMode::Pong {
-            session.start_pong();
+    fn game_access(&self) -> Result<MutexGuard<'_, Access>, WebError> {
+        let access = lock(&self.inner.access);
+        if self.inner.shutdown.is_cancelled() {
+            return Err(WebError::UnknownGame);
+        }
+        if access.web_games.len() >= MAX_WEB_GAMES {
+            return Err(WebError::TooManyGames);
+        }
+        Ok(access)
+    }
+
+    pub fn add_couch(&self, session: CouchSession) -> Result<(), WebError> {
+        if session.mode() == CouchMode::Split {
+            return Err(WebError::InvalidSeats);
+        }
+        self.start_couch(session)
+    }
+
+    pub fn add_split(&self, session: CouchSession) -> Result<(), WebError> {
+        if session.mode() != CouchMode::Split || session.split_guests().next().is_none() {
+            return Err(WebError::InvalidSeats);
+        }
+        self.start_couch(session)
+    }
+
+    fn start_couch(&self, room: CouchSession) -> Result<(), WebError> {
+        let mut access = self.game_access()?;
+        if room.stopped() {
+            return Err(WebError::UnknownGame);
+        }
+        if access.web_games.iter().any(|g| g.info.couch.is_some()) {
+            return Err(WebError::CouchBusy);
+        }
+
+        // Unter derselben Sperre zuerst alle Plätze und Kennungen vorbereiten.
+        // Ein offline gegangener Gast hinterlässt keine teilweise gestartete Runde.
+        let game = HostedGame::couch(room.clone())?;
+        let grants = room
+            .split_guests()
+            .map(|id| {
+                let peer = access.web_session(id)?;
+                let grant = game.grant(id, &peer.removed)?;
+                Ok((peer, grant))
+            })
+            .collect::<Result<Vec<_>, WebError>>()?;
+        for (peer, grant) in grants {
+            peer.replace_grant(&game.info.id, Some(grant));
+        }
+        let id = game.info.id.clone();
+        let stop = room.cancellation();
+        access.web_games.push(game);
+        self.inner.refresh_status(&access);
+        drop(access);
+
+        if room.mode() == CouchMode::Pong {
+            room.start_pong();
+        } else {
+            // Auch bei einem Aufnahme- oder Treiberfehler alle Einladungen
+            // zurückziehen. Den Fehler kann der Host bis zum Beenden lesen.
+            let inner = Arc::downgrade(&self.inner);
+            self.inner.runtime.spawn(async move {
+                stop.cancelled().await;
+                if let Some(inner) = inner.upgrade() {
+                    lock(&inner.access).revoke_game(&id);
+                }
+            });
         }
         Ok(())
     }
 
     pub fn couch_status(&self, id: &str) -> Result<String, WebError> {
-        match self.local_web_game(id)?.target {
-            crate::web::WebTarget::Couch(session) => Ok(session.status()),
+        let access = lock(&self.inner.access);
+        match access
+            .web_games
+            .iter()
+            .find(|g| g.info.id == id)
+            .map(|g| &g.target)
+        {
+            Some(WebTarget::Couch(room)) => Ok(room.status()),
             _ => Err(WebError::UnknownGame),
         }
-    }
-
-    fn add_game(&self, game: HostedGame) -> Result<(), WebError> {
-        use crate::web::WebTarget;
-        let mut access = lock(&self.inner.access);
-        if self.inner.shutdown.is_cancelled() {
-            return Err(WebError::UnknownGame);
-        }
-        for existing in &access.web_games {
-            match (&existing.target, &game.target) {
-                (WebTarget::Http(a), WebTarget::Http(b)) if a == b => {
-                    return Err(WebError::Duplicate);
-                }
-                (WebTarget::Couch(_), WebTarget::Couch(_)) => return Err(WebError::CouchBusy),
-                _ => {}
-            }
-        }
-        if access.web_games.len() >= MAX_WEB_GAMES {
-            return Err(WebError::TooManyGames);
-        }
-        access.web_games.push(game);
-        self.inner.refresh_status(&access);
-        Ok(())
     }
 
     /// Für die lokale Vorschau muss Hosten nicht eingeschaltet sein.
@@ -434,6 +512,7 @@ impl HostService {
             .web_games
             .iter()
             .find(|g| g.info.id == id)
+            .filter(|g| !matches!(&g.target, WebTarget::Couch(room) if room.stopped()))
             .map(HostedGame::local_access)
             .ok_or(WebError::UnknownGame)
     }
@@ -445,9 +524,7 @@ impl HostService {
             return Err(WebError::UnknownGame);
         };
         access.web_games.remove(index);
-        for session in access.sessions.values() {
-            session.replace_grant(id, None);
-        }
+        access.revoke_game(id);
         self.inner.refresh_status(&access);
         Ok(())
     }
@@ -460,18 +537,8 @@ impl HostService {
             .iter()
             .find(|g| g.info.id == game_id)
             .ok_or(WebError::UnknownGame)?;
-        let session = access
-            .sessions
-            .get(friend_id)
-            .filter(|s| !s.removed.is_cancelled() && s.conn.close_reason().is_none())
-            .ok_or(WebError::Offline)?;
-        if !session.web_supported {
-            return Err(WebError::Unsupported);
-        }
-        if matches!(&game.target, crate::web::WebTarget::Couch(room) if room.stopped()) {
-            return Err(WebError::UnknownGame);
-        }
-        if game.info.couch.is_some()
+        let session = access.web_session(friend_id)?;
+        if matches!(game.info.couch, Some(CouchMode::Pong | CouchMode::Window))
             && access.sessions.iter().any(|(id, other)| {
                 id != friend_id
                     && other
@@ -483,7 +550,7 @@ impl HostService {
         {
             return Err(WebError::GuestBusy);
         }
-        session.replace_grant(game_id, Some(game.grant(&session.removed)?));
+        session.replace_grant(game_id, Some(game.grant(friend_id, &session.removed)?));
         Ok(())
     }
 
@@ -558,9 +625,9 @@ impl Inner {
         // Wenn der Nutzer das Hosten beendet, auch die Fensteraufnahme und
         // den virtuellen Controller freigeben. Normale Spiele bleiben gemerkt.
         if access.config.enabled && !config.enabled {
-            access
-                .web_games
-                .retain(|game| game.info.couch != Some(crate::couch::CouchMode::Window));
+            access.web_games.retain(|game| {
+                !matches!(game.info.couch, Some(CouchMode::Window | CouchMode::Split))
+            });
         }
         if target != access.target || config.servers != access.config.servers {
             self.probe_changed.notify_one();
