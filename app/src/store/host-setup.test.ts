@@ -93,6 +93,14 @@ describe("Einrichtung zum Hosten", () => {
     expect(web.inviteToWebGame).not.toHaveBeenCalled();
   });
 
+  it.each(["localhost:5173", "5173"])("übergibt auch %s ohne http-Präfix an die lokale Prüfung", async (address) => {
+    const store = useHostStore.getState();
+    store.openDialog("add-server", "web");
+    store.setWebAddress(address);
+    expect(await store.shareWeb("Sternenjagd")).toBe(true);
+    expect(web.shareWebGame).toHaveBeenCalledExactlyOnceWith("Sternenjagd", address);
+  });
+
   it("hostet auch nur ein Browser-Spiel und lädt ausschließlich den ausgewählten, kompatiblen Freund ein", async () => {
     vi.useFakeTimers();
     const game = { id: "spiel", name: "Rennen", port: 5173 };

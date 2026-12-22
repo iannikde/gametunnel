@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Das Eingabefeld für Browser-Spiele zeigt Adresse und Port ohne `http://` als Beispiel. Die volle HTTP-Adresse bleibt gültig.
+
 - Mit dem Beispielspiel [Sternenjagd](scripts/sternenjagd) könnt ihr Browser-Einladungen und den gemeinsamen Spielstand zu zweit ausprobieren. Nur der Host startet den Spielserver.
 
 ## 0.3.0 – 2026-12-22

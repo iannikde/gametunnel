@@ -147,7 +147,7 @@ export function fakePlatform(): Platform {
     host_detect_servers: () => (host.servers.some((s) => s.profile_id === "minecraft") ? [] : ["minecraft"]),
     web_detect: () => [5173, 3000],
     web_share: ({ name, address }) => {
-      const port = Number(String(address).match(/^(?:http:\/\/(?:localhost|127\.0\.0\.1):)?(\d{1,5})\/?$/)?.[1]);
+      const port = Number(String(address).match(/^(?:http:\/\/)?(?:(?:localhost|127\.0\.0\.1|\[::1\]):)?(\d{1,5})\/?$/)?.[1]);
       if (!port || port > 65535) return invalid("Bitte eine lokale Spieladresse mit gültigem Port angeben.");
       if (host.web_games.some((game) => game.port === port)) return invalid("Das Spiel wurde bereits hinzugefügt.");
       host.web_games.push({ id: String(port), name: String(name), port });

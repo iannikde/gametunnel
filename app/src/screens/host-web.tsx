@@ -41,12 +41,15 @@ export function WebGameForm() {
           <div className="flex gap-2">
             <Input
               {...wiring}
+              name="address"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
               required
-              placeholder="http://localhost:5173"
+              placeholder="localhost:5173 oder 5173"
               className="min-w-0"
               autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
               spellCheck={false}
             />
             <Button disabled={busy || searching} onClick={() => void detect()} aria-label="Lokale Server suchen" className="px-3">
@@ -62,7 +65,7 @@ export function WebGameForm() {
             {ports.length ? "Adresse wählen" : "Nichts gefunden. Füge die Adresse aus dem Terminal ein."}
           </p>
           {ports.map((port) => (
-            <Button key={port} className="px-3 font-mono" onClick={() => setAddress(`http://localhost:${port}`)}>
+            <Button key={port} className="px-3 font-mono" onClick={() => setAddress(`localhost:${port}`)}>
               localhost:{port}
             </Button>
           ))}
