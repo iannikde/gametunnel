@@ -7,7 +7,7 @@ import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
 import type { HostStatus } from "../requests/generated/HostStatus";
 import type { HttpsStatus } from "../requests/generated/HttpsStatus";
-import type { UpdateInfo } from "../requests/generated/UpdateInfo";
+import type { UpdateCheck, UpdateInfo } from "../requests/update";
 
 const OWN_ID = "4f45862b5bb41ec2c6fd4a67404f1bcd35c5df5cba6da840a88b517b74d76771";
 const OTHER_ID = "d0c129aa082a9d91f58f0505872a9869df10f86ef3cc771c3755012c8c094946";
@@ -110,9 +110,14 @@ export function fakePlatform(): Platform {
   };
 
   const info: AppInfo = { version: "0.3.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
-  // Erst bei der nächsten Suche ein Beispiel zeigen. Die Vorschau lädt nichts herunter.
-  const update: UpdateInfo = { version: "1.0.0", major: true, notes: "Beispiel für eine neue Hauptversion in der Vorschau." };
-  let firstCheck = true;
+  // Das Beispielangebot erscheint erst nach Aktivierung. Die Vorschau lädt nichts herunter.
+  const update: UpdateInfo = {
+    version: "0.3.1-experimental.1",
+    experimental: true,
+    major: false,
+    notes: "In dieser Testversion kannst du den direkten Chat und Couch-Koop ausprobieren.",
+  };
+  let experimental = false;
   let localHttps: HttpsStatus = "missing";
   let inviteNumber = 0;
   const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
@@ -150,14 +155,19 @@ export function fakePlatform(): Platform {
   const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => info,
     updates_enabled: () => true,
-    check_update: () => {
-      const available = !firstCheck && info.version !== update.version;
-      firstCheck = false;
-      return available ? update : null;
+    experimental_updates: () => experimental,
+    set_experimental_updates: ({ enabled }) => {
+      experimental = enabled === true;
+      return null;
     },
-    install_update: async ({ version, confirmMajor, confirmConnections }) => {
+    check_update: (): UpdateCheck => ({
+      stable: "0.3.0",
+      experimental_unavailable: false,
+      available: experimental && info.version !== update.version ? update : null,
+    }),
+    install_update: async ({ version, confirmExperimental, confirmConnections }) => {
       const active = host.enabled || friend.hosts.some((h) => h.state.kind === "online");
-      if (version !== update.version || confirmMajor !== true || (active && confirmConnections !== true))
+      if (!experimental || version !== update.version || confirmExperimental !== true || (active && confirmConnections !== true))
         return invalid("Bestätigung fehlt.");
       for (const percent of [0, 25, 50, 75, 100]) {
         emit("update-progress", percent);

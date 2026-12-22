@@ -241,12 +241,19 @@ fn host_password_name_and_target() {
 fn updater_requires_an_installed_build_and_a_previous_check() {
     let app = TestApp::start();
     assert_eq!(app.ok("updates_enabled", json!({})), false);
+    assert_eq!(app.ok("experimental_updates", json!({})), false);
+    assert!(!app.dir.join("updates.toml").exists());
+    app.ok("set_experimental_updates", json!({"enabled":true}));
+    assert_eq!(app.ok("experimental_updates", json!({})), true);
+    app.ok("set_experimental_updates", json!({"enabled":false}));
+    assert_eq!(app.ok("experimental_updates", json!({})), false);
     assert_eq!(app.err("check_update", json!({}))["kind"], "failed");
     let error = app.err(
         "install_update",
         json!({
             "version": "0.2.1",
             "confirmMajor": true,
+            "confirmExperimental": true,
             "confirmConnections": true,
         }),
     );

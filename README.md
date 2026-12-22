@@ -20,6 +20,14 @@ Mit **Jetzt aktualisieren** lädt GameTunnel den passenden Installer und prüft 
 
 Nutzt du noch 0.1.0, lade den aktuellen Installer einmal von der [Release-Seite](https://github.com/iannikde/gametunnel/releases/latest) und führe ihn aus. Für die Kommandozeile und Entwicklungsbuilds bleibt es beim manuellen Download.
 
+### Experimentelle Updates
+
+**Experimentelle Updates erhalten** ist standardmäßig aus. Der Schalter steht in den Einstellungen direkt unter **Nach Updates suchen**. Beim Einschalten sucht GameTunnel sofort zusätzlich nach öffentlichen Vorabversionen. Die Einstellung bleibt auf diesem PC gespeichert. Du entscheidest vor jeder Installation. Testversionen können Fehler enthalten und Verbindungen unterbrechen.
+
+In 0.3.0 fehlt der Schalter noch. Für den Einstieg lade einmal den passenden Installer einer als **Pre-release** markierten Version aus der [Liste aller Releases](https://github.com/iannikde/gametunnel/releases). Bleibe bei deinem bisherigen Installertyp, also Setup-EXE oder MSI. Schalte danach experimentelle Updates ein, wenn du weitere Testversionen möchtest.
+
+Beim Ausschalten wird ein offenes Testangebot verworfen. Die installierte Version bleibt erhalten. Du bekommst wieder eine Aktualisierung, sobald eine neuere stabile Version verfügbar ist.
+
 ## Server teilen (Host)
 
 1. Starte deinen Spielserver und öffne in GameTunnel **Hosten**.
@@ -75,7 +83,7 @@ Im Ordner [scripts/sternenjagd](scripts/sternenjagd) liegt ein kleines Spiel fü
 
 Fliege mit **WASD** oder den **Pfeiltasten** und drücke die **Leertaste** für einen kurzen Schub. Sobald beide da sind, beginnt die Runde bei 0:0. Wer zuerst sieben Sterne sammelt, gewinnt. Zum Beenden entferne die Freigabe und drücke im Terminal **Strg+C**.
 
-## Direktchat (Entwicklungsstand)
+## Direktchat (experimentell)
 
 Klicke neben einem Freund oder Host auf die Sprechblase. Beide brauchen eine App mit Chat. Ihr könnt schreiben, solange beide online sind und sich direkt erreichen. Bei einer reinen Relay-Verbindung bleibt der Chat gesperrt. Auch bei einer direkten Spielverbindung können Router oder Firewalls den zusätzlichen UDP-Weg blockieren. Es gibt keinen Nachrichtendienst und keine Zustellung an abwesende Personen.
 
@@ -89,7 +97,7 @@ Ohne Passwort stehen die Nachrichten auf diesem PC im Klartext. Öffne eine Unte
 - **Alle Chats sperren** oder das vollständige Beenden von GameTunnel sperrt den Verlauf. Ein Schließen in den Infobereich lässt ihn entsperrt. Zum Entsperren genügt das Passwort in einer beliebigen Unterhaltung.
 - Während der Sperre kannst du keine Nachrichten senden oder empfangen. Versucht dein Freund zu schreiben, erfährt er, dass er die Nachricht später noch einmal senden muss. Die Spielverbindung läuft weiter.
 
-## Couch-Koop (Entwicklungsstand, experimentell)
+## Couch-Koop (experimentell)
 
 ### Mit Doppel-Pong beginnen
 

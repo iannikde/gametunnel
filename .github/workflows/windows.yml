@@ -107,7 +107,15 @@ jobs:
           else
             unset GAMETUNNEL_UPDATER_PUBLIC_KEY
           fi
-          scripts/ci-schritt.sh pnpm --dir app tauri build --bundles nsis msi -- --locked
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          config=()
+          if [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-experimental\.[1-9][0-9]*$ ]]; then
+            # Nur die interne Windows-Installer-Version muss rein numerisch sein.
+            # Die App, die Dateinamen und beide Signaturen behalten die volle Version.
+            printf '{"bundle":{"windows":{"wix":{"version":"%s"}}}}\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/wix-preview.json"
+            config=(--config "$RUNNER_TEMP/wix-preview.json")
+          fi
+          scripts/ci-schritt.sh pnpm --dir app tauri build "${config[@]}" --bundles nsis msi -- --locked
 
       - name: Kommandozeile bauen
         run: scripts/ci-schritt.sh cargo build --locked --release -p gametunnel-cli
@@ -147,7 +155,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$version" == "$cargo_version" ]]; then
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-experimental\.[1-9][0-9]*)?$ && "$version" == "$cargo_version" ]]; then
             echo "::error::Der Tag passt nicht zur Version in Cargo.toml."
             exit 1
           fi
@@ -241,5 +249,14 @@ jobs:
           GameTunnel prüft Updates mit den beigefügten Tauri-Signaturen. Beim ersten Start kann Windows wegen des fehlenden Windows-Herausgeberzertifikats warnen.
           EOF
 
+          # Vorabversionen dürfen niemals den stabilen /releases/latest-Link ändern.
+          flags=()
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-experimental\.[1-9][0-9]*$ ]]; then
+            flags=(--prerelease --latest=false)
+          elif ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unbekannter Update-Kanal."
+            exit 1
+          fi
+          jq -e --arg v "$version" '.version == $v' release/latest.json >/dev/null
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
-            --title "GameTunnel $version" --notes-file notes.md --verify-tag
+            --title "GameTunnel $version" --notes-file notes.md --verify-tag "${flags[@]}"

@@ -49,6 +49,21 @@ fn manifest(dir: &Path, key: &PublicKey, version: &str, notes: &str) -> Result<V
     }))
 }
 
+fn release_version(version: &str) -> bool {
+    let number = |value: &str| {
+        !value.is_empty()
+            && (value == "0" || !value.starts_with('0'))
+            && value.bytes().all(|b| b.is_ascii_digit())
+            && value.parse::<u32>().is_ok()
+    };
+    let base = match version.split_once("-experimental.") {
+        Some((base, counter)) if number(counter) && counter != "0" => base,
+        Some(_) => return false,
+        None => version,
+    };
+    base.split('.').count() == 3 && base.split('.').all(number)
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [directory, notes] = &args[..] else {
@@ -56,7 +71,7 @@ fn main() -> Result<()> {
     };
     let tag = env::var("GITHUB_REF_NAME")?;
     let version = tag.strip_prefix('v').ok_or("Ungültiger Release-Tag")?;
-    if version.split('.').count() != 3 || !version.split('.').all(|n| n.parse::<u32>().is_ok()) {
+    if !release_version(version) {
         return Err("Ungültige Versionsnummer".into());
     }
     let key = PublicKey::decode(&decode(&env::var("GAMETUNNEL_UPDATER_PUBLIC_KEY")?)?)?;
@@ -81,6 +96,25 @@ mod tests {
         RUTX5qZvdPSepPF2zsjvP/L/TQtBLRnWRvaq+4omK1UEugtQp/USrGiI1v762sDy3id3aor7bRC9ETyeot6lMHHrWoZ5hjUM1Qc=\n\
         trusted comment: timestamp:1791649051\tfile:payload\tversion:2.0.0\n\
         DDq2CLOEl5cQmC2eJRHlnZPVViOZsu1CjpPKQoei4A/XBfkDqGO0B+QMrcrHgEQ5qV3mne75tdFWhJpqUXh9AA==";
+
+    #[test]
+    fn only_stable_and_numbered_experimental_tags_are_published() {
+        for version in ["0.3.0", "0.3.1-experimental.1", "1.0.0-experimental.10"] {
+            assert!(release_version(version));
+        }
+        for version in [
+            "0.3.1-experimental",
+            "0.3.1-experimental.0",
+            "0.3.1-experimental.01",
+            "0.3.1-beta.1",
+            "0.3.1-experimental.2+local",
+            "0.03.1",
+            "0.3",
+            "0.3.1/other",
+        ] {
+            assert!(!release_version(version));
+        }
+    }
 
     #[test]
     fn checks_installer_and_signed_version() {

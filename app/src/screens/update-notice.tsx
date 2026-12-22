@@ -1,9 +1,14 @@
 // Derselbe Update-Hinweis in der App und bei der manuellen Suche.
+import { useId } from "react";
+
 import type { UpdateInfo } from "../requests/update";
 import { useAppStore } from "../store/app-store";
 import { useConfirm } from "../store/confirm-store";
 import { useUpdateStore } from "../store/update-store";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
+
+const EXPERIMENTAL_LABEL = "Experimentelle Updates erhalten";
 
 export function UpdateNotice() {
   const available = useUpdateStore((s) => s.available);
@@ -17,25 +22,53 @@ export function UpdateNotice() {
 }
 
 export function UpdateSettings({ version }: { version?: string }) {
+  const switchId = useId();
   const enabled = useUpdateStore((s) => s.enabled);
+  const experimental = useUpdateStore((s) => s.experimental);
+  const setExperimental = useUpdateStore((s) => s.setExperimental);
+  const experimentalUnavailable = useUpdateStore((s) => s.experimentalUnavailable);
+  const stable = useUpdateStore((s) => s.stable);
   const available = useUpdateStore((s) => s.available);
   const phase = useUpdateStore((s) => s.phase);
   const check = useUpdateStore((s) => s.check);
   const error = useUpdateStore((s) => s.error);
+  const busy = phase !== "idle" && phase !== "current";
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <p className="font-medium">GameTunnel {phase === "installed" ? available?.version : version}</p>
+        <p className="min-w-0 font-medium wrap-anywhere">
+          GameTunnel <span className="inline-block max-w-full">{phase === "installed" ? available?.version : version}</span>
+        </p>
         {enabled && phase !== "installed" && (
-          <Button onClick={() => void check()} disabled={phase !== "idle" && phase !== "current"}>
+          <Button onClick={() => void check()} disabled={busy}>
             {phase === "checking" ? "Suche läuft …" : "Nach Updates suchen"}
           </Button>
         )}
       </div>
-      {phase === "current" && (
+      {enabled && (
+        <div className="flex items-center gap-2">
+          <label htmlFor={switchId} className="flex min-h-11 flex-1 items-center">
+            {EXPERIMENTAL_LABEL}
+          </label>
+          <Switch
+            id={switchId}
+            label={EXPERIMENTAL_LABEL}
+            checked={experimental === true}
+            disabled={busy || experimental === null}
+            onCheckedChange={(checked) => void setExperimental(checked)}
+          />
+        </div>
+      )}
+      {phase === "current" && stable && (
         <p role="status" className="text-muted">
-          Du verwendest die aktuelle Version.
+          {version === stable ? `${stable} ist die aktuelle Version.` : `${stable} ist die aktuelle stabile Version.`}
+          {!experimental && version !== stable && " Du erhältst wieder Updates, sobald eine neuere stabile Version erscheint."}
+        </p>
+      )}
+      {experimentalUnavailable && (
+        <p role="status" className="text-muted">
+          Nur stabile Updates geprüft. Versuche die Suche nach experimentellen Updates später erneut.
         </p>
       )}
       {!available && error && (
@@ -63,6 +96,11 @@ function UpdateOffer({ info }: { info: UpdateInfo }) {
 
   function confirmUpdate(update: UpdateInfo, connections: boolean) {
     const warnings = [];
+    if (update.experimental) {
+      warnings.push(
+        "Diese experimentelle Version kann abstürzen. Sie bleibt installiert, auch wenn du experimentelle Updates wieder ausschaltest.",
+      );
+    }
     if (update.major) {
       warnings.push(
         "Danach kannst du nicht mehr mit Freunden spielen, die noch eine ältere Hauptversion nutzen. Wechselt am besten gemeinsam.",
@@ -82,8 +120,8 @@ function UpdateOffer({ info }: { info: UpdateInfo }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-1">
-        <p role="status" className="min-w-24 flex-1 font-medium wrap-anywhere">
-          {info.major ? "Hauptversion" : "Update"} {info.version}
+        <p role="status" className={info.experimental ? "w-full font-medium wrap-anywhere" : "min-w-24 flex-1 font-medium wrap-anywhere"}>
+          {info.experimental ? "Experimentelles Update" : info.major ? "Hauptversion" : "Update"} {info.version}
         </p>
         <div className="ml-auto flex gap-1">
           <Button variant="ghost" disabled={phase !== "idle"} onClick={postpone}>

@@ -2,12 +2,18 @@
 
 ## Unveröffentlicht
 
+## 0.3.1-experimental.1 – Vorabversion
+
+Diese Testversion kann Fehler enthalten. 0.3.0 bleibt die aktuelle stabile Version. Für weitere Vorabversionen schalte in den Einstellungen **Experimentelle Updates erhalten** ein. Beim Ausschalten behältst du die installierte Version, bis eine neuere stabile Version erscheint.
+
+- Die Update-Suche berücksichtigt auf Wunsch auch signierte Vorabversionen. Vor der Installation fragt GameTunnel nach.
 - Über die Sprechblase schreibt ihr euch direkt und verschlüsselt. Der Verlauf liegt als Textdatei auf jedem PC und kann dort einzeln oder vollständig gelöscht werden.
 - Mit **Alle Chats schützen** verschlüsselst du auch bereits gespeicherte Nachrichten auf diesem PC mit einem eigenen Passwort. Nach dem Neustart bleiben die Chats gesperrt, bis du sie wieder entsperrst.
 - **Couch-Koop** bietet ein lokales Doppel-Pong zum Ausprobieren. Unter Windows 11 x64 lässt sich außerdem ein einzelnes Spielfenster mit einem Gast teilen. Diese experimentelle Variante braucht beim Host einen virtuellen Controller und überträgt bisher nur das Bild.
 - Das Eingabefeld für Browser-Spiele zeigt Adresse und Port ohne `http://` als Beispiel. Die volle HTTP-Adresse bleibt gültig.
+- Mit dem Beispielspiel [Sternenjagd](https://github.com/iannikde/gametunnel/tree/v0.3.1-experimental.1/scripts/sternenjagd) könnt ihr Browser-Einladungen und den gemeinsamen Spielstand zu zweit ausprobieren. Nur der Host startet den Spielserver.
 
-- Mit dem Beispielspiel [Sternenjagd](scripts/sternenjagd) könnt ihr Browser-Einladungen und den gemeinsamen Spielstand zu zweit ausprobieren. Nur der Host startet den Spielserver.
+Für den gemeinsamen Test von Chat und Couch-Koop installiert ihr am besten beide diese Vorabversion. Normale Spielserver bleiben mit 0.1.0, 0.2.0 und 0.3.0 kompatibel.
 
 ## 0.3.0 – 2026-12-22
 

@@ -1,6 +1,8 @@
 //! Signierte Updates für die Windows-Installer. Alle Downloadziele und die
 //! angebotene Version stammen aus der Prüfung im Rust-Prozess.
 
+mod channel;
+
 use std::time::Duration;
 
 use gametunnel_core::friend::SessionState;
@@ -26,6 +28,15 @@ pub struct UpdateInfo {
     pub version: String,
     pub notes: Option<String>,
     pub major: bool,
+    pub experimental: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct UpdateCheck {
+    pub stable: String,
+    pub available: Option<UpdateInfo>,
+    pub experimental_unavailable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,20 +93,59 @@ pub fn updates_enabled<R: Runtime>(app: AppHandle<R>) -> bool {
     app.try_state::<Installer>().is_some()
 }
 
-fn newer_stable(current: &Version, next: &Version) -> bool {
-    next.pre.is_empty() && next.build.is_empty() && next > current
+#[tauri::command]
+pub fn experimental_updates(state: State<'_, AppState>) -> Result<bool, CommandError> {
+    channel::enabled(&state.tunnel()?.dir)
 }
 
-fn updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, CommandError> {
+#[tauri::command]
+pub async fn set_experimental_updates(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    let mut pending = state.update.try_lock().map_err(|_| busy())?;
+    channel::set_enabled(&state.tunnel()?.dir, enabled)?;
+    *pending = None;
+    Ok(())
+}
+
+enum Source {
+    Stable,
+    Experimental(Version),
+    Install { opt_in: bool },
+}
+
+fn updater<R: Runtime>(app: &AppHandle<R>, source: Source) -> Result<Updater, CommandError> {
     if app.try_state::<Installer>().is_none() {
         return Err(CommandError::failed(
             "Für diese Installation sind keine Updates eingerichtet.",
         ));
     }
     let handle = app.clone();
-    app.updater_builder()
+    let builder = app.updater_builder();
+    let builder = match source {
+        // Auch die aktuelle stabile Nummer anzeigen, wenn eine neuere Testversion läuft.
+        Source::Stable => {
+            builder.version_comparator(|_, release| channel::stable(&release.version))
+        }
+        Source::Experimental(version) => {
+            if !channel::experimental(&version) {
+                return Err(invalid_update());
+            }
+            let url = format!("{RELEASES}/v{version}/latest.json");
+            builder
+                .endpoints(vec![url.parse().map_err(|_| invalid_update())?])
+                .map_err(|_| invalid_update())?
+                .version_comparator(move |current, release| {
+                    release.version == version && release.version > current
+                })
+        }
+        Source::Install { opt_in } => builder.version_comparator(move |current, release| {
+            channel::eligible(&current, &release.version, opt_in)
+        }),
+    };
+    builder
         .timeout(CHECK_TIMEOUT)
-        .version_comparator(|current, release| newer_stable(&current, &release.version))
         .on_before_exit(move || {
             // Der Windows-Installer beendet die App ohne das übliche ExitRequested.
             // install() läuft deshalb auf einem eigenen blockierenden Thread.
@@ -113,13 +163,20 @@ fn invalid_update() -> CommandError {
     )
 }
 
-fn info(installer: Installer, update: &Update) -> Result<UpdateInfo, CommandError> {
-    let current = Version::parse(&update.current_version).map_err(|_| invalid_update())?;
-    let next = Version::parse(&update.version).map_err(|_| invalid_update())?;
-    if !newer_stable(&current, &next)
-        || update.download_url.as_str() != installer.url(&update.version)
+fn validate(installer: Installer, update: &Update) -> Result<Version, CommandError> {
+    let version = Version::parse(&update.version).map_err(|_| invalid_update())?;
+    if update.download_url.as_str() != installer.url(&update.version)
         || update.signature.trim().is_empty()
     {
+        return Err(invalid_update());
+    }
+    Ok(version)
+}
+
+fn info(installer: Installer, update: &Update, opt_in: bool) -> Result<UpdateInfo, CommandError> {
+    let current = Version::parse(&update.current_version).map_err(|_| invalid_update())?;
+    let next = validate(installer, update)?;
+    if !channel::eligible(&current, &next, opt_in) {
         return Err(invalid_update());
     }
     Ok(UpdateInfo {
@@ -129,6 +186,7 @@ fn info(installer: Installer, update: &Update) -> Result<UpdateInfo, CommandErro
             .as_ref()
             .map(|text| text.chars().take(500).collect()),
         major: next.major != current.major,
+        experimental: !next.pre.is_empty(),
     })
 }
 
@@ -136,22 +194,59 @@ fn busy() -> CommandError {
     CommandError::failed("GameTunnel prüft oder installiert bereits ein Update.")
 }
 
+async fn preview<R: Runtime>(
+    app: &AppHandle<R>,
+    current: &Version,
+    stable: &Version,
+) -> Result<Option<Update>, ()> {
+    let Some(version) = channel::latest_experimental(current, stable).await? else {
+        return Ok(None);
+    };
+    let update = updater(app, Source::Experimental(version))
+        .map_err(|_| ())?
+        .check()
+        .await
+        .map_err(|_| ())?
+        .ok_or(())?;
+    info(*app.state::<Installer>(), &update, true).map_err(|_| ())?;
+    Ok(Some(update))
+}
+
 #[tauri::command]
 pub async fn check_update<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
-) -> Result<Option<UpdateInfo>, CommandError> {
+) -> Result<UpdateCheck, CommandError> {
     let mut pending = state.update.try_lock().map_err(|_| busy())?;
-    let result = updater(&app)?.check().await.map_err(|_| {
+    *pending = None;
+    let opt_in = channel::enabled(&state.tunnel()?.dir)?;
+    let release = updater(&app, Source::Stable)?.check().await.map_err(|_| {
         CommandError::failed("Update-Suche fehlgeschlagen. Prüfe deine Internetverbindung und versuche es später erneut.")
-    })?;
-    let Some(update) = result else {
-        *pending = None;
-        return Ok(None);
+    })?.ok_or_else(invalid_update)?;
+    let installer = *app.state::<Installer>();
+    let stable = validate(installer, &release)?;
+    let current = &app.package_info().version;
+    let mut candidate = (stable > *current).then_some(release);
+    let mut experimental_unavailable = false;
+    if opt_in {
+        match preview(&app, current, &stable).await {
+            Ok(Some(update)) => candidate = Some(update),
+            Ok(None) => {}
+            Err(()) => experimental_unavailable = true,
+        }
+    }
+    let available = if let Some(update) = candidate {
+        let details = info(installer, &update, opt_in)?;
+        *pending = Some(update.raw_json);
+        Some(details)
+    } else {
+        None
     };
-    let details = info(*app.state::<Installer>(), &update)?;
-    *pending = Some(update.raw_json);
-    Ok(Some(details))
+    Ok(UpdateCheck {
+        stable: stable.to_string(),
+        available,
+        experimental_unavailable,
+    })
 }
 
 fn active_connections(state: &AppState) -> Result<bool, CommandError> {
@@ -191,18 +286,27 @@ pub async fn install_update<R: Runtime>(
     version: String,
     confirm_major: bool,
     confirm_connections: bool,
+    confirm_experimental: bool,
 ) -> Result<(), CommandError> {
     let pending = state.update.try_lock().map_err(|_| busy())?;
     let manifest = pending.as_ref().ok_or_else(invalid_update)?;
-    let mut update = updater(&app)?
+    let opt_in = channel::enabled(&state.tunnel()?.dir)?;
+    let mut update = updater(&app, Source::Install { opt_in })?
         .restore_update(manifest.clone())
         .map_err(|_| invalid_update())?
         .ok_or_else(invalid_update)?;
-    let details = info(*app.state::<Installer>(), &update)?;
+    let details = info(*app.state::<Installer>(), &update, opt_in)?;
     if details.version != version {
         return Err(invalid_update());
     }
     let confirmed = || {
+        if details.experimental
+            && (!confirm_experimental || !channel::enabled(&state.tunnel()?.dir)?)
+        {
+            return Err(CommandError::invalid(
+                "Bestätige die experimentelle Version vor der Installation.",
+            ));
+        }
         confirm(
             details.major,
             active_connections(&state)?,
@@ -263,7 +367,7 @@ mod tests {
     const TEST_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE0OUVGNDc0NkZBNkU2RDcKUldUWDVxWnZkUFNlcERHV2cyYno4bjZBclFuQk13Z1FLMWdlVm9zb3JjYkx6Y3VuRCtLSitjWWU=";
     const TEST_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWDVxWnZkUFNlcFBGMnpzanZQL0wvVFF0QkxSbldSdmFxKzRvbUsxVUV1Z3RRcC9VU3JHaUkxdjc2MnNEeTNpZDNhb3I3YlJDOUVUeWVvdDZsTUhIcldvWjVoalVNMVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkxNjQ5MDUxCWZpbGU6cGF5bG9hZAl2ZXJzaW9uOjIuMC4wCkREcTJDTE9FbDVjUW1DMmVKUkhsblpQVlZpT1pzdTFDanBQS1FvZWk0QS9YQmZrRHFHTzBCK1FNcmNySGdFUTVxVjNtbmU3NXRkRldoSnBxVVhoOUFBPT0=";
 
-    fn test_updater(installer: Installer) -> Updater {
+    fn test_updater_for(installer: Installer, source: Source) -> Updater {
         let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let mut context = mock_context(noop_assets());
         context.config_mut().plugins = serde_json::from_value(config["plugins"].clone()).unwrap();
@@ -278,7 +382,11 @@ mod tests {
             )
             .unwrap();
         app.manage(installer);
-        updater(app.handle()).unwrap()
+        updater(app.handle(), source).unwrap()
+    }
+
+    fn test_updater(installer: Installer) -> Updater {
+        test_updater_for(installer, Source::Install { opt_in: false })
     }
 
     fn manifest(version: &str) -> Value {
@@ -305,9 +413,55 @@ mod tests {
             assert!(updater.restore_update(manifest(version)).unwrap().is_none());
         }
         let update = updater.restore_update(manifest("0.2.10")).unwrap().unwrap();
-        let details = info(Installer::Nsis, &update).unwrap();
+        let details = info(Installer::Nsis, &update, false).unwrap();
         assert_eq!(details.version, "0.2.10");
         assert!(!details.major);
+    }
+
+    #[test]
+    fn preview_requires_exact_channel_tag_and_consent_even_after_restore() {
+        let version = "0.3.1-experimental.1";
+        for installer in [Installer::Nsis, Installer::Msi] {
+            let source = Source::Experimental(Version::parse(version).unwrap());
+            let check = test_updater_for(installer, source);
+            assert!(
+                check
+                    .restore_update(manifest("0.3.1-experimental.2"))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(check.restore_update(manifest("0.3.1")).unwrap().is_none());
+            let update = check.restore_update(manifest(version)).unwrap().unwrap();
+            let details = info(installer, &update, true).unwrap();
+            assert!(details.experimental);
+            assert!(!details.major);
+            assert!(info(installer, &update, false).is_err());
+            assert!(
+                test_updater(installer)
+                    .restore_update(update.raw_json.clone())
+                    .unwrap()
+                    .is_none()
+            );
+            let install = test_updater_for(installer, Source::Install { opt_in: true });
+            let restored = install.restore_update(update.raw_json).unwrap().unwrap();
+            assert_eq!(restored.download_url.as_str(), installer.url(version));
+            // Die Testsignatur ist echt, gehört aber zur stabilen Version 2.0.0.
+            assert!(restored.verify(b"test").is_err());
+        }
+    }
+
+    #[test]
+    fn stable_feed_reports_even_an_older_version_without_offering_it() {
+        let stable = test_updater_for(Installer::Nsis, Source::Stable);
+        for v in ["0.2.1-experimental.1", "0.3.0-beta.1", "0.3.0+build"] {
+            assert!(stable.restore_update(manifest(v)).unwrap().is_none());
+        }
+        let previous = stable.restore_update(manifest("0.1.9")).unwrap().unwrap();
+        assert_eq!(
+            validate(Installer::Nsis, &previous).unwrap(),
+            Version::new(0, 1, 9)
+        );
+        assert!(info(Installer::Nsis, &previous, true).is_err());
     }
 
     #[test]
@@ -315,7 +469,7 @@ mod tests {
         for installer in [Installer::Nsis, Installer::Msi] {
             let updater = test_updater(installer);
             let update = updater.restore_update(manifest("2.0.0")).unwrap().unwrap();
-            let details = info(installer, &update).unwrap();
+            let details = info(installer, &update, false).unwrap();
             assert!(details.major);
             assert_eq!(details.notes.as_deref(), Some("Ein kurzer Test."));
             update.verify(b"test").unwrap();
@@ -330,9 +484,9 @@ mod tests {
         let installer = Installer::Nsis;
         let updater = test_updater(installer);
         let mut update = updater.restore_update(manifest("2.0.0")).unwrap().unwrap();
-        assert!(info(Installer::Msi, &update).is_err());
+        assert!(info(Installer::Msi, &update, false).is_err());
         update.download_url = "https://example.org/setup.exe".parse().unwrap();
-        assert!(info(installer, &update).is_err());
+        assert!(info(installer, &update, false).is_err());
         let mut missing = manifest("2.0.0");
         missing["platforms"]
             .as_object_mut()

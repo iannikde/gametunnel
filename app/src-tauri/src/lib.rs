@@ -82,6 +82,8 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
     tauri::generate_handler![
         commands::app_info,
         updates::updates_enabled,
+        updates::experimental_updates,
+        updates::set_experimental_updates,
         updates::check_update,
         updates::install_update,
         commands::profiles,

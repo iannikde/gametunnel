@@ -5,17 +5,41 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Ungültige Version: $version" >&2; exit 1; }
-IFS=. read -r major minor patch <<< "$version"
+number='(0|[1-9][0-9]*)'
+release="^v$number\\.$number\\.$number(-experimental\\.([1-9][0-9]*))?$"
+[[ "v$version" =~ $release ]] || { echo "Ungültige Version: $version" >&2; exit 1; }
+major="${BASH_REMATCH[1]}"
+minor="${BASH_REMATCH[2]}"
+patch="${BASH_REMATCH[3]}"
+experimental="${BASH_REMATCH[5]:-}"
 first="$major.0.0"
 if [[ "$major" == 0 ]]; then first=0.1.0; fi
 
-older_release() {
-  [[ "$1" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
-  (( BASH_REMATCH[1] == major && (BASH_REMATCH[2] < minor || (BASH_REMATCH[2] == minor && BASH_REMATCH[3] < patch)) ))
+# Dezimalzahlen ohne führende Nullen, auch jenseits der Bash-Ganzzahlgrenze.
+smaller_number() {
+  if (( ${#1} != ${#2} )); then
+    (( ${#1} < ${#2} ))
+  else
+    [[ "$1" < "$2" ]]
+  fi
 }
 
-# Eine unvollständige Tag-Liste darf auch keinen Zwischenstand auslassen.
+older_release() {
+  [[ "$1" =~ $release ]] || return 1
+  [[ "${BASH_REMATCH[1]}" == "$major" ]] || return 1
+  if [[ "${BASH_REMATCH[2]}" != "$minor" ]]; then
+    smaller_number "${BASH_REMATCH[2]}" "$minor"
+  elif [[ "${BASH_REMATCH[3]}" != "$patch" ]]; then
+    smaller_number "${BASH_REMATCH[3]}" "$patch"
+  else
+    # Bei gleicher Basis kommt die stabile Version nach allen Vorabversionen.
+    local counter="${BASH_REMATCH[5]:-}"
+    [[ -n "$counter" ]] || return 1
+    [[ -z "$experimental" ]] || smaller_number "$counter" "$experimental"
+  fi
+}
+
+# Stabile Releases bleiben Pflicht. Bei Vorabversionen zählen die vorhandenen Tags.
 expected="$(awk '/^## [0-9]+\.[0-9]+\.[0-9]+( |$)/ { print "v" $2 }' CHANGELOG.md)"
 for tag in "v$first" $expected; do
   older_release "$tag" || continue
@@ -50,7 +74,7 @@ build_peer() {
 }
 
 tested=0
-refs="$(git tag --list "v$major.*" --sort=version:refname)"
+refs="$(git -c versionsort.suffix=-experimental. tag --list "v$major.*" --sort=version:refname)"
 while read -r tag; do
   older_release "$tag" || continue
   if ! git show "refs/tags/$tag:Cargo.toml" | grep -Fxq "version = \"${tag#v}\""; then
@@ -69,6 +93,6 @@ while read -r tag; do
 done <<< "$refs"
 
 if [[ "$tested" == 0 ]]; then
-  [[ "$version" == "$first" ]] || { echo "Kein gültiger älterer Release-Tag gefunden." >&2; exit 1; }
+  [[ "${version%%-*}" == "$first" ]] || { echo "Kein gültiger älterer Release-Tag gefunden." >&2; exit 1; }
   echo "Erste Version der Reihe $major.x, kein älterer Release zu prüfen."
 fi
