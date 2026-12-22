@@ -27,6 +27,11 @@ it("fordert nach dem Beenden für die nächste Runde eine neue Einladung und Ann
   const invite = joining().invitations[0]!;
   expect(opens()).toHaveLength(0);
   expect(await play(invite, consent)).toBe(true);
+  const firstGame = () => hosting().status?.web_games.find((game) => game.id === first);
+  expect(firstGame()?.resolution).toBe("p1080");
+  expect(await hosting().changeResolution(first, "p720")).toBe(true);
+  expect(firstGame()?.resolution).toBe("p720");
+  expect(activeGame(joining().status, invite)).toBeDefined();
   expect(joining().invitations).toEqual([]);
   expect(opens()).toHaveLength(1);
   hosting().openCouchInvite(first);
@@ -48,6 +53,9 @@ it("fordert nach dem Beenden für die nächste Runde eine neue Einladung und Ann
   expect(await hosting().startSplit("3", layout, false)).toBe(true);
   const second = hosting().status!.web_games.find((game) => game.couch === "split")!.id;
   expect(second).not.toBe(first);
+  expect(await hosting().changeResolution(first, "p360")).toBe(false);
+  expect(await hosting().changeResolution(second, "auto")).toBe(true);
+  expect(hosting().status!.web_games.find((game) => game.id === second)?.resolution).toBe("auto");
   expect(joining().invitations).toEqual([]);
   expect(await play(invite, consent)).toBe(false);
   hosting().openCouchInvite(second);

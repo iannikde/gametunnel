@@ -1,7 +1,8 @@
 //! Exakte BGRA-Ausschnitte. Erst aus dem Original kopieren, dann jeden Platz
 //! getrennt skalieren. Dadurch kann kein Filter fremde Randpixel einmischen.
-use crate::limits::output_size;
-use anyhow::{Result, ensure};
+use crate::limits::{output_size, stream_size};
+use anyhow::{Context, Result, ensure};
+use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub struct Split {
@@ -14,6 +15,46 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct FramePlan {
+    /// Sitz → Zielgröße des eigenen Ausschnitts.
+    pub crops: BTreeMap<usize, (u32, u32)>,
+    /// Zielgröße → Gäste mit Freigabe für dasselbe ganze Fenster.
+    pub whole: BTreeMap<(u32, u32), Vec<usize>>,
+}
+
+impl FramePlan {
+    pub fn new(
+        source: (i32, i32),
+        split: Option<&Split>,
+        full_window: &[bool],
+        height: impl Fn(usize) -> Option<u32>,
+    ) -> Result<Self> {
+        if let Some(split) = split {
+            // Auch bei Freigabe des ganzen Fensters bleibt die Auswahl gebunden.
+            split.check((source.0 as u32, source.1 as u32))?;
+        }
+        let mut plan = Self::default();
+        for seat in 1..=split.map_or(1, Split::guests) {
+            let Some(height) = height(seat) else { continue };
+            // Nur eine ausdrückliche Freigabe des Hosts hebt den Zuschnitt auf.
+            let region = split
+                .filter(|_| full_window.get(seat - 1) != Some(&true))
+                .map(|layout| {
+                    let [_, _, w, h] = layout.regions[seat];
+                    (u32::from(w), u32::from(h))
+                });
+            let target = stream_size(source, height, region).context("Ungültige Bildgröße.")?;
+            if region.is_some() {
+                plan.crops.insert(seat, target);
+            } else {
+                plan.whole.entry(target).or_default().push(seat);
+            }
+        }
+        Ok(plan)
+    }
 }
 
 impl Split {
@@ -58,17 +99,15 @@ impl Split {
     pub fn crop<'a>(
         &self,
         size: (u32, u32),
-        include_host: bool,
+        include: impl Fn(usize) -> bool,
         mut row: impl FnMut(usize) -> &'a [u8],
     ) -> Result<Vec<Image>> {
         self.check(size)?;
         let mut images = Vec::with_capacity(self.regions.len());
-        for (seat, bounds) in self
-            .regions
-            .iter()
-            .enumerate()
-            .skip(usize::from(!include_host))
-        {
+        for (seat, bounds) in self.regions.iter().enumerate() {
+            if !include(seat) {
+                continue;
+            }
             let [x, y, w, h] = bounds.map(usize::from);
             let mut pixels = Vec::with_capacity(4 * w * h);
             for line in y..y + h {
@@ -93,6 +132,51 @@ impl Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_window_is_independent_for_each_seat_and_defaults_to_crop() {
+        let split = Split::new(
+            (1920, 1080),
+            vec![[0, 0, 960, 540], [0, 540, 960, 540], [960, 0, 960, 1080]],
+        )
+        .unwrap();
+        let plan = FramePlan::new((1920, 1080), Some(&split), &[true], |_| Some(720)).unwrap();
+        assert_eq!(plan.whole, BTreeMap::from([((1280, 720), vec![1])]));
+        assert_eq!(plan.crops, BTreeMap::from([(2, (640, 720))]));
+        let plan = FramePlan::new((1920, 1080), Some(&split), &[false, true], |seat| {
+            (seat == 1).then_some(1080)
+        })
+        .unwrap();
+        assert!(plan.whole.is_empty());
+        assert_eq!(plan.crops, BTreeMap::from([(1, (960, 540))]));
+    }
+
+    #[test]
+    fn whole_windows_group_by_output_size_and_still_reject_a_resized_source() {
+        let split = Split::new(
+            (1920, 1080),
+            vec![
+                [0, 0, 960, 540],
+                [960, 0, 960, 540],
+                [0, 540, 960, 540],
+                [960, 540, 960, 540],
+            ],
+        )
+        .unwrap();
+        let plan = FramePlan::new((1920, 1080), Some(&split), &[true; 3], |seat| {
+            Some(if seat == 2 { 720 } else { 1080 })
+        })
+        .unwrap();
+        assert!(plan.crops.is_empty());
+        assert_eq!(
+            plan.whole,
+            BTreeMap::from([((1920, 1080), vec![1, 3]), ((1280, 720), vec![2])])
+        );
+        assert!(FramePlan::new((1280, 720), Some(&split), &[true; 3], |_| Some(720)).is_err());
+        let shared = FramePlan::new((1920, 1080), None, &[], |_| Some(1080)).unwrap();
+        assert_eq!(shared.whole, BTreeMap::from([((1920, 1080), vec![1])]));
+    }
+
     #[test]
     fn rejects_empty_overlapping_and_out_of_bounds_regions() {
         let a = [0, 0, 32, 32];
@@ -142,7 +226,7 @@ mod tests {
             }
         }
         let images = split
-            .crop(size, true, |y| &pixels[y * stride..(y + 1) * stride])
+            .crop(size, |_| true, |y| &pixels[y * stride..(y + 1) * stride])
             .unwrap();
         assert_eq!(images.len(), 4);
         for (seat, (image, [x, y, w, h])) in images.iter().zip(regions).enumerate() {
@@ -167,23 +251,33 @@ mod tests {
             assert!(split.check(size).is_err());
             assert!(
                 split
-                    .crop(size, true, |_| panic!(
-                        "Falsche Größe darf keine Pixel lesen"
-                    ))
+                    .crop(
+                        size,
+                        |_| true,
+                        |_| panic!("Falsche Größe darf keine Pixel lesen")
+                    )
                     .is_err()
             );
         }
-        assert!(split.crop((96, 32), true, |_| &[0; 96 * 4 - 1]).is_err());
+        assert!(
+            split
+                .crop((96, 32), |_| true, |_| &[0; 96 * 4 - 1])
+                .is_err()
+        );
     }
 
     #[test]
     fn no_host_view_does_not_even_read_host_rows() {
         let split = Split::new((32, 64), vec![[0, 0, 32, 32], [0, 32, 32, 32]]).unwrap();
         let guests = split
-            .crop((32, 64), false, |y| {
-                assert!(y >= 32);
-                &[5; 128]
-            })
+            .crop(
+                (32, 64),
+                |seat| seat != 0,
+                |y| {
+                    assert!(y >= 32);
+                    &[5; 128]
+                },
+            )
             .unwrap();
         assert_eq!(guests.len(), 1);
         assert_eq!(guests[0].seat, 1);

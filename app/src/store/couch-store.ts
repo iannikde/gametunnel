@@ -1,7 +1,7 @@
 // Fenster werden erst nach „Eigenes Spiel“ aufgelistet und beim Schließen wieder verworfen.
 import { create } from "zustand";
 
-import { couchOptions, couchStatus, installDriver, openDriverPage, type CouchOptions } from "../requests/couch";
+import { couchOptions, couchStatus, installDriver, openDriverPage, type CouchOptions, type StreamResolution } from "../requests/couch";
 import { useHostStore } from "./host-store";
 import { useUpdateStore } from "./update-store";
 
@@ -9,6 +9,8 @@ interface CouchState {
   options: CouchOptions | null;
   windowId: string;
   shareAudio: boolean;
+  resolution: StreamResolution;
+  setResolution: (resolution: StreamResolution) => void;
   setAudio: (shareAudio: boolean) => void;
   loading: boolean;
   installingDriver: boolean;
@@ -30,7 +32,7 @@ function inWindowSetup() {
 }
 
 export const useCouchStore = create<CouchState>()((set, get) => {
-  const empty = { options: null, shareAudio: false, windowId: "", loading: false, error: null };
+  const empty = { options: null, resolution: "p1080" as const, shareAudio: false, windowId: "", loading: false, error: null };
   let selection = 0;
   let active: (() => void) | null = null;
   let confirmingDriver = false;
@@ -63,6 +65,7 @@ export const useCouchStore = create<CouchState>()((set, get) => {
       set(empty);
     },
     choose: (windowId) => set({ windowId, shareAudio: false, error: null }),
+    setResolution: (resolution) => set({ resolution }),
     setAudio: (shareAudio) => set({ shareAudio: !!get().windowId && shareAudio }),
     openDriver: async () => {
       if (get().installingDriver) return false;
@@ -107,11 +110,12 @@ export const useCouchStore = create<CouchState>()((set, get) => {
       return { windowId, title };
     },
     startWindow: async (confirm) => {
-      const { options, windowId, shareAudio } = get();
+      const { options, windowId, shareAudio, resolution } = get();
       const selected = get().selectedWindow();
       if (!selected || !(await confirm(selected.title))) return false;
-      if (get().options !== options || get().windowId !== windowId || get().shareAudio !== shareAudio) return false;
-      const game = await useHostStore.getState().startCouch(windowId, shareAudio);
+      if (get().options !== options || get().windowId !== windowId || get().shareAudio !== shareAudio || get().resolution !== resolution)
+        return false;
+      const game = await useHostStore.getState().startCouch(windowId, shareAudio, resolution);
       return game !== null;
     },
     watch: (gameId) => {

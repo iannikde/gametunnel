@@ -2,8 +2,8 @@
 //! Kein Bildschirm-Fallback, keine Dateien, kein Zugriff auf den Zielprozess.
 use crate::{
     couch::{GameWindow, StreamOutput},
-    crop::{Image, Split},
-    limits::{output_size, stream_size},
+    crop::{FramePlan, Image, Split},
+    limits::output_size,
 };
 use anyhow::{Context, Result, ensure};
 use std::sync::{
@@ -44,7 +44,8 @@ use windows::{
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const INTERVAL: Duration = Duration::from_millis(33);
 const POOL_SIZE: i32 = 2;
-const MAX_JPEG_BYTES: u32 = 1024 * 1024;
+const MAX_PREVIEW_BYTES: u32 = 1024 * 1024;
+const MAX_FRAME_BYTES: u32 = 4 * 1024 * 1024;
 pub(crate) type HostView = dyn Fn(&[u8]) -> bool + Sync;
 
 // Nur der Bild-Thread startet eine neue Aufnahme. Der Eingabe-Thread kann
@@ -223,38 +224,27 @@ impl Recording {
     }
 }
 
-fn jpeg(bitmap: &SoftwareBitmap, (w, h): (u32, u32)) -> Result<Vec<u8>> {
-    encode((w, h), MAX_JPEG_BYTES, |encoder| {
-        encoder.SetSoftwareBitmap(bitmap)
-    })
+fn jpeg(bitmap: &SoftwareBitmap, size: (u32, u32), limit: u32) -> Result<Vec<u8>> {
+    encode(size, limit, |encoder| encoder.SetSoftwareBitmap(bitmap))
 }
 
 fn encode(
     (w, h): (u32, u32),
     limit: u32,
-    load: impl Fn(&BitmapEncoder) -> windows::core::Result<()>,
+    load: impl FnOnce(&BitmapEncoder) -> windows::core::Result<()>,
 ) -> Result<Vec<u8>> {
-    let compress = |width, height| -> Result<InMemoryRandomAccessStream> {
-        let output = InMemoryRandomAccessStream::new()?;
-        let encoder =
-            BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &output)?.join()?;
-        load(&encoder)?;
-        let transform = encoder.BitmapTransform()?;
-        transform.SetInterpolationMode(BitmapInterpolationMode::Linear)?;
-        transform.SetScaledWidth(width)?;
-        transform.SetScaledHeight(height)?;
-        encoder.FlushAsync()?.join()?;
-        Ok(output)
-    };
-    let mut output = compress(w, h)?;
-    if output.Size()? > u64::from(limit) {
-        // Nur einmal mit weniger Pixeln versuchen, ohne das große JPEG auszulesen.
-        output = compress((w / 2).max(1), (h / 2).max(1))?;
-    }
+    let output = InMemoryRandomAccessStream::new()?;
+    let encoder = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &output)?.join()?;
+    load(&encoder)?;
+    let transform = encoder.BitmapTransform()?;
+    transform.SetInterpolationMode(BitmapInterpolationMode::Linear)?;
+    transform.SetScaledWidth(w)?;
+    transform.SetScaledHeight(h)?;
+    encoder.FlushAsync()?.join()?;
     let size = u32::try_from(output.Size()?)?;
     ensure!(
         (1..=limit).contains(&size),
-        "Unerwartete Größe des Spielbilds."
+        "Das Spielbild ist zu groß. Wähle eine kleinere Auflösung."
     );
     let reader = DataReader::CreateDataReader(&output.GetInputStreamAt(0)?)?;
     ensure!(
@@ -299,6 +289,7 @@ pub(crate) fn preview(game: &GameWindow) -> Result<(Vec<u8>, u32, u32)> {
             let bytes = jpeg(
                 &bitmap,
                 output_size(w, h).context("Ungültige Vorschaugröße.")?,
+                MAX_PREVIEW_BYTES,
             )?;
             bitmap.Close()?;
             ensure!(
@@ -315,7 +306,11 @@ pub(crate) fn preview(game: &GameWindow) -> Result<(Vec<u8>, u32, u32)> {
     }
 }
 
-fn regions(bitmap: &SoftwareBitmap, split: &Split, include_host: bool) -> Result<Vec<Image>> {
+fn regions(
+    bitmap: &SoftwareBitmap,
+    split: &Split,
+    include: impl Fn(usize) -> bool,
+) -> Result<Vec<Image>> {
     ensure!(
         bitmap.BitmapPixelFormat()? == BitmapPixelFormat::Bgra8,
         "Unerwartetes Bildformat."
@@ -340,7 +335,7 @@ fn regions(bitmap: &SoftwareBitmap, split: &Split, include_host: bool) -> Result
             && end <= isize::MAX as u64,
         "Der Bildspeicher ist unvollständig."
     );
-    let images = split.crop(size, include_host, |line| {
+    let images = split.crop(size, include, |line| {
         // SAFETY: Zeilen und Breite sind vor dem Zugriff gegen die ursprüngliche
         // Größe und die Kapazität geprüft. Die Zeilen enthalten kein Padding.
         // Nur die ausgewählten Pixel werden kopiert, keine Referenz entkommt.
@@ -358,8 +353,13 @@ fn deliver(
     output: &StreamOutput,
     active: impl Fn() -> Result<bool>,
 ) -> Result<bool> {
-    if let Some(split) = split {
-        for image in regions(bitmap, split, host.is_some())? {
+    let source = (bitmap.PixelWidth()?, bitmap.PixelHeight()?);
+    let plan = FramePlan::new(source, split, &output.full_window, &output.height)?;
+    if let Some(split) = split
+        && (host.is_some() || !plan.crops.is_empty())
+    {
+        let include = |seat| (seat == 0 && host.is_some()) || plan.crops.contains_key(&seat);
+        for image in regions(bitmap, split, include)? {
             if !active()? {
                 return Ok(false);
             }
@@ -372,13 +372,9 @@ fn deliver(
                 }
                 continue;
             }
-            let Some(height) = (output.height)(image.seat) else {
-                continue;
-            };
-            // Der Encoder erhält bei geteilter Ansicht nie das Gesamtbild.
-            let target = stream_size(image.width as i32, image.height as i32, height)
-                .context("Ungültige Bereichsgröße.")?;
-            let jpeg = encode(target, MAX_JPEG_BYTES, |encoder| {
+            // Für einen Ausschnitt bekommt der Encoder ausschließlich dessen Pixel.
+            let target = plan.crops[&image.seat];
+            let jpeg = encode(target, MAX_FRAME_BYTES, |encoder| {
                 encoder.SetPixelData(
                     BitmapPixelFormat::Bgra8,
                     BitmapAlphaMode::Ignore,
@@ -394,14 +390,23 @@ fn deliver(
             }
             (output.frame)(image.seat, jpeg);
         }
-    } else if let Some(height) = (output.height)(1) {
-        let target = stream_size(bitmap.PixelWidth()?, bitmap.PixelHeight()?, height)
-            .context("Ungültige Bildgröße.")?;
-        let bytes = jpeg(bitmap, target)?;
+    }
+    for (target, mut seats) in plan.whole {
+        let Some(last) = seats.pop() else { continue };
         if !active()? {
             return Ok(false);
         }
-        (output.frame)(1, bytes);
+        let bytes = jpeg(bitmap, target, MAX_FRAME_BYTES)?;
+        for seat in seats {
+            if !active()? {
+                return Ok(false);
+            }
+            (output.frame)(seat, bytes.clone());
+        }
+        if !active()? {
+            return Ok(false);
+        }
+        (output.frame)(last, bytes);
     }
     Ok(true)
 }
@@ -527,17 +532,13 @@ mod tests {
             720,
             BitmapAlphaMode::Ignore,
         )?;
-        let data = jpeg(&image, (960, 540))?;
+        let data = jpeg(&image, (960, 540), MAX_PREVIEW_BYTES)?;
         assert!(data.starts_with(&[0xff, 0xd8]));
         let decoded = decode(&data)?;
         assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), (960, 540));
-        let load = |encoder: &BitmapEncoder| encoder.SetSoftwareBitmap(&image);
         let limit = data.len() as u32 - 1;
-        let smaller = encode((960, 540), limit, load)?;
-        assert!(smaller.len() <= limit as usize);
-        let decoded = decode(&smaller)?;
-        assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), (480, 270));
-        assert!(encode((960, 540), 1, load).is_err());
+        // Kein automatisches Halbieren eines zu großen Spielbilds.
+        assert!(jpeg(&image, (960, 540), limit).is_err());
         Ok(())
     }
 
@@ -561,17 +562,18 @@ mod tests {
         )?;
         let (sender, frames) = mpsc::channel();
         let mut output = StreamOutput {
+            full_window: vec![],
             height: Box::new(|seat| match seat {
-                1 => Some(180),
+                1 => Some(1080),
                 2 => None,
-                3 => Some(360),
+                3 => Some(720),
                 _ => panic!("Ungültiger Gastplatz"),
             }),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
             sound: None,
         };
         assert!(deliver(&bitmap, Some(&split), None, &output, || Ok(true))?);
-        for (seat, size) in [(1, (320, 180)), (3, (640, 360))] {
+        for (seat, size) in [(1, (960, 540)), (3, (640, 360))] {
             let (index, data) = frames.try_recv()?;
             assert_eq!(index, seat);
             let decoded = decode(&data)?;
@@ -581,12 +583,64 @@ mod tests {
         output.height = Box::new(|_| None);
         assert!(deliver(&bitmap, None, None, &output, || Ok(true))?);
         assert!(frames.try_recv().is_err());
-        output.height = Box::new(|_| Some(720));
+        output.height = Box::new(|_| Some(1080));
         assert!(deliver(&bitmap, None, None, &output, || Ok(true))?);
         let (seat, data) = frames.try_recv()?;
         assert_eq!(seat, 1);
         let decoded = decode(&data)?;
-        assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), (1280, 720));
+        assert_eq!(
+            (decoded.PixelWidth()?, decoded.PixelHeight()?),
+            (1920, 1080)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn sends_the_whole_window_only_to_explicitly_selected_guests() -> Result<()> {
+        let _apartment = Apartment::new()?;
+        let bitmap = SoftwareBitmap::CreateWithAlpha(
+            BitmapPixelFormat::Bgra8,
+            1920,
+            1080,
+            BitmapAlphaMode::Ignore,
+        )?;
+        let split = Split::new(
+            (1920, 1080),
+            vec![[0, 0, 960, 540], [0, 540, 960, 540], [960, 0, 960, 1080]],
+        )?;
+        let (sender, frames) = mpsc::channel();
+        let mut output = StreamOutput {
+            full_window: vec![true],
+            height: Box::new(|_| Some(720)),
+            frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
+            sound: None,
+        };
+        assert!(deliver(&bitmap, Some(&split), None, &output, || Ok(true))?);
+        let mut mixed = frames.try_iter().collect::<Vec<_>>();
+        mixed.sort_by_key(|(seat, _)| *seat);
+        assert_eq!(mixed.len(), 2);
+        for ((seat, data), (expected, size)) in
+            mixed.iter().zip([(1, (1280, 720)), (2, (640, 720))])
+        {
+            assert_eq!(*seat, expected);
+            let decoded = decode(data)?;
+            assert_eq!((decoded.PixelWidth()?, decoded.PixelHeight()?), size);
+        }
+        output.full_window = vec![true, true];
+        output.height = Box::new(|_| Some(1080));
+        assert!(deliver(&bitmap, Some(&split), None, &output, || Ok(true))?);
+        let (first, data) = frames.try_recv()?;
+        let (second, other) = frames.try_recv()?;
+        assert_eq!((first, second), (1, 2));
+        assert_eq!(data, other);
+        let decoded = decode(&data)?;
+        assert_eq!(
+            (decoded.PixelWidth()?, decoded.PixelHeight()?),
+            (1920, 1080)
+        );
+        let resized = Split::new((1280, 720), vec![[0, 0, 640, 720], [640, 0, 640, 720]])?;
+        assert!(deliver(&bitmap, Some(&resized), None, &output, || Ok(true)).is_err());
+        assert!(frames.try_recv().is_err());
         Ok(())
     }
 
@@ -614,6 +668,7 @@ mod tests {
         };
         let (sender, frames) = mpsc::channel();
         let output = StreamOutput {
+            full_window: vec![],
             height: Box::new(|_| Some(540)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
             sound: None,
@@ -630,9 +685,9 @@ mod tests {
         let guest = decode(&data)?
             .GetSoftwareBitmapConvertedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore)?
             .join()?;
-        assert_eq!((guest.PixelWidth()?, guest.PixelHeight()?), (960, 120));
-        let halves = Split::new((960, 120), vec![[0, 0, 480, 120], [480, 0, 480, 120]])?;
-        for half in regions(&guest, &halves, true)? {
+        assert_eq!((guest.PixelWidth()?, guest.PixelHeight()?), (495, 61));
+        let halves = Split::new((495, 61), vec![[0, 0, 247, 61], [247, 0, 248, 61]])?;
+        for half in regions(&guest, &halves, |_| true)? {
             assert!(
                 half.pixels
                     .as_chunks::<4>()

@@ -25,7 +25,7 @@ use crate::control::{
     DenyReason, FriendMessage, HelloAuth, HostMessage, PROTOCOL_VERSION, ServerInfo, ServerStatus,
     read_message, write_message,
 };
-use crate::couch::{CouchMode, Session as CouchSession};
+use crate::couch::{CouchMode, Session as CouchSession, StreamResolution};
 use crate::forward::host::{HostForwarder, PortGrants};
 use crate::net::{lan_ip, tcp_port_open};
 use crate::paths::{PathSnapshot, current_path, watch_path_switches};
@@ -483,6 +483,30 @@ impl HostService {
                 lock(&inner.access).revoke_game(&id);
             }
         });
+        Ok(())
+    }
+
+    /// Die laufende Runde behält dieselben Einladungen, Bildrechte und Controller.
+    pub fn set_couch_resolution(
+        &self,
+        id: &str,
+        resolution: StreamResolution,
+    ) -> Result<(), WebError> {
+        let mut access = lock(&self.inner.access);
+        let game = access
+            .web_games
+            .iter_mut()
+            .find(|g| g.info.id == id && g.info.resolution.is_some())
+            .ok_or(WebError::UnknownGame)?;
+        let WebTarget::Couch(room) = &game.target else {
+            return Err(WebError::UnknownGame);
+        };
+        if room.stopped() {
+            return Err(WebError::UnknownGame);
+        }
+        room.set_resolution(resolution);
+        game.info.resolution = Some(resolution);
+        self.inner.refresh_status(&access);
         Ok(())
     }
 

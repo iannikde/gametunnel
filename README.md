@@ -116,16 +116,21 @@ Das Spiel muss schon lokalen Mehrspielerbetrieb mit einem zweiten Controller unt
 - Wechsle ins Spiel. Dein Gast klickt auf **Annehmen**, lässt kurz beide Sticks und alle Tasten los und wählt im Browser **Controller aktivieren**. Wenn du Ton freigegeben hast und das Spiel Ton liefert, erscheint **Ton an**. Zum Beitreten kann er **Start** oder **A** ausprobieren. An der Tastatur entsprechen ihnen **Enter** und **J**. Der Gast kann ein Standard-Gamepad oder die eingeblendete Tastenbelegung verwenden.
 - Bild, Spielton und Steuerung pausieren beim Wechsel in ein anderes Fenster. Mit **Beenden** in GameTunnel stoppst du die Freigabe und trennst die Controller. Alle Einladungen der Runde verfallen. Für die nächste Runde musst du erneut einladen und jeder Gast erneut annehmen. Spiele mit exklusivem Vollbild, gesperrter Aufnahme oder fehlender Erkennung nachträglich angeschlossener Controller können scheitern. Ein erfolgreicher Test mit LEGO unter Windows steht aus.
 
-### Fester Split-Screen mit persönlichen Einladungen
+### Auflösung wählen
+
+Vor dem Start und später unter **Meine Spiele → Auflösung** stehen 1080p (Full HD), 720p, 540p, 360p und **Automatisch** zur Wahl. Beim Umschalten bleiben Spieler und Einladungen erhalten. Die Auswahl gilt für das ganze Fenster. Bei 1920 × 1080 Pixeln und der Voreinstellung 1080p bleibt eine linke Hälfte also 960 × 1080 Pixel groß, eine obere Hälfte 1920 × 540. Kleinere Quellen werden nicht hochgerechnet. Stockt der Stream, probiere **Automatisch**. Dann passt sich die Auflösung für jeden Gast einzeln an.
+
+### Split-Screen mit persönlichen Einladungen
 
 1. Stelle im Spiel eine feste Aufteilung ein. Starte das Hosten und lass deine Freunde in GameTunnel beitreten. Wähle das Spielfenster und dann **Bild aufteilen**.
 2. Wähle zwei bis vier Plätze inklusive dir. Du spielst auf Platz 1. Ordne jedem weiteren Platz einen verbundenen Freund zu. Das Spiel muss so viele lokale Spieler unterstützen und auf dem Host muss pro Gast ein Xbox-Controllerplatz frei sein.
-3. Öffne **Lokale Vorschau**. Wähle eine Vorlage oder lösche die Bereiche mit dem Radierer und ziehe je Platz ein Rechteck auf. Prüfe auch deinen eigenen Ausschnitt. Bei **Eigene Ansicht vergrößern** zeigt GameTunnel ihn auf dem Spielmonitor mit unverändertem Seitenverhältnis. Mit **Alt+Tab** kommst du zurück.
-4. Prüfe über **Weiter** die Zuordnung und bestätige **Runde starten**. Damit reservierst du die Plätze. Lade danach unter **Meine Spiele → Einladen** jeden Gast einzeln ein. Wer annimmt, sieht nur den eigenen Ausschnitt und steuert einen eigenen Controller. Wechsle ins Spiel. Lasst die Gäste in Platzreihenfolge beitreten und prüft die Zuordnung der Figuren im Spiel.
+3. Für einen Ausschnitt lässt du **Ganzes Bild** aus. Schalte es für einzelne Gäste ein oder wähle bei mehreren Gästen **Allen das ganze Bild zeigen**. Diese Gäste sehen das vollständige Spielfenster, auch in Menüs. Die Controller bleiben getrennt. Wenn alle das ganze Spiel sehen sollen, schalte zusätzlich **Eigene Ansicht vergrößern** aus. Dann brauchst du keine Ausschnitte zu zeichnen.
+4. Öffne **Lokale Vorschau**. Für feste Ausschnitte wählst du eine Vorlage oder löschst die Bereiche mit dem Radierer und ziehst je Platz ein Rechteck auf. Prüfe auch deinen eigenen Ausschnitt. Bei **Eigene Ansicht vergrößern** zeigt GameTunnel ihn auf dem Spielmonitor mit unverändertem Seitenverhältnis. Mit **Alt+Tab** kommst du zurück.
+5. Prüfe über **Weiter** die Zuordnung und bestätige **Runde starten**. Damit reservierst du die Plätze. Lade danach unter **Meine Spiele → Einladen** jeden Gast einzeln ein. Wer annimmt, sieht das für ihn freigegebene Bild und steuert einen eigenen Controller. Wechsle ins Spiel. Lasst die Gäste in Platzreihenfolge beitreten und prüft die Zuordnung der Figuren im Spiel.
 
 Im Browser füllt **Vollbild** bei beiden Varianten die verfügbare Fläche, ohne das Bild zu verzerren. Über den kleinen Knopf unten rechts oder mit **Esc** kommst du zurück.
 
-Die Ausschnitte bleiben auch in Menüs und Zwischensequenzen an derselben Stelle. Bei einer Größenänderung stoppt die Übertragung. Beende die Runde und richte die Ausschnitte neu ein. Die Vorschau des ganzen Fensters bleibt auf deinem PC.
+Die Ausschnitte bleiben auch in Menüs und Zwischensequenzen an derselben Stelle. Die Auflösung in GameTunnel kannst du jederzeit ändern. Ändert sich die Größe des Spielfensters auf dem Host, stoppt die Übertragung. Beende dann die Runde und richte die Ausschnitte neu ein. Das Standbild für die Einrichtung bleibt auf deinem PC. Wer nur einen Ausschnitt bekommt, kann die Freigabe im Browser nicht selbst erweitern.
 
 ## Eigenes Relay verbinden (optional)
 

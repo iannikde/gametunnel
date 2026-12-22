@@ -5,7 +5,7 @@ pub mod pong;
 pub mod split;
 
 use crate::{commands::CommandError, state::AppState};
-use gametunnel_core::couch::{CouchMode, Session};
+use gametunnel_core::couch::{CouchMode, Session, StreamResolution};
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -92,6 +92,7 @@ fn stream_output(session: &Session, share_audio: bool) -> gametunnel_controller_
     let video = session.clone();
     let sound = session.clone();
     let mut output = gametunnel_controller_test::StreamOutput {
+        full_window: session.full_window_slots(),
         height: Box::new(move |slot| quality.stream_height(slot)),
         frame: Box::new(move |slot, jpeg| match video.mode() {
             CouchMode::Split => video.slot_frame(slot, jpeg),
@@ -111,6 +112,7 @@ pub fn couch_start(
     state: State<'_, AppState>,
     window_id: Option<String>,
     audio: Option<bool>,
+    resolution: Option<StreamResolution>,
 ) -> Result<(), CommandError> {
     let host = &state.tunnel()?.host;
     let Some(window_id) = window_id else {
@@ -125,6 +127,7 @@ pub fn couch_start(
             .parse()
             .map_err(|_| CommandError::invalid("Bitte das Spiel noch einmal auswählen"))?;
         let session = Session::new(CouchMode::Window);
+        session.set_resolution(resolution.unwrap_or_default());
         session.set_status("Spiel wird vorbereitet …".into());
         host.add_couch(session.clone())?;
         std::thread::spawn(move || {
@@ -147,11 +150,23 @@ pub fn couch_start(
     }
     #[cfg(not(windows))]
     {
-        let _ = (window_id, audio);
+        let _ = (window_id, audio, resolution);
         Err(CommandError::invalid(
             "Spielfenster werden auf Windows 11 x64 unterstützt",
         ))
     }
+}
+
+#[tauri::command]
+pub fn couch_resolution(
+    state: State<'_, AppState>,
+    game_id: String,
+    resolution: StreamResolution,
+) -> Result<(), CommandError> {
+    Ok(state
+        .tunnel()?
+        .host
+        .set_couch_resolution(&game_id, resolution)?)
 }
 
 #[tauri::command]

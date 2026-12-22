@@ -1,5 +1,5 @@
 //! Der Host sieht die Vorschau lokal. Für jeden Gast gibt es nur seinen
-//! vorab gewählten Bildausschnitt und eine eigene Steuerung.
+//! vorab gewählten Bildausschnitt oder das ganze Spiel und eine eigene Steuerung.
 #[cfg(windows)]
 mod host_view;
 
@@ -25,6 +25,8 @@ pub struct SplitLayout {
     // x, y, Breite, Höhe in Originalpixeln. Der erste Bereich bleibt lokal.
     regions: Vec<[u16; 4]>,
     guests: Vec<String>,
+    #[ts(optional)]
+    full_guests: Option<Vec<String>>,
     host_view: bool,
 }
 
@@ -65,6 +67,17 @@ impl SplitLayout {
                 ));
             }
             ids.push(id);
+        }
+        let full = self.full_guests.as_deref().unwrap_or_default();
+        if full.len() > self.guests.len()
+            || full
+                .iter()
+                .enumerate()
+                .any(|(i, id)| !self.guests.contains(id) || full[..i].contains(id))
+        {
+            return Err(CommandError::invalid(
+                "Prüfe, wer das ganze Spielbild sehen darf.",
+            ));
         }
         Ok(ids)
     }
@@ -132,6 +145,7 @@ pub async fn couch_split(
     window_id: String,
     layout: SplitLayout,
     audio: Option<bool>,
+    resolution: Option<gametunnel_core::couch::StreamResolution>,
 ) -> Result<(), CommandError> {
     let id = selection(&window_id)?;
     let guests = layout.validate()?;
@@ -145,7 +159,14 @@ pub async fn couch_split(
         }
         let handle = gametunnel_controller_test::selected_handle(id)
             .map_err(|e| CommandError::failed(e.to_string()))?;
-        let room = gametunnel_core::couch::Session::split(guests)?;
+        let full = layout
+            .full_guests
+            .iter()
+            .flatten()
+            .map(|id| endpoint_id(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let room = gametunnel_core::couch::Session::split_with_views(guests, full)?;
+        room.set_resolution(resolution.unwrap_or_default());
         room.set_status("Spielerplätze werden vorbereitet …".into());
         state.tunnel()?.host.add_split(room.clone())?;
         *last = None;
@@ -163,7 +184,7 @@ pub async fn couch_split(
     }
     #[cfg(not(windows))]
     {
-        let _ = (id, guests, state, layout.host_view, audio);
+        let _ = (id, guests, state, layout.host_view, audio, resolution);
         Err(CommandError::invalid(
             "Split-Screen benötigt Windows 11 x64.",
         ))
@@ -213,7 +234,20 @@ mod tests {
             host_view: true,
             regions: vec![[0, 0, 960, 1080], [960, 0, 960, 1080]],
             guests: vec![guest()],
+            full_guests: None,
         }
+    }
+
+    #[test]
+    fn full_window_is_explicit_and_limited_to_assigned_guests() {
+        let mut sample = layout();
+        sample.full_guests = Some(vec![guest()]);
+        assert!(sample.validate().is_err());
+        let id = sample.guests[0].clone();
+        sample.full_guests = Some(vec![id.clone(), id.clone()]);
+        assert!(sample.validate().is_err());
+        sample.full_guests = Some(vec![id]);
+        assert!(sample.validate().is_ok());
     }
 
     #[test]

@@ -25,7 +25,7 @@ const CUSTOM = "custom";
 export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: string) => void }) {
   const open = useHostStore((s) => s.dialog === "add-server");
   const step = useHostStore((s) => s.addStep);
-  const split = useSplitStore((s) => (s.preview ? "Bereiche markieren" : s.selection ? "Bild aufteilen" : null));
+  const split = useSplitStore((s) => (s.preview ? "Spielbild prüfen" : s.selection ? "Bild aufteilen" : null));
   const driverRequired = useCouchStore((s) => s.installingDriver || (s.options?.supported && !s.options.driver));
   const detected = useHostStore((s) => s.detected);
   const servers = useHostStore((s) => s.status?.servers);
@@ -61,9 +61,7 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
         open={open}
         onOpenChange={onOpenChange}
         title={split ?? (driverRequired ? "Virtueller Controller" : "Spielfenster auswählen")}
-        description={
-          split || driverRequired ? undefined : "Starte euer Spiel mit lokalem Koop im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes."
-        }
+        description={split || driverRequired ? undefined : "Starte das Spiel im Fenstermodus."}
       >
         <WindowSetup />
       </Dialog>

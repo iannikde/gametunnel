@@ -129,6 +129,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         couch::split::couch_preview,
         couch::split::couch_split,
         couch::couch_status,
+        couch::couch_resolution,
         web::web_share,
         web::web_stop,
         web::web_invite,

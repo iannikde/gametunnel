@@ -17,6 +17,11 @@ import { displayName } from "./format";
 type WebGame = HostStatus["web_games"][number];
 const COUCH_NAMES = { pong: "Doppel-Pong", window: "Spielfenster", split: "Geteiltes Bild" };
 
+function seatLabel(game: WebGame, id: string) {
+  const seat = (game.split_guests?.indexOf(id) ?? -1) + 2;
+  return `Platz ${seat} · ${game.full_guests?.includes(id) ? "Ganzes Bild" : "Ausschnitt"}`;
+}
+
 export function WebGameForm() {
   const address = useHostStore((s) => s.webAddress);
   const setAddress = useHostStore((s) => s.setWebAddress);
@@ -170,7 +175,7 @@ export function CouchInvites({ game }: { game: WebGame }) {
               <Item
                 key={friend.id}
                 title={name}
-                description={split ? `Platz ${(game.split_guests?.indexOf(friend.id) ?? -1) + 2}` : "online"}
+                description={split ? seatLabel(game, friend.id) : "online"}
                 trailing={
                   <Button disabled={busy} aria-label={`${name} einladen`} onClick={() => void invite(game.id, friend.id)}>
                     <Icon icon={Send} size={16} /> Einladen
@@ -253,11 +258,7 @@ export function FriendActions({ status }: { status: HostStatus }) {
               key={game.id}
               title={game.couch ? COUCH_NAMES[game.couch] : game.name}
               description={
-                game.couch === "split"
-                  ? `Platz ${(game.split_guests?.indexOf(friend.id) ?? -1) + 2}`
-                  : game.couch
-                    ? "Couch-Koop · 1 Gast"
-                    : `localhost:${game.port}`
+                game.couch === "split" ? seatLabel(game, friend.id) : game.couch ? "Couch-Koop · 1 Gast" : `localhost:${game.port}`
               }
               trailing={
                 <Button disabled={busy || !!hint} aria-label={`Zu ${game.name} einladen`} onClick={() => void invite(game.id)}>

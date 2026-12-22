@@ -906,7 +906,7 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
     assert!(host.snapshot().web_games.is_empty());
     assert!(alice.snapshot().hosts[0].web_invites.is_empty());
 
-    let room = Session::split(vec![a, b]).unwrap();
+    let room = Session::split_with_views(vec![a, b], vec![b]).unwrap();
     host.add_split(room.clone()).unwrap();
     assert_eq!(
         host.add_couch(Session::new(CouchMode::Window)),
@@ -940,6 +940,25 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
     let mut one = open_pad(&left, "/pad?slot=2", "split:2:guest").await;
     let mut two = open_pad(&right, "/pad?slot=0", "split:3:guest").await;
     drop(open_pad(&left, "/pad", "full").await);
+    // Auflösung ändern, während dieselben beiden Steuerkanäle geöffnet sind.
+    use gametunnel_core::couch::StreamResolution;
+    let active = host.snapshot().web_games[0].clone();
+    assert_eq!(active.resolution, Some(StreamResolution::P1080));
+    assert_eq!(active.full_guests, Some(vec![b.to_string()]));
+    assert_eq!(room.full_window_slots(), [false, true]);
+    assert_eq!(room.stream_height(1), Some(1080));
+    host.set_couch_resolution(&active.id, StreamResolution::P720)
+        .unwrap();
+    assert_eq!(
+        host.snapshot().web_games[0].resolution,
+        Some(StreamResolution::P720)
+    );
+    assert_eq!(room.stream_height(1), Some(720));
+    assert_eq!(room.stream_height(2), Some(720));
+    assert!(
+        host.set_couch_resolution("unbekannt", StreamResolution::P360)
+            .is_err()
+    );
     tokio::time::timeout(WAIT, async {
         room.slot_frame(0, vec![42]);
         room.frame(vec![43]);

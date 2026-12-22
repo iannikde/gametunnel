@@ -248,6 +248,8 @@ pub fn preview_window(id: u64) -> Result<(Vec<u8>, u32, u32)> {
 
 /// Ausgabe nach der lokalen Bestätigung. Nur aktive Plätze benötigen ein Bild.
 pub struct StreamOutput {
+    /// Nur explizit bestätigte Gäste, in Platzreihenfolge ab Spieler 2.
+    pub full_window: Vec<bool>,
     pub height: Box<dyn Fn(usize) -> Option<u32> + Send + Sync>,
     pub frame: Box<dyn Fn(usize, Vec<u8>) + Send + Sync>,
     pub sound: Option<Box<dyn Fn(Vec<i16>) + Send + Sync>>,

@@ -1,6 +1,7 @@
 import { Download, ExternalLink, Gamepad2, Info, Monitor, RefreshCw, RotateCw, Sofa, TriangleAlert } from "lucide-react";
 import { useEffect, useId } from "react";
 
+import type { StreamResolution } from "../requests/couch";
 import type { HostStatus } from "../requests/host";
 import { useConfirm } from "../store/confirm-store";
 import { useCouchStore } from "../store/couch-store";
@@ -72,8 +73,7 @@ export function CouchIntro() {
               <Icon icon={Monitor} /> Eigenes Spiel
             </h3>
             <p className="text-sm text-muted">
-              Teile ein Fenster zu zweit oder ein fest aufgeteiltes Bild mit bis zu drei Gästen. Experimentell unter Windows 11 x64, mit
-              optionalem Spielton.
+              Bis zu drei Gäste sehen das ganze Spiel oder ihren Ausschnitt. Experimentell unter Windows 11 x64, mit optionalem Spielton.
             </p>
             <Button variant={pongEnabled ? "secondary" : "action"} disabled={busy} onClick={() => change("window")}>
               Spielfenster auswählen
@@ -102,10 +102,53 @@ export function CouchIntro() {
   );
 }
 
+const resolutionLabels: Record<StreamResolution, string> = {
+  p1080: "1080p · Full HD",
+  p720: "720p · HD",
+  p540: "540p",
+  p360: "360p",
+  auto: "Automatisch",
+};
+
+function ResolutionSelect({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: StreamResolution;
+  disabled: boolean;
+  onChange: (value: StreamResolution) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <label htmlFor={id} className="text-sm font-medium">
+        Auflösung
+      </label>
+      <select
+        id={id}
+        name="resolution"
+        disabled={disabled}
+        value={value}
+        className="h-11 min-w-0 rounded-sm border border-border-control bg-surface px-3 text-sm"
+        onChange={(event) => onChange(event.target.value as StreamResolution)}
+      >
+        {Object.entries(resolutionLabels).map(([key, label]) => (
+          <option key={key} value={key}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function WindowSetup() {
   const options = useCouchStore((s) => s.options);
   const windowId = useCouchStore((s) => s.windowId);
   const audioId = useId();
+  const resolution = useCouchStore((s) => s.resolution);
+  const setResolution = useCouchStore((s) => s.setResolution);
   const shareAudio = useCouchStore((s) => s.shareAudio);
   const setAudio = useCouchStore((s) => s.setAudio);
   const choose = useCouchStore((s) => s.choose);
@@ -172,7 +215,7 @@ export function WindowSetup() {
             description={
               options.minimized.includes(windowId)
                 ? "GameTunnel stellt das Fenster für die Vorschau oder den Spielstart wieder her. Mit Alt+Tab kommst du zurück."
-                : "Auch minimierte Spiele sind auswählbar. Fehlt deins, wähle „Erneut prüfen“."
+                : "Auch minimierte Spiele stehen zur Auswahl."
             }
             input={(wiring) => (
               <select
@@ -192,23 +235,27 @@ export function WindowSetup() {
               </select>
             )}
           />
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor={audioId} className="flex min-h-11 flex-1 items-center text-sm font-medium">
-              Spielton teilen
-            </label>
-            <Switch id={audioId} label="Spielton teilen" checked={shareAudio} onCheckedChange={setAudio} disabled={busy || !windowId} />
+          <div className="flex flex-col gap-1">
+            <ResolutionSelect value={resolution} disabled={busy} onChange={setResolution} />
+            <p className="text-xs text-muted">„Automatisch“ passt das Bild je Gast an.</p>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor={audioId} className="flex min-h-11 flex-1 items-center text-sm font-medium">
+                Spielton teilen
+              </label>
+              <Switch id={audioId} label="Spielton teilen" checked={shareAudio} onCheckedChange={setAudio} disabled={busy || !windowId} />
+            </div>
           </div>
           <div className="flex flex-col gap-1">
             <Button disabled={busy || !windowId} variant="action" onClick={() => void start(ask)}>
               Ganzes Fenster teilen
             </Button>
-            <p className="text-sm text-muted">Eine vertraute Person sieht das ganze Spielfenster und steuert den zweiten Controller.</p>
+            <p className="text-sm text-muted">Ein Gast sieht das ganze Spiel.</p>
           </div>
           <div className="flex flex-col gap-1">
             <Button disabled={busy || !windowId} onClick={begin}>
               Bild aufteilen
             </Button>
-            <p className="text-sm text-muted">Für festen Splitscreen. Lege für zwei bis vier Spieler je einen eigenen Ausschnitt fest.</p>
+            <p className="text-sm text-muted">2–4 Spieler mit ganzem Bild oder Ausschnitt.</p>
           </div>
         </>
       )}
@@ -272,6 +319,8 @@ function ControllerStatus({ gameId }: { gameId: string }) {
 
 export function CouchRow({ game }: { game: HostStatus["web_games"][number] }) {
   const stop = useHostStore((s) => s.stopWeb);
+  const changeResolution = useHostStore((s) => s.changeResolution);
+  const busy = useHostStore((s) => s.busy);
   const pong = game.couch === "pong";
   const split = game.couch === "split";
   const guests = game.split_guests?.length ?? 1;
@@ -294,6 +343,9 @@ export function CouchRow({ game }: { game: HostStatus["web_games"][number] }) {
         {pong ? <OpenError target={target} /> : <ControllerStatus gameId={game.id} />}
         <CouchInvites game={game} />
       </div>
+      {game.resolution && (
+        <ResolutionSelect value={game.resolution} disabled={busy} onChange={(resolution) => void changeResolution(game.id, resolution)} />
+      )}
     </Item>
   );
 }

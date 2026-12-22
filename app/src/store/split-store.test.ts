@@ -41,6 +41,7 @@ describe("Geteiltes Spielbild", () => {
     hosting().openDialog("add-server", "window");
     useCouchStore.setState({
       shareAudio: false,
+      resolution: "p1080",
       windowId,
       options: { supported: true, driver: true, restart_required: false, minimized: [], windows: [[windowId, "Rennen"]] },
     });
@@ -104,9 +105,66 @@ describe("Geteiltes Spielbild", () => {
         ],
       },
       false,
+      "p1080",
     );
     expect(hosting().dialog).toBeNull();
     expect(setup().preview).toBeNull();
+  });
+
+  it("bindet das ganze Spielfenster an einzelne Gäste und überträgt die Freigabe nie auf einen neuen Platz", async () => {
+    setup().changeSeats(3);
+    setup().assign(0, "a");
+    setup().assign(1, "b");
+    setup().setFullGuests(["a", "c"], true);
+    setup().setFullGuests([""], true);
+    expect(setup().fullGuests).toEqual([]);
+    setup().setFullGuests(["b", "a"], true);
+    expect(setup().fullGuests).toEqual(["a", "b"]);
+    setup().assign(0, "c");
+    expect(setup().fullGuests).toEqual(["b"]);
+    setup().changeSeats(2);
+    setup().changeSeats(3);
+    setup().assign(1, "b");
+    expect(setup().fullGuests).toEqual([]);
+    setup().setFullGuests(["b"], true);
+    const loading = setup().capture();
+    setup().setFullGuests(["c"], true);
+    expect(await loading).toBe(true);
+    setup().setFullGuests(["b"], false);
+    const confirm = vi.fn(async () => true);
+    expect(await setup().start(confirm)).toBe(true);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("Rennen", ["c", "b"], ["b"]);
+    expect(vi.mocked(couch.couchSplit).mock.calls[0]?.[1]).toMatchObject({ guests: ["c", "b"], full_guests: ["b"] });
+    expect(setup().fullGuests).toEqual([]);
+  });
+
+  it("zeigt allen das ganze Fenster ohne manuelles Zuschneiden und behält gültige Platzgrenzen", async () => {
+    setup().changeSeats(4);
+    setup().assign(0, "a");
+    setup().assign(1, "b");
+    setup().assign(2, "c");
+    setup().setFullGuests(setup().guests, true);
+    setup().setHostView(false);
+    const narrow = { ...image, width: 48 };
+    vi.mocked(couch.couchPreview).mockResolvedValueOnce([narrow, null]);
+    expect(await setup().capture()).toBe(true);
+    expect(completeRegions(narrow, setup().regions)).toBe(true);
+    expect(await setup().start(async () => true)).toBe(true);
+    expect(vi.mocked(couch.couchSplit).mock.calls[0]?.[1]).toMatchObject({ full_guests: ["a", "b", "c"], host_view: false });
+  });
+
+  it("verwirft eine alte Bestätigung nach Änderung der Freigabe und lässt das optionale Feld nach Widerruf weg", async () => {
+    setup().assign(0, "a");
+    setup().setFullGuests(["a"], true);
+    await setup().capture();
+    const pending = setup().start(async () => true);
+    setup().back();
+    setup().setFullGuests(["a"], false);
+    expect(await pending).toBe(false);
+    expect(couch.couchSplit).not.toHaveBeenCalled();
+    await setup().capture();
+    expect(await setup().start(async () => true)).toBe(true);
+    expect(vi.mocked(couch.couchSplit).mock.calls[0]?.[1]).not.toHaveProperty("full_guests");
   });
 
   it("markiert freie Rechtecke, bricht unvollständige Mausgesten ab und sperrt bei Überlappung", async () => {
@@ -131,6 +189,7 @@ describe("Geteiltes Spielbild", () => {
     expect(confirm).not.toHaveBeenCalled();
     setup().mark([500, 10, 200, 600]);
     useCouchStore.getState().setAudio(true);
+    useCouchStore.getState().setResolution("auto");
     expect(await setup().start(confirm)).toBe(true);
     expect(couch.couchSplit).toHaveBeenCalledExactlyOnceWith(
       windowId,
@@ -145,6 +204,7 @@ describe("Geteiltes Spielbild", () => {
         ],
       },
       true,
+      "auto",
     );
   });
 

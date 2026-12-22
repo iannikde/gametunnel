@@ -3,11 +3,11 @@
 ## Unveröffentlicht
 
 - Wähle bei **Meine Spiele → Einladen** für jede Couch-Koop-Runde deine Gäste. Auch bei Split-Screen ist jeder Platz zunächst nur reserviert. Nach **Beenden** verfallen alle Einladungen der Runde.
-- Beide Analogsticks, ihre Drucktasten und die analogen Schultertasten funktionieren jetzt im Couch-Koop. Der Host verarbeitet Eingaben auch während der Bildübertragung. Die Bildgröße passt sich pro Gast an, bis zu 720p bei rund 30 Bildern pro Sekunde.
+- Beide Analogsticks, ihre Drucktasten und die analogen Schultertasten funktionieren jetzt im Couch-Koop. Der Host verarbeitet Eingaben auch während der Bildübertragung. Die Aufnahme zielt auf 30 Bilder pro Sekunde.
+- Wähle **Auflösung** vor dem Start oder während der Runde. Voreingestellt sind 1080p. Mit **Automatisch** passt sich die Größe für jeden Gast an.
+- Beim Split-Screen kannst du mit **Ganzes Bild** einzelnen Gästen oder allen das vollständige Spielfenster zeigen. Die Controller bleiben getrennt.
 - **Spielton teilen** überträgt auf Wunsch den Ton des Spielprogramms an die Gäste. Im Browser schaltest du ihn mit **Ton an** ein. Das Vollbild zeigt nur das Spiel und unten rechts einen kleinen Knopf zum Verlassen.
-
 - Über **Einstellungen → Eigenes Relay verbinden** kannst du ein eingerichtetes iroh-Relay angeben und jederzeit wieder trennen. Die App prüft die Verbindung, bevor sie die Adresse speichert. Die kostenlose Grundeinstellung bleibt erhalten.
-
 - Unter **Einstellungen → Versionen anderer anzeigen** kannst du die GameTunnel-Version verbundener Freunde und Hosts einblenden. Bei älteren Apps ohne Versionsangabe bleibt der gewohnte Status stehen.
 
 ## 0.3.1-experimental.2 – Vorabversion

@@ -63,7 +63,7 @@ describe("Couch-Koop", () => {
     usePongStore.setState({ enabled: true });
     expect(await hosting().startCouch(null)).toBe(pong.id);
     expect(couch.couchOptions).not.toHaveBeenCalled();
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith(null, false);
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith(null, false, "p1080");
     expect(hosting().dialog).toBeNull();
     hosting().openDialog("add-server", "couch");
     expect(await hosting().startCouch(null)).toBeNull();
@@ -83,8 +83,20 @@ describe("Couch-Koop", () => {
     expect(couch.couchStart).not.toHaveBeenCalled();
     expect(await setup().startWindow(confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Mein Spiel");
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false);
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p1080");
     expect(hosting().dialog).toBeNull();
+  });
+
+  it("startet in der gewählten Auflösung und setzt sie je Runde zurück", async () => {
+    hosting().openDialog("add-server", "window");
+    await setup().refresh();
+    expect(setup().resolution).toBe("p1080");
+    setup().choose("123");
+    setup().setResolution("p720");
+    expect(await setup().startWindow(async () => true)).toBe(true);
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p720");
+    setup().reset();
+    expect(setup().resolution).toBe("p1080");
   });
 
   it("bindet die Tonfreigabe an die bestätigte Fensterauswahl", async () => {
@@ -103,7 +115,7 @@ describe("Couch-Koop", () => {
     ).toBe(false);
     expect(couch.couchStart).not.toHaveBeenCalled();
     expect(await setup().startWindow(async () => true)).toBe(true);
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", true);
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", true, "p1080");
     setup().reset();
     expect(setup().shareAudio).toBe(false);
   });
@@ -136,7 +148,7 @@ describe("Couch-Koop", () => {
     const confirm = vi.fn(async () => true);
     expect(await setup().startWindow(confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Mein Spiel");
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false);
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p1080");
   });
 
   it("startet nach Abbruch kein Fenster und verwirft veraltete Suchergebnisse", async () => {

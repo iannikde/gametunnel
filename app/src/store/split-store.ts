@@ -1,4 +1,4 @@
-// Das Standbild lebt nur während der Einrichtung. Übertragen werden ausschließlich Ausschnitte und Gast-IDs.
+// Das Standbild bleibt lokal. Jede Freigabe des ganzen Bildes gilt nur für die gewählten Gast-IDs.
 import { create } from "zustand";
 import { couchPreview, type CouchPreview, type SplitLayout } from "../requests/couch";
 import { useCouchStore } from "./couch-store";
@@ -20,6 +20,7 @@ type Drag = { id: number; origin: Point; region: Region };
 interface SplitState {
   selection: Selection | null;
   guests: string[];
+  fullGuests: string[];
   hostView: boolean;
   loading: boolean;
   preview: CouchPreview | null;
@@ -32,6 +33,7 @@ interface SplitState {
   reset: () => void;
   changeSeats: (count: number) => void;
   assign: (seat: number, id: string) => void;
+  setFullGuests: (ids: string[], enabled: boolean) => void;
   setHostView: (enabled: boolean) => void;
   capture: () => Promise<boolean>;
   back: (error?: string) => void;
@@ -42,12 +44,13 @@ interface SplitState {
   end: (id: number, point?: Point) => void;
   mark: (region: Region) => void;
   editPixel: (index: number, value: string) => void;
-  start: (confirm: (title: string, guests: string[]) => Promise<boolean>) => Promise<boolean>;
+  start: (confirm: (title: string, guests: string[], fullGuests: string[]) => Promise<boolean>) => Promise<boolean>;
 }
 
 const empty = {
   selection: null,
   guests: [""],
+  fullGuests: [],
   hostView: true,
   loading: false,
   preview: null,
@@ -65,6 +68,11 @@ function isSelected(selection: Selection) {
 }
 
 export const useSplitStore = create<SplitState>()((set, get) => {
+  function assignGuests(guests: string[]) {
+    // Beim Wechsel oder Entfernen eines Gasts erlischt dessen Freigabe.
+    set({ guests, fullGuests: get().fullGuests.filter((id) => guests.includes(id)), error: null });
+  }
+
   function mark(region: Region) {
     const { preview, regions, active } = get();
     if (!preview) return;
@@ -86,7 +94,7 @@ export const useSplitStore = create<SplitState>()((set, get) => {
     reset: () => set(empty),
     changeSeats: (count) => {
       if (!Number.isInteger(count) || count < 2 || count > 4 || get().preview || get().loading) return;
-      set({ guests: Array.from({ length: count - 1 }, (_, i) => get().guests[i] ?? ""), error: null });
+      assignGuests(Array.from({ length: count - 1 }, (_, i) => get().guests[i] ?? ""));
     },
     assign: (seat, id) => {
       const { guests, preview, loading } = get();
@@ -94,11 +102,19 @@ export const useSplitStore = create<SplitState>()((set, get) => {
       const host = useHostStore.getState().status;
       if (id && (guests.includes(id) || id === host?.host_id || !host?.friends.some((friend) => friend.id === id && eligibleGuest(friend))))
         return;
-      set({ guests: guests.map((guest, i) => (i === seat ? id : guest)), error: null });
+      assignGuests(guests.map((guest, i) => (i === seat ? id : guest)));
     },
-    setHostView: (hostView) => set({ hostView }),
+    setFullGuests: (ids, enabled) => {
+      const { guests, fullGuests, loading, preview } = get();
+      if (loading || preview || !ids.length || ids.some((id) => !id || !guests.includes(id))) return;
+      if (enabled && !splitGuestsReady(useHostStore.getState().status, ids)) return;
+      set({ fullGuests: guests.filter((id) => (ids.includes(id) ? enabled : fullGuests.includes(id))) });
+    },
+    setHostView: (hostView) => {
+      if (!get().loading && !get().preview) set({ hostView });
+    },
     capture: async () => {
-      const { selection, loading, preview, guests } = get();
+      const { selection, loading, preview, guests, fullGuests, hostView } = get();
       if (!selection || loading || preview || !isSelected(selection) || !splitGuestsReady(useHostStore.getState().status, guests))
         return false;
       set({ loading: true, error: null });
@@ -115,11 +131,16 @@ export const useSplitStore = create<SplitState>()((set, get) => {
         return false;
       }
       const count = guests.length + 1;
-      const regions = presetRegions(image, count, count === 2 ? "vertical" : "grid");
+      const presets: Preset[] = count === 2 ? ["vertical", "horizontal"] : ["grid", "vertical", "horizontal"];
+      const regions = presets.map((type) => presetRegions(image, count, type)).find((areas) => completeRegions(image, areas));
+      if (!regions && !hostView && fullGuests.length === guests.length) {
+        set({ loading: false, error: "Vergrößere das Spielfenster und erstelle eine neue Vorschau." });
+        return false;
+      }
       set({
         preview: image,
         loading: false,
-        regions: completeRegions(image, regions) ? regions : Array<null>(count).fill(null),
+        regions: regions ?? Array<null>(count).fill(null),
         active: 0,
       });
       return true;
@@ -159,7 +180,7 @@ export const useSplitStore = create<SplitState>()((set, get) => {
     },
     start: async (confirm) => {
       const current = get();
-      const { selection, preview, regions, guests, hostView, drag, error } = current;
+      const { selection, preview, regions, guests, fullGuests, hostView, drag, error } = current;
       if (
         !selection ||
         !preview ||
@@ -168,20 +189,30 @@ export const useSplitStore = create<SplitState>()((set, get) => {
         error ||
         !isSelected(selection) ||
         !completeRegions(preview, regions) ||
-        regions.length !== guests.length + 1
+        regions.length !== guests.length + 1 ||
+        fullGuests.some((id) => !guests.includes(id)) ||
+        new Set(fullGuests).size !== fullGuests.length
       )
         return false;
       if (!splitGuestsReady(useHostStore.getState().status, guests)) return false;
-      const { shareAudio } = useCouchStore.getState();
+      const { shareAudio, resolution } = useCouchStore.getState();
       if (
-        !(await confirm(selection.title, guests)) ||
+        !(await confirm(selection.title, guests, fullGuests)) ||
         shareAudio !== useCouchStore.getState().shareAudio ||
+        resolution !== useCouchStore.getState().resolution ||
         get() !== current ||
         !isSelected(selection)
       )
         return false;
-      const layout: SplitLayout = { width: preview.width, height: preview.height, regions, guests, host_view: hostView };
-      const started = await useHostStore.getState().startSplit(selection.windowId, layout, shareAudio);
+      const layout: SplitLayout = {
+        width: preview.width,
+        height: preview.height,
+        regions,
+        guests,
+        host_view: hostView,
+        ...(fullGuests.length > 0 && { full_guests: fullGuests }),
+      };
+      const started = await useHostStore.getState().startSplit(selection.windowId, layout, shareAudio, resolution);
       if (started && get().selection === selection) set(empty);
       return started;
     },

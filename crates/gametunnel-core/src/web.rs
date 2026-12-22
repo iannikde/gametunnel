@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-use crate::couch::{CouchMode, Session};
+use crate::couch::{CouchMode, Session, StreamResolution};
 use crate::host::clean_name;
 use crate::wire::StreamKind;
 
@@ -66,6 +66,12 @@ pub struct WebGame {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split_guests: Option<Vec<String>>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_guests: Option<Vec<String>>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<StreamResolution>,
 }
 
 #[derive(Clone)]
@@ -121,6 +127,8 @@ impl HostedGame {
                 port: target.port(),
                 couch: None,
                 split_guests: None,
+                full_guests: None,
+                resolution: None,
             },
             target: WebTarget::Http(target),
             cancel: CancellationToken::new(),
@@ -142,6 +150,14 @@ impl HostedGame {
                 port: 0,
                 couch: Some(session.mode()),
                 split_guests,
+                full_guests: (!session.full_guests().is_empty()).then(|| {
+                    session
+                        .full_guests()
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect()
+                }),
+                resolution: (session.mode() != CouchMode::Pong).then(|| session.resolution()),
             },
             cancel: session.cancellation(),
             target: WebTarget::Couch(session),

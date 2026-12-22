@@ -197,7 +197,10 @@ fn adapt(quality: &AtomicU8, fast: &mut u8, elapsed: Duration) {
     } else if elapsed < Duration::from_millis(65) {
         *fast += 1;
         if *fast >= 15 {
-            quality.store((level + 1).min(3), Ordering::Relaxed);
+            quality.store(
+                (level + 1).min((super::HEIGHTS.len() - 1) as u8),
+                Ordering::Relaxed,
+            );
             *fast = 0;
         }
     } else {
@@ -241,7 +244,7 @@ mod tests {
             let room = Session::new(CouchMode::Window);
             assert_eq!(room.stream_height(1), None);
             let mut ws = guest(&room).await;
-            assert_eq!(room.stream_height(1), Some(540));
+            assert_eq!(room.stream_height(1), Some(1080));
             room.frame(vec![1]);
             while !read(&mut ws).await.is_binary() {}
             ws.send(Message::binary(vec![0])).await.unwrap();
@@ -288,6 +291,8 @@ mod tests {
         for _ in 0..5 {
             adapt(quality, &mut fast, Duration::from_millis(170));
         }
+        assert_eq!(room.stream_height(1), Some(1080));
+        room.set_resolution(super::super::StreamResolution::Auto);
         assert_eq!(room.stream_height(1), Some(180));
         assert_eq!(room.stream_height(2), None);
         let _other = room.guest_at(2).unwrap().0.picture.subscribe();
@@ -299,7 +304,10 @@ mod tests {
         for _ in 0..80 {
             adapt(quality, &mut fast, Duration::from_millis(22));
         }
+        assert_eq!(room.stream_height(1), Some(1080));
+        room.set_resolution(super::super::StreamResolution::P720);
         assert_eq!(room.stream_height(1), Some(720));
+        assert_eq!(room.stream_height(2), Some(720));
     }
 
     async fn key(ws: &mut Client) -> String {

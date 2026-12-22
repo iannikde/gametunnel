@@ -28,6 +28,33 @@ pub enum CouchMode {
     Split,
 }
 
+/// Zielgröße für das gesamte Fenster vor der Aufteilung auf die Spieler.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamResolution {
+    Auto,
+    P360,
+    P540,
+    P720,
+    #[default]
+    P1080,
+}
+
+const HEIGHTS: [u32; 5] = [180, 360, 540, 720, 1080];
+
+impl StreamResolution {
+    fn height(self, quality: &AtomicU8) -> u32 {
+        match self {
+            Self::Auto => HEIGHTS[usize::from(quality.load(Ordering::Relaxed))],
+            Self::P360 => 360,
+            Self::P540 => 540,
+            Self::P720 => 720,
+            Self::P1080 => 1080,
+        }
+    }
+}
+
 /// XInput-Tasten, beide Sticks (LX, LY, RX, RY) und analoge Trigger (LT, RT).
 pub type GamepadInput = (u16, [i16; 4], [u8; 2]);
 
@@ -146,6 +173,8 @@ struct Inner {
     picture: watch::Sender<Bytes>,
     sound: sound::Sound,
     quality: AtomicU8,
+    resolution: Mutex<StreamResolution>,
+    full_guests: Vec<EndpointId>,
     status: watch::Sender<String>,
     // Nur die lokale Vorschau kennt die Zuordnungen. Gast-Sitzungen behalten
     // ausschließlich ihren eigenen Platz und teilen sich das Stoppsignal.
@@ -155,7 +184,7 @@ struct Inner {
 
 impl Session {
     pub fn new(mode: CouchMode) -> Self {
-        Self::create(mode, CancellationToken::new(), 0, Vec::new())
+        Self::create(mode, CancellationToken::new(), 0, Vec::new(), Vec::new())
     }
 
     fn create(
@@ -163,6 +192,7 @@ impl Session {
         stop: CancellationToken,
         index: usize,
         guests: Vec<(EndpointId, Self)>,
+        full_guests: Vec<EndpointId>,
     ) -> Self {
         Self(Arc::new(Inner {
             mode,
@@ -174,6 +204,8 @@ impl Session {
             picture: watch::channel(Bytes::new()).0,
             sound: sound::Sound::default(),
             quality: AtomicU8::new(2),
+            resolution: Mutex::default(),
+            full_guests,
             status: watch::channel("Warte auf das Spiel …".into()).0,
         }))
     }
@@ -181,7 +213,20 @@ impl Session {
     /// Platz 0 ist die lokale Vorschau. Die Reihenfolge der Gäste legt für
     /// die ganze Runde fest, wer welchen Ausschnitt und welches Gamepad erhält.
     pub fn split(guests: Vec<EndpointId>) -> Result<Self, WebError> {
+        Self::split_with_views(guests, Vec::new())
+    }
+
+    /// Die Auswahl des Hosts bleibt für die ganze Runde an die IDs gebunden.
+    pub fn split_with_views(
+        guests: Vec<EndpointId>,
+        full_guests: Vec<EndpointId>,
+    ) -> Result<Self, WebError> {
         if !(1..=3).contains(&guests.len())
+            || full_guests.len() > guests.len()
+            || full_guests
+                .iter()
+                .enumerate()
+                .any(|(i, id)| !guests.contains(id) || full_guests[..i].contains(id))
             || guests
                 .iter()
                 .enumerate()
@@ -196,11 +241,35 @@ impl Session {
             .map(|(i, id)| {
                 (
                     id,
-                    Self::create(CouchMode::Split, stop.clone(), i + 1, Vec::new()),
+                    Self::create(
+                        CouchMode::Split,
+                        stop.clone(),
+                        i + 1,
+                        Vec::new(),
+                        Vec::new(),
+                    ),
                 )
             })
             .collect();
-        Ok(Self::create(CouchMode::Split, stop, 0, guests))
+        Ok(Self::create(CouchMode::Split, stop, 0, guests, full_guests))
+    }
+
+    pub(crate) fn full_guests(&self) -> &[EndpointId] {
+        &self.0.full_guests
+    }
+
+    pub fn full_window_slots(&self) -> Vec<bool> {
+        self.split_guests()
+            .map(|id| self.full_guests().contains(id))
+            .collect()
+    }
+
+    pub fn set_resolution(&self, resolution: StreamResolution) {
+        *self.0.resolution.lock().unwrap_or_else(|e| e.into_inner()) = resolution;
+    }
+
+    pub(crate) fn resolution(&self) -> StreamResolution {
+        *self.0.resolution.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn split_guests(&self) -> impl Iterator<Item = &EndpointId> {
@@ -240,8 +309,7 @@ impl Session {
         if self.stopped() || room.picture.receiver_count() == 0 {
             return None;
         }
-        let level = room.quality.load(Ordering::Relaxed);
-        Some(180 * (1 + u32::from(level)))
+        Some(self.resolution().height(&room.quality))
     }
 
     pub fn slot_frame(&self, index: usize, jpeg: Vec<u8>) {
@@ -291,7 +359,7 @@ impl Session {
     }
 
     fn publish(&self, jpeg: Vec<u8>) {
-        if !self.stopped() && !jpeg.is_empty() && jpeg.len() <= 1024 * 1024 {
+        if !self.stopped() && !jpeg.is_empty() && jpeg.len() <= 4 * 1024 * 1024 {
             // Bei noch fehlendem Gast keine Aufnahme des Spielfensters aufheben.
             let _ = self.0.picture.send(Bytes::from(jpeg));
         }
@@ -394,6 +462,22 @@ mod tests {
         room.stop();
         assert!(guest.stopped());
         assert!(room.slot_input(3).is_none());
+    }
+
+    #[test]
+    fn full_window_permissions_follow_the_selected_id_not_the_order_of_clicks() {
+        let [a, b, c, other] = std::array::from_fn(|_| iroh::SecretKey::generate().public());
+        for invalid in [vec![other], vec![a, a]] {
+            assert!(Session::split_with_views(vec![a, b, c], invalid).is_err());
+        }
+        let room = Session::split_with_views(vec![a, b, c], vec![c, a]).unwrap();
+        assert_eq!(room.full_window_slots(), [true, false, true]);
+        assert_eq!(room.guest_view(&b).unwrap().1, 3);
+        assert!(room.guest_view(&a).unwrap().0.full_guests().is_empty());
+        assert_eq!(
+            Session::split(vec![a, b, c]).unwrap().full_window_slots(),
+            [false; 3]
+        );
     }
 
     #[test]
