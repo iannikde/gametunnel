@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc::{Receiver, RecvTimeoutError},
+    atomic::{AtomicU8, Ordering},
+    mpsc::{Receiver, RecvTimeoutError, TryRecvError},
 };
 use std::time::{Duration, Instant};
 use windows::{
@@ -41,6 +41,44 @@ use windows::{
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const INTERVAL: Duration = Duration::from_millis(40);
 pub(crate) type HostView = dyn Fn(&[u8]) -> bool + Sync;
+
+// Nur der Bild-Thread startet eine neue Aufnahme. Der Eingabe-Thread kann
+// sie auch während der Bildkodierung endgültig für diesen Zyklus sperren.
+#[derive(Default)]
+pub(crate) struct CaptureGate(AtomicU8);
+
+impl CaptureGate {
+    const PAUSED: u8 = 0;
+    const WAITING: u8 = 1;
+    const READY: u8 = 2;
+
+    fn begin(&self) {
+        self.0.store(Self::WAITING, Ordering::Release);
+    }
+
+    fn delivered(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::WAITING,
+                Self::READY,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    fn paused(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::PAUSED
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::READY
+    }
+
+    pub(crate) fn pause(&self) {
+        self.0.store(Self::PAUSED, Ordering::Release);
+    }
+}
 
 struct Apartment;
 impl Apartment {
@@ -95,10 +133,29 @@ impl Drop for Recording {
 }
 
 impl Recording {
-    fn start(item: &GraphicsCaptureItem, device: &IDirect3DDevice) -> Result<Self> {
-        let size = item.Size()?;
-        output_size(size.Width, size.Height)
-            .context("Bitte das Spiel im Fenstermodus mit höchstens 4K starten.")?;
+    fn start(
+        item: &GraphicsCaptureItem,
+        device: &IDirect3DDevice,
+        split: Option<&Split>,
+        active: impl Fn() -> Result<bool>,
+    ) -> Result<Self> {
+        // Beim Wiederherstellen kann Windows kurz die minimierte Größe melden.
+        // Erst nach einer gültigen Größe Bildpuffer reservieren.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let size = loop {
+            ensure!(active()?, "Bitte das Spiel mit Alt+Tab einblenden.");
+            let size = item.Size()?;
+            let check = output_size(size.Width, size.Height)
+                .context("Bitte das Spiel im Fenstermodus mit höchstens 4K starten.")
+                .and_then(|_| {
+                    split.map_or(Ok(()), |s| s.check((size.Width as u32, size.Height as u32)))
+                });
+            if check.is_ok() || Instant::now() >= deadline {
+                check?;
+                break size;
+            }
+            std::thread::sleep(INTERVAL);
+        };
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, 2, size)?;
         let session = pool.CreateCaptureSession(item)?;
         let recording = Self {
@@ -187,7 +244,10 @@ fn open(game: &GameWindow) -> Result<(IDirect3DDevice, GraphicsCaptureItem)> {
     );
     let device = device().context("Die Grafikkarte unterstützt die Fensteraufnahme nicht.")?;
     let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-    game.visible_selection()?;
+    ensure!(
+        game.visible_selection()?,
+        "Bitte das Spiel mit Alt+Tab einblenden."
+    );
     // SAFETY: Ein einzelnes HWND der geprüften Auswahl. WinRT bindet
     // das Aufnahmeobjekt an dieses Fenster, auch nach einem Fokuswechsel.
     let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(HWND(game.hwnd())) }
@@ -198,7 +258,7 @@ fn open(game: &GameWindow) -> Result<(IDirect3DDevice, GraphicsCaptureItem)> {
 pub(crate) fn preview(game: &GameWindow) -> Result<(Vec<u8>, u32, u32)> {
     let _apartment = Apartment::new()?;
     let (device, item) = open(game)?;
-    let mut recording = Recording::start(&item, &device)?;
+    let mut recording = Recording::start(&item, &device, None, || game.visible_selection())?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         ensure!(
@@ -317,67 +377,106 @@ fn deliver(
 pub(crate) fn stream(
     game: &GameWindow,
     stopped: Receiver<()>,
-    ready: &AtomicBool,
+    gate: &CaptureGate,
     frame: impl Fn(usize, Vec<u8>),
     status: impl Fn(String),
     split: Option<&Split>,
     host: Option<&HostView>,
 ) -> Result<()> {
     let _apartment = Apartment::new()?;
-    let (device, item) = open(game)?;
-    let active = || -> Result<bool> {
-        if let Some(split) = split {
-            let size = item.Size()?;
-            split.check((size.Width as u32, size.Height as u32))?;
-        }
-        Ok(game.foreground()? && stopped.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty))
-    };
-    let mut recording: Option<Recording> = None;
-    let mut waiting = None;
-    loop {
-        let tick = Instant::now();
-        if active()? {
-            if recording.is_none() {
-                recording = Some(Recording::start(&item, &device).context(
-                    "Aufnahme fehlgeschlagen. Prüfe den Fenstermodus und die Windows-Freigabe.",
-                )?);
+    let active =
+        || -> Result<bool> {
+            Ok(!gate.paused()
+                && stopped.try_recv() == Err(TryRecvError::Empty)
+                && game.foreground()?)
+        };
+    let record = || -> Result<()> {
+        // Neuer Aufnahmepuffer nach jedem Fokuswechsel, damit keine Bilder
+        // aus der vorigen Sitzung an die Gäste gehen.
+        let (device, item) = open(game)?;
+        let mut recording = Recording::start(&item, &device, split, active)?;
+        let current = || -> Result<bool> {
+            if !active()? {
+                return Ok(false);
             }
-            if let Some(recording) = &mut recording
-                && let Some(bitmap) = recording.next(&device, split)?
-            {
-                let delivered = deliver(&bitmap, split, host, &frame, active)?;
+            if let Some(split) = split {
+                let size = item.Size()?;
+                split.check((size.Width as u32, size.Height as u32))?;
+            }
+            Ok(true)
+        };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while current()? {
+            let tick = Instant::now();
+            if let Some(bitmap) = recording.next(&device, split)? {
+                let delivered = deliver(&bitmap, split, host, &frame, current)?;
                 bitmap.Close()?;
-                if delivered && !ready.swap(true, Ordering::AcqRel) {
+                if !delivered {
+                    break;
+                }
+                if gate.delivered() {
                     status("Koop aktiv. Gäste können jetzt mit Start beitreten.".into());
                 }
             }
-            if ready.load(Ordering::Acquire) {
-                waiting = None;
-            } else {
-                ensure!(
-                    waiting.get_or_insert(tick).elapsed() < Duration::from_secs(8),
-                    "Kein Spielbild empfangen. Bitte das Spiel im Fenstermodus starten."
-                );
+            ensure!(
+                gate.ready() || Instant::now() < deadline,
+                "Kein Spielbild empfangen. Bitte das Spiel im Fenstermodus starten."
+            );
+            if stopped.recv_timeout(INTERVAL.saturating_sub(tick.elapsed()))
+                != Err(RecvTimeoutError::Timeout)
+            {
+                break;
             }
-        } else if recording.take().is_some() {
-            waiting = None;
-            ready.store(false, Ordering::Release);
+        }
+        Ok(())
+    };
+    while stopped.try_recv() == Err(TryRecvError::Empty) {
+        if game.foreground()? {
+            gate.begin();
+            let result = record();
+            // Ein Minimieren während einer WinRT-Abfrage kann einen Fehler
+            // auslösen. Im Vordergrund gelten Größen- und Aufnahmefehler weiter.
+            if active()? {
+                result?;
+            }
+            gate.pause();
             status("Pausiert. Wechsle zurück ins Spiel und lass kurz alle Tasten los.".into());
         }
-        if stopped.recv_timeout(INTERVAL.saturating_sub(tick.elapsed()))
-            != Err(RecvTimeoutError::Timeout)
-        {
-            return Ok(());
+        if stopped.recv_timeout(INTERVAL) != Err(RecvTimeoutError::Timeout) {
+            break;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, sync::Arc};
+    use std::{
+        cell::RefCell,
+        sync::{Arc, atomic::AtomicBool},
+    };
     use windows::Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat};
     use windows::Storage::Streams::DataWriter;
+
+    #[test]
+    fn blur_cancels_the_current_frame_even_if_focus_returns_during_encoding() {
+        let gate = CaptureGate::default();
+        assert!(gate.paused());
+        gate.begin();
+        assert!(!gate.ready());
+        gate.pause();
+        assert!(!gate.delivered());
+        assert!(!gate.ready());
+        gate.begin();
+        assert!(!gate.ready());
+        assert!(gate.delivered());
+        assert!(gate.ready());
+        gate.pause();
+        assert!(!gate.ready());
+        assert!(!gate.delivered());
+        assert!(gate.paused());
+    }
 
     fn decode(data: &[u8]) -> Result<BitmapDecoder> {
         let stream = InMemoryRandomAccessStream::new()?;

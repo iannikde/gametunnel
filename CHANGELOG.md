@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+- Der Host kann den Controller-Treiber freiwillig im EXE-Setup oder in GameTunnel einrichten. Updates installieren keinen Treiber.
+- Die Fensterauswahl für Couch-Koop enthält auch minimierte Spiele. GameTunnel versucht, sie vor der Vorschau oder dem Start wiederherzustellen.
+
 ## 0.3.1-experimental.1 – Vorabversion
 
 Diese Testversion kann Fehler enthalten. 0.3.0 bleibt die aktuelle stabile Version. Für weitere Vorabversionen schalte in den Einstellungen **Experimentelle Updates erhalten** ein. Beim Ausschalten behältst du die installierte Version, bis eine neuere stabile Version erscheint.

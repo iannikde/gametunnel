@@ -1,15 +1,17 @@
 // Einstellungen: Name, Adresse der Spielserver, Ordner mit relays.toml.
 import { FolderOpen } from "lucide-react";
-import type { FormEvent } from "react";
+import { useId, type FormEvent } from "react";
 
 import { useAppStore } from "../store/app-store";
 import { useHostStore } from "../store/host-store";
+import { usePongStore } from "../store/pong-store";
 import { Button } from "../ui/button";
 import { Code } from "../ui/code";
 import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Dialog, DialogActions, DialogClose } from "../ui/motion/dialog";
+import { Switch } from "../ui/switch";
 import { HttpsSettings } from "./browser-play";
 import { UpdateSettings } from "./update-notice";
 
@@ -82,7 +84,31 @@ export function SettingsDialog() {
           </div>
         )}
         <p className="text-xs text-muted">Schließen lässt GameTunnel im Infobereich weiterlaufen. Beenden über das Symbol dort.</p>
+        <PongSwitch />
       </div>
     </Dialog>
+  );
+}
+
+function PongSwitch() {
+  const id = useId();
+  const enabled = usePongStore((s) => s.enabled);
+  const busy = usePongStore((s) => s.busy);
+  const error = usePongStore((s) => s.error);
+  const change = usePongStore((s) => s.change);
+  return (
+    <div className="border-t border-border pt-2">
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={id} className="flex min-h-11 flex-1 items-center">
+          Pong
+        </label>
+        <Switch id={id} label="Pong" checked={enabled} disabled={busy} onCheckedChange={(value) => void change(value)} />
+      </div>
+      {error && (
+        <p role="alert" className="text-danger">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

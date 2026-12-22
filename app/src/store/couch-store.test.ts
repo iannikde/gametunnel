@@ -4,16 +4,26 @@ import * as couch from "../requests/couch";
 import * as host from "../requests/host";
 import { useCouchStore } from "./couch-store";
 import { useHostStore } from "./host-store";
+import { usePongStore } from "./pong-store";
+import { useUpdateStore } from "./update-store";
 
 vi.mock("../requests/couch", () => ({
   couchOptions: vi.fn(),
+  installDriver: vi.fn(),
   couchStatus: vi.fn(),
   couchStart: vi.fn(async () => [null, null]),
   openDriverPage: vi.fn(async () => [null, null]),
 }));
 vi.mock("../requests/host", () => ({ getHostStatus: vi.fn() }));
 
-const options: couch.CouchOptions = { supported: true, driver: true, windows: [["123", "Mein Spiel"]] };
+const options: couch.CouchOptions = {
+  supported: true,
+  driver: true,
+  restart_required: false,
+  minimized: [],
+  windows: [["123", "Mein Spiel"]],
+};
+const missing: couch.CouchOptions = { ...options, driver: false, windows: [] };
 const ready: host.HostStatus = {
   host_id: "host",
   enabled: true,
@@ -33,7 +43,9 @@ const hosting = useHostStore.getState;
 describe("Couch-Koop", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    usePongStore.setState(usePongStore.getInitialState(), true);
     setup().reset();
+    useUpdateStore.setState(useUpdateStore.getInitialState(), true);
     useHostStore.setState({ ...useHostStore.getInitialState(), status: ready }, true);
     vi.mocked(couch.couchOptions).mockResolvedValue([options, null]);
     vi.mocked(host.getHostStatus).mockResolvedValue([{ ...ready, web_games: [windowGame] }, null]);
@@ -46,6 +58,9 @@ describe("Couch-Koop", () => {
   it("startet Pong ohne Fenstersuche und stellt die bestätigte Spiel-ID zum Öffnen bereit", async () => {
     vi.mocked(host.getHostStatus).mockResolvedValue([{ ...ready, web_games: [pong] }, null]);
     hosting().openDialog("add-server", "couch");
+    expect(await hosting().startCouch(null)).toBeNull();
+    expect(couch.couchStart).not.toHaveBeenCalled();
+    usePongStore.setState({ enabled: true });
     expect(await hosting().startCouch(null)).toBe(pong.id);
     expect(couch.couchOptions).not.toHaveBeenCalled();
     expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith(null);
@@ -88,7 +103,19 @@ describe("Couch-Koop", () => {
     setup().choose("2");
     expect(await setup().startWindow(async () => true)).toBe(false);
     expect(setup().error).toMatch(/Mehrere Fenster/);
+    expect(setup().error).not.toMatch(/Minimier/);
     expect(couch.couchStart).not.toHaveBeenCalled();
+  });
+
+  it("nutzt bei minimierten Fenstern unverändert die gewählte Kennung und den echten Titel", async () => {
+    hosting().openDialog("add-server", "window");
+    vi.mocked(couch.couchOptions).mockResolvedValueOnce([{ ...options, minimized: ["123"] }, null]);
+    await setup().refresh();
+    setup().choose("123");
+    const confirm = vi.fn(async () => true);
+    expect(await setup().startWindow(confirm)).toBe(true);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("Mein Spiel");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123");
   });
 
   it("startet nach Abbruch kein Fenster und verwirft veraltete Suchergebnisse", async () => {
@@ -115,6 +142,88 @@ describe("Couch-Koop", () => {
     setup().choose("123");
     expect(await setup().startWindow(async () => true)).toBe(false);
     expect(couch.couchStart).not.toHaveBeenCalled();
+  });
+
+  describe("Optionale Treiberinstallation", () => {
+    beforeEach(async () => {
+      hosting().openDialog("add-server", "window");
+      vi.mocked(couch.couchOptions).mockResolvedValueOnce([missing, null]);
+      await setup().refresh();
+      vi.mocked(couch.installDriver).mockResolvedValue(["restart", null]);
+    });
+
+    it("installiert nur nach Bestätigung für die noch geöffnete Auswahl", async () => {
+      expect(await setup().setupDriver(async () => false)).toBe(false);
+      const request = setup().setupDriver(async () => true);
+      hosting().closeDialog();
+      expect(await request).toBe(false);
+      hosting().openDialog("add-server", "window");
+      const stale = setup().setupDriver(async () => true);
+      setup().reset();
+      expect(await stale).toBe(false);
+      expect(couch.installDriver).not.toHaveBeenCalled();
+    });
+
+    it.each([options, { ...missing, supported: false }, { ...missing, restart_required: true }])(
+      "bietet bei vorhandenem Treiber oder fehlender Unterstützung keine Installation an",
+      async (result) => {
+        vi.mocked(couch.couchOptions).mockResolvedValueOnce([result, null]);
+        await setup().refresh();
+        const confirm = vi.fn(async () => true);
+        expect(await setup().setupDriver(confirm)).toBe(false);
+        expect(confirm).not.toHaveBeenCalled();
+        expect(couch.installDriver).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["confirming", "installing", "installed"] as const)("startet bei laufendem App-Update (%s) keinen Treiber", async (phase) => {
+      const pending = setup().setupDriver(async () => true);
+      useUpdateStore.setState({ phase });
+      expect(await pending).toBe(false);
+      expect(await setup().setupDriver(async () => true)).toBe(false);
+      expect(setup().error).toContain("GameTunnel-Update");
+      expect(couch.installDriver).not.toHaveBeenCalled();
+    });
+
+    it("vermeidet parallele Setups, auch beim Schließen und erneuten Öffnen", async () => {
+      let finish!: () => void;
+      vi.mocked(couch.installDriver).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(["restart", null]);
+          }),
+      );
+      const confirm = vi.fn(async () => true);
+      const first = setup().setupDriver(confirm);
+      expect(await setup().setupDriver(confirm)).toBe(false);
+      expect(setup().installingDriver).toBe(true);
+      hosting().closeDialog();
+      setup().reset();
+      hosting().openDialog("add-server", "window");
+      expect(await setup().refresh()).toBe(false);
+      expect(await setup().setupDriver(confirm)).toBe(false);
+      finish();
+      expect(await first).toBe(true);
+      expect(setup().installingDriver).toBe(false);
+      expect(setup().options?.restart_required).toBe(true);
+      expect(await setup().setupDriver(confirm)).toBe(false);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(couch.installDriver).toHaveBeenCalledOnce();
+      expect(couch.couchStart).not.toHaveBeenCalled();
+    });
+
+    it("zeigt nach einem Fehler die Ursache und prüft bei Bereitschaft erneut die Fenster", async () => {
+      vi.mocked(couch.installDriver).mockResolvedValueOnce([null, { kind: "failed", message: "Download abgebrochen" }]);
+      expect(await setup().setupDriver(async () => true)).toBe(false);
+      expect(setup().error).toBe("Download abgebrochen");
+      expect(setup().installingDriver).toBe(false);
+      vi.mocked(couch.installDriver).mockResolvedValueOnce(["ready", null]);
+      expect(await setup().setupDriver(async () => true)).toBe(true);
+      expect(setup().options).toEqual(options);
+      expect(setup().error).toBeNull();
+      expect(setup().windowId).toBe("");
+      expect(couch.couchStart).not.toHaveBeenCalled();
+    });
   });
 
   it("fragt nur den aktiven Controller ab und beendet die Abfrage beim Schließen", async () => {

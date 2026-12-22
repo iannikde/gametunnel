@@ -16,6 +16,7 @@ import {
   type NewServer,
 } from "../requests/host";
 import { detectWebGames, inviteToWebGame, shareWebGame, stopWebGame } from "../requests/web";
+import { usePongStore } from "./pong-store";
 import { splitGuestsReady } from "./split-layout";
 
 export type HostDialog = "password" | "add-server" | "friend" | null;
@@ -215,6 +216,7 @@ export const useHostStore = create<HostState>()((set, get) => {
     },
 
     startCouch: async (windowId) => {
+      if (windowId === null && !usePongStore.getState().enabled) return null;
       const { status, dialog, addStep } = get();
       if (!status || dialog !== "add-server" || addStep !== (windowId === null ? "couch" : "window")) return null;
       if (status.web_games.some((game) => game.couch)) return null;

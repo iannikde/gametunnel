@@ -40,6 +40,10 @@ mod events {
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    if let Some(code) = couch::driver::installer(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     init_logging();
     let app = tauri::Builder::default()
         // Muss als erstes Plugin stehen: Ein zweiter Start zeigt nur das Fenster.
@@ -113,8 +117,11 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         commands::take_invite,
         commands::open_config_dir,
         web::web_detect,
+        couch::pong::pong_enabled,
+        couch::pong::set_pong_enabled,
         couch::couch_options,
         couch::couch_driver,
+        couch::driver::couch_install_driver,
         couch::couch_start,
         couch::split::couch_preview,
         couch::split::couch_split,

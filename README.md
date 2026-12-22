@@ -99,19 +99,20 @@ Ohne Passwort stehen die Nachrichten auf diesem PC im Klartext. Öffne eine Unte
 
 ## Couch-Koop (experimentell)
 
-### Mit Doppel-Pong beginnen
+### Auf dem Host einrichten
 
-1. Öffne unter **Hosten** direkt **Couch-Koop** oder wähle **Hinzufügen → Couch-Koop**. Klicke auf **Pong öffnen**. Den lokalen HTTPS-Zugang richtest du wie bei Browser-Spielen ein. Für Pong braucht ihr weder Treiber noch ein zusätzliches Spiel.
-2. Probiere das Spiel lokal aus. Links steuerst du mit **W/S**, rechts mit **↑/↓**. Haltet den Ball gemeinsam zwölf Schläge lang im Spiel.
-3. Starte das Hosten und lade eine verbundene Person über **Freunde → … → Doppel-Pong** ein. Sie öffnet die Einladung im Browser und übernimmt den rechten Schläger. Dein PC führt die einzige Partie aus.
-4. Über **Beenden** beim Spiel stoppst du die Runde und widerrufst die Einladung.
+Nur wer ein Spielfenster teilt, braucht Windows 11 x64 und den [Treiber usbip-win2](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1). Gäste brauchen weder diesen Treiber noch eine eigene Installation des Spiels.
+
+- Im EXE-Setup kannst du **Couch-Koop auf diesem PC hosten** auswählen. Das Häkchen ist anfangs aus. Automatische Updates überspringen diese Auswahl.
+- Auch nachträglich und bei einer MSI-Installation geht es über **Hosten → Couch-Koop → Spielfenster auswählen → Couch-Koop einrichten**.
+- Der Hersteller empfiehlt einen Windows-Wiederherstellungspunkt. GameTunnel lädt nach Zustimmung rund 26 MB herunter, prüft die Datei und startet das Hersteller-Setup. Nur für den Treiber fragt Windows nach Administratorrechten. Starte den PC anschließend selbst neu. Öffne GameTunnel ohne Administratorrechte.
+- Der Treiber bleibt systemweit installiert, auch wenn du GameTunnel entfernst. Du kannst ihn bei Bedarf in den Windows-Einstellungen unter **Apps → Installierte Apps → USBip** deinstallieren.
 
 ### Ein vorhandenes Spiel testen
 
 Das Spiel muss schon lokalen Mehrspielerbetrieb mit einem zweiten Controller unterstützen. Nur der Host startet das Spiel. Der Gast bekommt das Bild im Browser und steuert ein virtuelles Xbox-Gamepad. Die Funktion braucht keine Änderung an den Spieldateien und keinen Steam-Remote-Play-Aufruf. Prüfe die Nutzungsbedingungen des jeweiligen Spiels.
 
-- Nur der Host braucht für den Fenstertest Windows 11 x64 und den separat installierten [Treiber usbip-win2](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1). Der Treiber bleibt nach Spielende installiert. Starte GameTunnel ohne Administratorrechte.
-- Starte das Spiel im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes. Wähle **Couch-Koop → Spielfenster auswählen**. Prüfe den Fenstertitel. Erst bei deiner Bestätigung lädt GameTunnel [VIIPER 0.10.1](https://github.com/Alia5/VIIPER/releases/tag/v0.10.1) vorübergehend herunter und prüft die Datei. Die virtuellen Controller sind systemweit sichtbar. Lade nur vertraute Personen ein.
+- Starte das Spiel im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes. Wähle **Couch-Koop → Spielfenster auswählen**. Auch minimierte Spiele stehen zur Auswahl. Prüfe den Fenstertitel. GameTunnel versucht, das Fenster für die Vorschau oder den Start wiederherzustellen. Falls Windows den Wechsel verhindert, wechsle selbst ins Spiel. Erst bei deiner Bestätigung lädt GameTunnel [VIIPER 0.10.1](https://github.com/Alia5/VIIPER/releases/tag/v0.10.1) vorübergehend herunter und prüft die Datei. Die virtuellen Controller sind systemweit sichtbar. Lade nur vertraute Personen ein.
 - Bei einem gemeinsamen Bild oder einer beweglichen Trennlinie wählst du **Ganzes Fenster teilen** und lädst einen Gast über das Freundemenü ein. Für feste Bildausschnitte folge der Anleitung unten.
 - Wechsle ins Spiel. Dein Gast lässt alle Tasten los, öffnet die Einladung und klickt auf **Controller aktivieren**. Zum Beitreten kann er **Start** oder **A** ausprobieren. An der Tastatur entsprechen ihnen **Enter** und **J**. Der Gast kann ein Standard-Gamepad oder die eingeblendete Tastenbelegung verwenden.
 - Das Bild und die Steuerung pausieren, sobald das gewählte Fenster den Fokus verliert. Mit **Beenden** in GameTunnel stoppst du die Freigabe und trennst die Controller. Der Versuch überträgt bislang keinen Ton. Spiele mit exklusivem Vollbild, gesperrter Aufnahme oder fehlender Erkennung nachträglich angeschlossener Controller können scheitern. Ein erfolgreicher Test mit LEGO unter Windows steht aus.

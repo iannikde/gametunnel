@@ -12,6 +12,8 @@ mod couch;
 #[cfg(any(windows, test))]
 mod crop;
 #[cfg(any(windows, test))]
+mod driver;
+#[cfg(any(windows, test))]
 mod limits;
 #[cfg(windows)]
 mod platform;
@@ -20,6 +22,8 @@ mod trial;
 
 #[cfg(windows)]
 pub use couch::{preview_window, run_split, run_window, selected_handle, windows};
+#[cfg(windows)]
+pub use driver::{DriverStatus, driver_status, install_driver};
 #[cfg(windows)]
 pub use platform::driver_present;
 #[cfg(windows)]

@@ -1,5 +1,7 @@
 //! Nur der Host darf aus der aktuellen, lokal erzeugten Fensterauswahl wählen.
 //! Keine Pfade, Tastatureingaben oder URLs aus dem Webview übernehmen.
+pub mod driver;
+pub mod pong;
 pub mod split;
 
 use crate::{commands::CommandError, state::AppState};
@@ -12,7 +14,33 @@ use tauri_plugin_opener::OpenerExt;
 pub struct CouchOptions {
     supported: bool,
     driver: bool,
+    restart_required: bool,
+    minimized: Vec<String>,
     windows: Vec<(String, String)>,
+}
+
+#[cfg(any(windows, test))]
+impl CouchOptions {
+    fn for_windows(driver: bool, restart_required: bool, picks: Vec<(u64, String, bool)>) -> Self {
+        let mut minimized = Vec::new();
+        let windows = picks
+            .into_iter()
+            .map(|(id, title, iconic)| {
+                let id = id.to_string();
+                if iconic {
+                    minimized.push(id.clone());
+                }
+                (id, title)
+            })
+            .collect();
+        Self {
+            supported: cfg!(target_arch = "x86_64"),
+            driver,
+            restart_required,
+            minimized,
+            windows,
+        }
+    }
 }
 
 #[tauri::command]
@@ -21,22 +49,19 @@ pub async fn couch_options() -> Result<CouchOptions, CommandError> {
     {
         tauri::async_runtime::spawn_blocking(|| {
             use gametunnel_controller_test as adapter;
-            let driver =
-                adapter::driver_present().map_err(|e| CommandError::failed(e.to_string()))?;
+            let status =
+                adapter::driver_status().map_err(|e| CommandError::failed(e.to_string()))?;
+            let driver = matches!(status, adapter::DriverStatus::Ready);
             let windows = if driver {
-                adapter::windows()
-                    .map_err(|e| CommandError::failed(e.to_string()))?
-                    .into_iter()
-                    .map(|(id, label)| (id.to_string(), label))
-                    .collect()
+                adapter::windows().map_err(|e| CommandError::failed(e.to_string()))?
             } else {
                 Vec::new()
             };
-            Ok(CouchOptions {
-                supported: cfg!(target_arch = "x86_64"),
+            Ok(CouchOptions::for_windows(
                 driver,
+                matches!(status, adapter::DriverStatus::Restart),
                 windows,
-            })
+            ))
         })
         .await
         .map_err(|_| CommandError::failed("Die Spielfenster konnten nicht ermittelt werden"))?
@@ -45,6 +70,8 @@ pub async fn couch_options() -> Result<CouchOptions, CommandError> {
     Ok(CouchOptions {
         supported: false,
         driver: false,
+        restart_required: false,
+        minimized: Vec::new(),
         windows: Vec::new(),
     })
 }
@@ -66,6 +93,9 @@ pub fn couch_start(
 ) -> Result<(), CommandError> {
     let host = &state.tunnel()?.host;
     let Some(window_id) = window_id else {
+        if !pong::enabled(&state)? {
+            return Err(CommandError::invalid("Pong ist deaktiviert."));
+        }
         return Ok(host.add_couch(Session::new(CouchMode::Pong))?);
     };
     #[cfg(windows)]
@@ -106,4 +136,24 @@ pub fn couch_start(
 #[tauri::command]
 pub fn couch_status(state: State<'_, AppState>, game_id: String) -> Result<String, CommandError> {
     Ok(state.tunnel()?.host.couch_status(&game_id)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimized_games_keep_their_opaque_ids_and_titles() {
+        let state = CouchOptions::for_windows(
+            true,
+            false,
+            vec![
+                (3, "Spiel".into(), false),
+                (u64::MAX, "Rennen".into(), true),
+            ],
+        );
+        assert_eq!(state.windows[0], ("3".into(), "Spiel".into()));
+        assert_eq!(state.windows[1], (u64::MAX.to_string(), "Rennen".into()));
+        assert_eq!(state.minimized, [u64::MAX.to_string()]);
+    }
 }

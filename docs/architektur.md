@@ -94,6 +94,10 @@ Vor der Umstellung prüft die App vorhandene Verläufe. Bis zum letzten atomaren
 
 ### Couch-Koop
 
+Das interaktive NSIS-Setup kann vor der Abschlussseite die freiwillige Treibereinrichtung anbieten. Die beiden genau abgegrenzten Aufrufe der App prüfen den Status bzw. starten nach Auswahl dieselbe Routine wie die Schaltfläche in GameTunnel. Sie starten keine Spiel- oder Netzwerkdienste. Bei passiven Installationen, automatischen Updates und im MSI entfällt die Seite. Das geprüfte USBip-Setup fordert erhöhte Rechte separat an. Eine bereits registrierte Installation wird nicht ersetzt.
+
+Die Fensterauswahl enthält minimierte Spiele mit gesonderter Kennzeichnung. Erst die Wahl für eine Vorschau oder den Spielstart veranlasst einen Wiederherstellungsversuch. Bei Fokusverlust pausieren Aufnahme und Eingaben. Nach der Rückkehr prüft der Adapter das neue Bild und die Neutralstellung.
+
 Für die Vorschau und die eingeladenen Gäste verwendet der Host die bestehenden HTTPS-Sitzungen. Der interne Spieltyp ersetzt das HTTP-Ziel. Es gibt keinen zusätzlichen Spielport. Doppel-Pong und das ganze Spielfenster erlauben einen Gast. Bei festem Split-Screen bindet der Host ein bis drei Gäste vor der ersten Einladung an individuelle Plätze. Die Zuordnung erfolgt nach der angemeldeten GameTunnel-Identität. Der Browser kann weder seinen Platz noch das zu teilende Fenster vorgeben.
 
 Der Browser bekommt JPEG-Einzelbilder über einen WebSocket und liefert die Belegung eines Gamepads zurück. Höchstens drei Bilder warten auf eine Quittung. Unter Last wird nur das neueste weitere Bild vorgehalten. Nach 250 ms ohne Eingabe wird das Gamepad neutral. Bei Abbruch der Freigabe endet der Datenstrom. Der Windows-Adapter verwirft zusätzlich alle Eingaben bei Fokusverlust und wartet nach dem Wechsel auf Neutralstellung.

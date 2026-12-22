@@ -5,6 +5,7 @@ import { copyText, getAppInfo, getProfiles, openConfigDir, setName, takeInvite, 
 import { onInvite } from "../requests/events";
 import { setTargetIp } from "../requests/host";
 import { useFriendStore } from "./friend-store";
+import { usePongStore } from "./pong-store";
 import { useUpdateStore } from "./update-store";
 
 export type Tab = "host" | "join";
@@ -77,6 +78,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       set({ status: "ready", info, profiles: profiles ?? [] });
       if (info.start_error) return false;
+      void usePongStore.getState().load();
       useUpdateStore.subscribe(showPendingInvite);
       await onInvite(() => void receiveInvite());
       await receiveInvite();

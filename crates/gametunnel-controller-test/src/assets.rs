@@ -1,4 +1,4 @@
-//! Nur festgelegte Downloads im temporären Ordner. Couch-Koop benötigt nur VIIPER.
+//! Getrennte, feste Downloads für Treibereinrichtung, Couch-Koop und Hardwaretest.
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -18,6 +18,12 @@ const VIIPER: Download = Download {
     size: 14_575_432,
     sha256: "813509c17016934e0ed9349c4ff03ab1ad8ba23503aa8c3a9c1b4120f4abdd7f",
 };
+const DRIVER: Download = Download {
+    name: "USBip-0.9.8.1-x64.exe",
+    url: "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe",
+    size: 26_083_632,
+    sha256: "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a",
+};
 const GAME: Download = Download {
     name: "cdogs.zip",
     url: "https://github.com/cxong/cdogs-sdl/releases/download/2.5.0/C-Dogs.SDL-2.5.0-win32.zip",
@@ -27,7 +33,10 @@ const GAME: Download = Download {
 
 impl Download {
     fn verify(&self, path: &Path) -> Result<()> {
-        let file = File::open(path)?;
+        self.verify_file(&File::open(path)?)
+    }
+
+    fn verify_file(&self, file: &File) -> Result<()> {
         let mut digest = Sha256::new();
         let size = io::copy(&mut file.take(self.size + 1), &mut digest)?;
         ensure!(
@@ -77,6 +86,58 @@ impl Download {
         );
         self.verify(&dir.join(self.name))
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn fetch_driver(dir: &Path) -> Result<(PathBuf, File)> {
+    use std::{os::windows::process::CommandExt, process::Stdio};
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let status = DRIVER
+        .command(dir, &crate::platform::system_dir()?)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .context("Windows konnte den Treiber-Download nicht starten.")?;
+    ensure!(
+        status.success(),
+        "USBip konnte nicht geladen werden. Prüfe den Internetzugang zu GitHub."
+    );
+    let path = dir.join(DRIVER.name);
+    let file = lock_file(&path, false)
+        .context("Windows konnte die Treiberdatei nicht zum Prüfen sperren.")?;
+    DRIVER.verify_file(&file)?;
+    Ok((path, file))
+}
+
+/// Ab der Prüfung weder Überschreiben noch Umbenennen erlauben. Verknüpfungen
+/// werden direkt geöffnet, damit auch die Prüfung dem Ziel nicht folgen kann.
+#[cfg(windows)]
+pub(crate) fn lock_file(path: &Path, directory: bool) -> Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let mut options = File::options();
+    options.read(true);
+    if directory {
+        options
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+    } else {
+        options
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 && meta.is_dir() == directory,
+        "Unsicherer Ablageort für den Treiber."
+    );
+    Ok(file)
 }
 
 #[cfg(windows)]
@@ -151,6 +212,57 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn pinned_setup_cannot_be_replaced_during_verification_or_installation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let _dir_lock = lock_file(dir.path(), true)?;
+        let path = dir.path().join("test.bin");
+        std::fs::write(&path, "abc")?;
+        let file = lock_file(&path, false)?;
+        assert!(std::fs::write(&path, "def").is_err());
+        assert!(std::fs::rename(&path, dir.path().join("moved")).is_err());
+        assert!(std::fs::remove_file(&path).is_err());
+        assert_eq!(std::fs::read(&path)?, b"abc");
+        drop(file);
+        std::fs::write(&path, "def")?;
+        Ok(())
+    }
+
+    #[test]
+    fn driver_only_uses_the_pinned_x64_release() {
+        let dir = Path::new("tmp");
+        let command = DRIVER.command(dir, Path::new("system"));
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], "-q");
+        assert_eq!(args[args.len() - 2], dir.join("USBip-0.9.8.1-x64.exe"));
+        assert_eq!(
+            args[args.len() - 1],
+            "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe"
+        );
+        for (option, value) in [
+            ("--proto", "=https"),
+            ("--proto-redir", "=https"),
+            ("--max-filesize", "26083632"),
+        ] {
+            assert!(args.windows(2).any(|p| p[0] == option && p[1] == value));
+        }
+    }
+
+    #[test]
+    #[ignore = "Lädt und prüft das Original-Setup von USBip. Keine Installation."]
+    fn check_driver_release() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        #[cfg(windows)]
+        let system = super::super::platform::system_dir()?;
+        #[cfg(not(windows))]
+        let system = {
+            std::os::unix::fs::symlink("/usr/bin/curl", dir.path().join("curl.exe"))?;
+            dir.path().to_owned()
+        };
+        DRIVER.fetch(dir.path(), &system)
+    }
+
     #[test]
     fn controller_download_is_standalone_and_pinned() {
         let dir = Path::new("tmp");

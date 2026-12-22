@@ -39,7 +39,10 @@ describe("Geteiltes Spielbild", () => {
     vi.mocked(couch.couchSplit).mockResolvedValue([null, null]);
     useHostStore.setState({ ...useHostStore.getInitialState(), status: host }, true);
     hosting().openDialog("add-server", "window");
-    useCouchStore.setState({ windowId, options: { supported: true, driver: true, windows: [[windowId, "Rennen"]] } });
+    useCouchStore.setState({
+      windowId,
+      options: { supported: true, driver: true, restart_required: false, minimized: [], windows: [[windowId, "Rennen"]] },
+    });
     setup().begin();
   });
 

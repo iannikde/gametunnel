@@ -376,6 +376,10 @@ fn split_commands_reject_unselected_windows_and_overlapping_views() {
 fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     let app = TestApp::start();
     let start = json!({"windowId":null});
+    assert_eq!(app.ok("pong_enabled", json!({})), false);
+    assert_eq!(app.err("couch_start", start.clone())["kind"], "invalid");
+    app.ok("set_pong_enabled", json!({"enabled":true}));
+    assert_eq!(app.ok("pong_enabled", json!({})), true);
     assert_eq!(app.call("couch_start", start.clone()).unwrap(), Value::Null);
     let status = app.call("host_status", json!({})).unwrap();
     let game = &status["web_games"][0];
@@ -385,4 +389,36 @@ fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     assert!(app.call("couch_start", start).is_err());
     app.call("web_stop", id.clone()).unwrap();
     assert!(app.call("couch_status", id).is_err());
+    app.ok("set_pong_enabled", json!({"enabled":false}));
+    assert_eq!(app.ok("pong_enabled", json!({})), false);
+    assert_eq!(
+        app.err("couch_start", json!({"windowId":null}))["kind"],
+        "invalid"
+    );
+}
+
+#[test]
+fn driver_installation_does_not_run_during_an_app_update() {
+    use tauri::Manager;
+    let app = TestApp::start();
+    let state = app._app.state::<AppState>();
+    let _guard = state.update.try_lock().unwrap();
+    let error = app.err("couch_install_driver", json!({}));
+    assert!(error["message"].as_str().unwrap().contains("Update"));
+}
+
+#[test]
+#[cfg(not(windows))]
+fn unsupported_platform_never_downloads_drivers() {
+    let app = TestApp::start();
+    assert_eq!(
+        app.err("couch_install_driver", json!({}))["kind"],
+        "invalid"
+    );
+    assert_eq!(
+        app.ok("couch_options", json!({})),
+        json!({
+            "supported": false, "driver": false, "restart_required":false, "windows":[], "minimized":[]
+        })
+    );
 }

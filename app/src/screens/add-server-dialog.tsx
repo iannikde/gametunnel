@@ -4,7 +4,9 @@ import type { FormEvent } from "react";
 
 import type { NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
+import { useCouchStore } from "../store/couch-store";
 import { useHostStore } from "../store/host-store";
+import { usePongStore } from "../store/pong-store";
 import { useSplitStore } from "../store/split-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
@@ -24,9 +26,11 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
   const open = useHostStore((s) => s.dialog === "add-server");
   const step = useHostStore((s) => s.addStep);
   const split = useSplitStore((s) => (s.preview ? "Bereiche markieren" : s.selection ? "Bild aufteilen" : null));
+  const driverRequired = useCouchStore((s) => s.installingDriver || (s.options?.supported && !s.options.driver));
   const detected = useHostStore((s) => s.detected);
   const servers = useHostStore((s) => s.status?.servers);
   const couchActive = useHostStore((s) => s.status?.web_games.some((game) => game.couch));
+  const pong = usePongStore((s) => s.enabled);
   const formError = useHostStore((s) => s.formError);
   const busy = useHostStore((s) => s.busy);
   const closeDialog = useHostStore((s) => s.closeDialog);
@@ -56,8 +60,10 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
       <Dialog
         open={open}
         onOpenChange={onOpenChange}
-        title={split ?? "Spielfenster auswählen"}
-        description={split ? undefined : "Starte euer Spiel mit lokalem Koop im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes."}
+        title={split ?? (driverRequired ? "Virtueller Controller" : "Spielfenster auswählen")}
+        description={
+          split || driverRequired ? undefined : "Starte euer Spiel mit lokalem Koop im Fenstermodus, zum Beispiel LEGO Marvel Super Heroes."
+        }
       >
         <WindowSetup />
       </Dialog>
@@ -128,7 +134,9 @@ export function AddServerDialog({ onAdd }: { onAdd: (server: NewServer, label: s
         <PressableItem
           title="Couch-Koop"
           leading={<Icon icon={Sofa} size={32} />}
-          description={couchActive ? "Runde läuft bereits" : "Pong testen oder Spielfenster teilen"}
+          description={
+            couchActive ? "Runde läuft bereits" : pong ? "Pong testen oder Spielfenster teilen" : "Spielfenster teilen oder Bild aufteilen"
+          }
           disabled={busy || couchActive}
           onPress={() => setAddStep("couch")}
           trailing={<Icon icon={ChevronRight} className="text-muted" />}

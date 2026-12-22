@@ -2,7 +2,7 @@
 // Nur für `pnpm dev` ohne Tauri, nie im fertigen Programm.
 import type { Platform } from "../requests/client";
 import type { ChatView } from "../requests/chat";
-import type { SplitLayout } from "../requests/couch";
+import type { CouchOptions, DriverResult, SplitLayout } from "../requests/couch";
 import type { AppInfo } from "../requests/generated/AppInfo";
 import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
@@ -123,7 +123,10 @@ export function fakePlatform(): Platform {
     notes: "In dieser Testversion kannst du den direkten Chat und Couch-Koop ausprobieren.",
   };
   let experimental = false;
+  let pongEnabled = false;
   let localHttps: HttpsStatus = "missing";
+  // ?driver=missing zeigt im Browser die Einrichtung ohne einen echten Download.
+  let driver = new URLSearchParams(globalThis.location?.search).get("driver") ?? "ready";
   let inviteNumber = 0;
   const invalid = (message: string) => Promise.reject({ kind: "invalid", message });
   const conversations = new Map<string, ChatView["messages"]>([
@@ -159,6 +162,11 @@ export function fakePlatform(): Platform {
 
   const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     app_info: () => info,
+    pong_enabled: () => pongEnabled,
+    set_pong_enabled: ({ enabled }) => {
+      pongEnabled = enabled === true;
+      return null;
+    },
     updates_enabled: () => true,
     experimental_updates: () => experimental,
     set_experimental_updates: ({ enabled }) => {
@@ -213,16 +221,28 @@ export function fakePlatform(): Platform {
         conversation(String(id)).messages.filter((message) => message.id !== messageId),
       ),
     chat_clear: ({ id }) => saveMessages(String(id), []),
-    couch_options: () => ({
+    couch_options: (): CouchOptions => ({
       supported: true,
-      driver: true,
-      windows: [
-        ["1", "LEGO Marvel Super Heroes"],
-        ["2", "C-Dogs SDL"],
-        ["3", "Abendrennen · 2 Spieler"],
-        ["4", "Abendrennen · 4 Spieler"],
-      ],
+      driver: driver === "ready",
+      restart_required: driver === "restart",
+      minimized: driver === "ready" ? ["1"] : [],
+      windows:
+        driver === "ready"
+          ? [
+              ["1", "LEGO Marvel Super Heroes"],
+              ["2", "C-Dogs SDL"],
+              ["3", "Abendrennen · 2 Spieler"],
+              ["4", "Abendrennen · 4 Spieler"],
+            ]
+          : [],
     }),
+    couch_install_driver: async (): Promise<DriverResult> => {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      if (driver === "error") return invalid("Download fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut.");
+      if (driver === "ready") return "ready";
+      driver = "restart";
+      return "restart";
+    },
     couch_driver: () => null,
     couch_preview: ({ windowId }) => splitPreview(windowId === "4" ? 4 : 2),
     couch_split: ({ layout }) => {
@@ -236,6 +256,7 @@ export function fakePlatform(): Platform {
     couch_start: ({ windowId }) => {
       if (host.web_games.some((game) => game.couch)) return invalid("Beende zuerst die laufende Couch-Koop-Runde.");
       const pong = windowId === null;
+      if (pong && !pongEnabled) return invalid("Pong ist deaktiviert.");
       host.web_games.push({
         id: crypto.randomUUID(),
         name: pong ? "Couch-Koop · Doppel-Pong" : "Couch-Koop · Spielfenster",

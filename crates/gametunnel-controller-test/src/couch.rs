@@ -3,17 +3,20 @@ use crate::{assets, capture, controller::Hub, crop::Split, limits::GuestPad, pla
 use anyhow::{Context, Result, ensure};
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
     mpsc,
 };
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
     Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     UI::WindowsAndMessaging::{
         EnumWindows, GW_OWNER, GWL_EXSTYLE, GetDesktopWindow, GetForegroundWindow, GetShellWindow,
         GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, WS_EX_TOOLWINDOW,
+        IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -21,6 +24,31 @@ use windows_sys::Win32::{
 // Kein vom Gast oder aus dem UI eingespeister roher HWND wird geöffnet.
 static PICKS: Mutex<Vec<(u64, GameWindow)>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
+
+// Minimieren ist ein vorübergehender Zustand und kein Teil der Fensteridentität.
+#[derive(Debug, PartialEq, Eq)]
+enum WindowState {
+    Blocked,
+    Minimized,
+    Visible,
+}
+
+impl WindowState {
+    fn classify(selectable: bool, minimized: bool) -> Self {
+        match (selectable, minimized) {
+            (false, _) => Self::Blocked,
+            (true, true) => Self::Minimized,
+            (true, false) => Self::Visible,
+        }
+    }
+}
+
+fn our_window(hwnd: HWND) -> bool {
+    let mut pid = 0;
+    // SAFETY: Reine Abfrage. Bei ungültigem Fenster bleibt die PID null.
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    pid == std::process::id()
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct GameWindow {
@@ -62,7 +90,7 @@ impl GameWindow {
         self.handle as HWND
     }
 
-    fn visible(hwnd: HWND) -> bool {
+    fn selectable(hwnd: HWND) -> bool {
         let mut cloaked = 0u32;
         // SAFETY: DWM schreibt nur den angegebenen DWORD-Puffer. Alle
         // Abfragen sind lesend. Bei jedem Fehler bleibt das Fenster gesperrt.
@@ -70,7 +98,6 @@ impl GameWindow {
             hwnd != GetDesktopWindow()
                 && hwnd != GetShellWindow()
                 && IsWindowVisible(hwnd) != 0
-                && IsIconic(hwnd) == 0
                 && GetWindow(hwnd, GW_OWNER).is_null()
                 && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
                 && DwmGetWindowAttribute(
@@ -83,13 +110,48 @@ impl GameWindow {
         }
     }
 
-    pub(crate) fn visible_selection(&self) -> Result<bool> {
+    fn minimized(&self) -> bool {
+        // SAFETY: Windows prüft die Fensterkennung, ohne sie zu verändern.
+        unsafe { IsIconic(self.hwnd()) != 0 }
+    }
+
+    fn state(&self) -> Result<WindowState> {
         let hwnd = self.hwnd();
         ensure!(
             Self::read(hwnd).as_ref() == Some(self),
             "Das gewählte Fenster wurde geschlossen oder umbenannt. Wähle es erneut aus."
         );
-        Ok(Self::visible(hwnd))
+        Ok(WindowState::classify(
+            Self::selectable(hwnd),
+            self.minimized(),
+        ))
+    }
+
+    pub(crate) fn visible_selection(&self) -> Result<bool> {
+        Ok(self.state()? == WindowState::Visible)
+    }
+
+    /// Nur bei expliziter Vorschau oder beim Start einmalig wiederherstellen.
+    /// Wer in der Zwischenzeit zu einem anderen Programm wechselt, behält den Fokus.
+    fn restore(&self) -> Result<Option<HWND>> {
+        // SAFETY: Ein Vergleichswert, kein Zugriff auf den fremden Prozess.
+        let previous = unsafe { GetForegroundWindow() };
+        if !our_window(previous) || self.state()? != WindowState::Minimized {
+            return Ok(None);
+        }
+        let message = "Das Spiel bleibt minimiert. Wechsle mit Alt+Tab ins Spiel oder wähle den randlosen Fenstermodus.";
+        // SAFETY: Nur an das soeben erneut identifizierte Spielfenster. Der
+        // asynchrone Aufruf wartet nicht auf die Nachrichtenschleife des Spiels.
+        ensure!(
+            unsafe { ShowWindowAsync(self.hwnd(), SW_RESTORE) } != 0,
+            message
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !self.visible_selection()? {
+            ensure!(Instant::now() < deadline, message);
+            thread::sleep(Duration::from_millis(40));
+        }
+        Ok(Some(previous))
     }
 
     pub(crate) fn foreground(&self) -> Result<bool> {
@@ -98,14 +160,14 @@ impl GameWindow {
     }
 }
 
-/// Nur sichtbare Hauptfenster anderer Anwendungen auf dem aktuellen Desktop.
-pub fn windows() -> Result<Vec<(u64, String)>> {
+/// Hauptfenster anderer Anwendungen auf dem aktuellen Desktop, auch minimierte.
+pub fn windows() -> Result<Vec<(u64, String, bool)>> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
         // SAFETY: EnumWindows ruft synchron auf diesem Thread auf. Der
         // Aufrufer behält die Liste bis zur Rückkehr exklusiv für uns.
         let list = unsafe { &mut *(data as *mut Vec<GameWindow>) };
         if list.len() < 128
-            && GameWindow::visible(hwnd)
+            && GameWindow::selectable(hwnd)
             && let Some(game) = GameWindow::read(hwnd)
         {
             list.push(game);
@@ -126,7 +188,10 @@ pub fn windows() -> Result<Vec<(u64, String)>> {
         list.into_iter()
             .map(|w| (NEXT.fetch_add(1, Ordering::Relaxed), w)),
     );
-    Ok(picks.iter().map(|(id, w)| (*id, w.title.clone())).collect())
+    Ok(picks
+        .iter()
+        .map(|(id, w)| (*id, w.title.clone(), w.minimized()))
+        .collect())
 }
 
 fn selected(id: u64, consume: bool) -> Result<GameWindow> {
@@ -139,8 +204,8 @@ fn selected(id: u64, consume: bool) -> Result<GameWindow> {
         .context("Bitte das Spielfenster neu auswählen.")?;
     let selected = picks[i].1.clone();
     ensure!(
-        selected.visible_selection()?,
-        "Bitte das sichtbare Spielfenster erneut auswählen."
+        selected.state()? != WindowState::Blocked,
+        "Bitte das Spielfenster auf diesem Desktop erneut auswählen."
     );
     if consume {
         picks.clear();
@@ -161,9 +226,21 @@ pub fn preview_window(id: u64) -> Result<(Vec<u8>, u32, u32)> {
         "Bitte GameTunnel ohne Administratorrechte starten."
     );
     let game = selected(id, false)?;
-    thread::spawn(move || capture::preview(&game))
-        .join()
-        .map_err(|_| anyhow::anyhow!("Die Vorschau ist abgebrochen."))?
+    thread::spawn(move || {
+        let previous = game.restore()?;
+        let result = capture::preview(&game);
+        if let Some(window) = previous
+            && our_window(window)
+            && game.foreground().unwrap_or(false)
+        {
+            // SAFETY: Nur zur eigenen App zurückkehren, wenn die einmalige
+            // Wiederherstellung das Spiel tatsächlich in den Vordergrund brachte.
+            unsafe { SetForegroundWindow(window) };
+        }
+        result
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("Die Vorschau ist abgebrochen."))?
 }
 
 /// Blockierend auf eigenem Thread nach lokaler Zustimmung starten.
@@ -263,18 +340,22 @@ fn play(
         );
         pads.push((pad, slot, GuestPad::default()));
     }
-    status("Controller bereit. Wechsle jetzt ins Spielfenster.".into());
+    if !active() {
+        return Ok(());
+    }
+    status("Controller bereit. Wechsle mit Alt+Tab ins Spiel.".into());
+    game.restore()?;
 
     // Die Bildkodierung darf das rechtzeitige Loslassen der Tasten nicht blockieren.
-    let ready = AtomicBool::new(false);
+    let gate = capture::CaptureGate::default();
     thread::scope(|scope| {
         let (stop, stopped) = mpsc::channel();
         let video = scope
-            .spawn(|| capture::stream(&game, stopped, &ready, frame, status, split.as_ref(), host));
+            .spawn(|| capture::stream(&game, stopped, &gate, frame, status, split.as_ref(), host));
         'playing: while !video.is_finished() {
             let focused = game.foreground()?;
             if !focused {
-                ready.store(false, Ordering::Release);
+                gate.pause();
             }
             let slots = platform::slots();
             for (index, (pad, slot, guard)) in pads.iter_mut().enumerate() {
@@ -285,7 +366,7 @@ fn play(
                     slots[*slot].is_some(),
                     "Ein virtueller Controller wurde getrennt."
                 );
-                pad.send(guard.filter(focused && ready.load(Ordering::Acquire), values))?;
+                pad.send(guard.filter(focused && gate.ready(), values))?;
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -295,4 +376,18 @@ fn play(
             .join()
             .map_err(|_| anyhow::anyhow!("Die Fensteraufnahme ist abgebrochen."))?
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimized_game_can_be_chosen_but_cannot_be_streamed() {
+        assert_eq!(WindowState::classify(true, true), WindowState::Minimized);
+        assert_eq!(WindowState::classify(true, false), WindowState::Visible);
+        for iconic in [true, false] {
+            assert_eq!(WindowState::classify(false, iconic), WindowState::Blocked);
+        }
+    }
 }

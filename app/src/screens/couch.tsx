@@ -1,4 +1,4 @@
-import { ExternalLink, Gamepad2, Info, Monitor, RefreshCw, Sofa, TriangleAlert } from "lucide-react";
+import { Download, ExternalLink, Gamepad2, Info, Monitor, RefreshCw, RotateCw, Sofa, TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 
 import type { HostStatus } from "../requests/host";
@@ -6,6 +6,7 @@ import { useConfirm } from "../store/confirm-store";
 import { useCouchStore } from "../store/couch-store";
 import { useHostStore } from "../store/host-store";
 import { useHttpsStore } from "../store/https-store";
+import { usePongStore } from "../store/pong-store";
 import { eligibleGuest } from "../store/split-layout";
 import { useSplitStore } from "../store/split-store";
 import { Button } from "../ui/button";
@@ -18,6 +19,7 @@ import { OpenError, PlayButton, usePlayGame } from "./browser-play";
 import { SplitSetup } from "./split-setup";
 
 export function CouchIntro() {
+  const pongEnabled = usePongStore((s) => s.enabled);
   const change = useHostStore((s) => s.setAddStep);
   const start = useHostStore((s) => s.startCouch);
   const error = useHostStore((s) => s.formError);
@@ -46,22 +48,24 @@ export function CouchIntro() {
         </Notice>
       )}
       {https === "unsupported" ? (
-        <Notice icon={Info}>Für Couch-Koop mit Pong oder einem eigenen Spiel brauchst du Windows.</Notice>
+        <Notice icon={Info}>Für Couch-Koop brauchst du Windows.</Notice>
       ) : (
         <>
+          {pongEnabled && (
+            <div className="flex flex-col gap-2 border-b border-border pb-4">
+              <h3 className="flex items-center gap-2 font-semibold">
+                <Icon icon={Sofa} /> Doppel-Pong
+              </h3>
+              <p className="text-sm text-muted">
+                Test ohne Treiber. Schafft zusammen zwölf Ballwechsel! Du spielst links mit W und S. Rechts steuern die Pfeiltasten, bis
+                dein Gast übernimmt.
+              </p>
+              <Button variant="action" disabled={busy || checking} onClick={() => void pong()}>
+                <Icon icon={ExternalLink} size={16} /> Pong öffnen
+              </Button>
+            </div>
+          )}
           <div className="flex flex-col gap-2">
-            <h3 className="flex items-center gap-2 font-semibold">
-              <Icon icon={Sofa} /> Doppel-Pong
-            </h3>
-            <p className="text-sm text-muted">
-              Test ohne Treiber. Schafft zusammen zwölf Ballwechsel! Du spielst links mit W und S. Rechts steuern die Pfeiltasten, bis dein
-              Gast übernimmt.
-            </p>
-            <Button variant="action" disabled={busy || checking} onClick={() => void pong()}>
-              <Icon icon={ExternalLink} size={16} /> Pong öffnen
-            </Button>
-          </div>
-          <div className="flex flex-col gap-2 border-t border-border pt-4">
             <h3 className="flex items-center gap-2 font-semibold">
               <Icon icon={Monitor} /> Eigenes Spiel
             </h3>
@@ -69,7 +73,7 @@ export function CouchIntro() {
               Teile ein Fenster zu zweit oder ein fest aufgeteiltes Bild mit bis zu drei Gästen. Experimentell unter Windows 11 x64, ohne
               Ton.
             </p>
-            <Button disabled={busy} onClick={() => change("window")}>
+            <Button variant={pongEnabled ? "secondary" : "action"} disabled={busy} onClick={() => change("window")}>
               Spielfenster auswählen
             </Button>
           </div>
@@ -78,7 +82,7 @@ export function CouchIntro() {
       {https !== "unsupported" && (
         <p className="text-sm text-muted">
           {ready
-            ? "Bei Pong und dem gemeinsamen Fenster lädst du unter „Freunde“ über die drei Punkte ein."
+            ? "Für ein gemeinsames Bild lädst du unter „Freunde“ über die drei Punkte ein."
             : "Für getrennte Ausschnitte zuerst Hosten starten und Freunde per Link verbinden."}
         </p>
       )}
@@ -103,7 +107,7 @@ export function WindowSetup() {
   const refresh = useCouchStore((s) => s.refresh);
   const reset = useCouchStore((s) => s.reset);
   const start = useCouchStore((s) => s.startWindow);
-  const driver = useCouchStore((s) => s.openDriver);
+  const installing = useCouchStore((s) => s.installingDriver);
   const loading = useCouchStore((s) => s.loading);
   const loadError = useCouchStore((s) => s.error);
   const change = useHostStore((s) => s.setAddStep);
@@ -140,26 +144,31 @@ export function WindowSetup() {
           {error}
         </Notice>
       )}
-      {loading ? (
+      {installing ? (
+        <div className="flex flex-col gap-2">
+          <p className="font-medium">GameTunnel richtet den Controller ein …</p>
+          <progress aria-label="Treiber herunterladen und installieren" className="h-2 w-full accent-action" />
+          <p className="text-sm text-muted">Bestätige die Nachfrage von Windows. Es gibt keinen automatischen Neustart.</p>
+        </div>
+      ) : loading ? (
         <p role="status">Suche nach Spielfenstern …</p>
       ) : !options ? null : !options.supported ? (
         <Notice icon={Info}>Für ein eigenes Spielfenster brauchst du Windows 11 x64.</Notice>
+      ) : options.restart_required ? (
+        <Notice icon={RotateCw}>
+          Der Treiber ist installiert. Speichere deine Arbeit und starte Windows neu. Öffne GameTunnel danach ohne Administratorrechte.
+        </Notice>
       ) : !options.driver ? (
-        <div className="flex flex-col gap-3">
-          <h3 className="font-semibold">Einmalig den Treiber einrichten</h3>
-          <p className="text-sm text-muted">
-            Nur der Host braucht den Treiber usbip-win2. Lege vor der Installation einen Wiederherstellungspunkt an. Öffne auf der
-            Treiberseite „Assets“ und wähle USBip-0.9.8.1-x64.exe. Starte Windows nach der Installation neu.
-          </p>
-          <p className="text-sm text-muted">Der Treiber bleibt installiert. Starte GameTunnel anschließend ohne Administratorrechte.</p>
-          <Button variant="action" onClick={() => void driver()}>
-            <Icon icon={ExternalLink} size={16} /> Treiberseite öffnen
-          </Button>
-        </div>
+        <DriverSetup failed={!!loadError} />
       ) : (
         <>
           <Field
             label="Dein Spielfenster"
+            description={
+              options.minimized.includes(windowId)
+                ? "GameTunnel stellt das Fenster für die Vorschau oder den Spielstart wieder her. Mit Alt+Tab kommst du zurück."
+                : "Auch minimierte Spiele sind auswählbar. Fehlt deins, wähle „Erneut prüfen“."
+            }
             input={(wiring) => (
               <select
                 {...wiring}
@@ -172,13 +181,12 @@ export function WindowSetup() {
                 <option value="">{options.windows.length ? "Fenster auswählen" : "Kein Fenster gefunden"}</option>
                 {options.windows.map(([id, title]) => (
                   <option value={id} key={id}>
-                    {title}
+                    {options.minimized.includes(id) ? `Minimiert · ${title}` : title}
                   </option>
                 ))}
               </select>
             )}
           />
-          <p className="text-sm text-muted">Das Spiel fehlt? Lass sein Fenster sichtbar und aktualisiere die Liste.</p>
           <div className="flex flex-col gap-1">
             <Button disabled={busy || !windowId} variant="action" onClick={() => void start(ask)}>
               Ganzes Fenster teilen
@@ -197,13 +205,46 @@ export function WindowSetup() {
         <Button disabled={busy} onClick={() => change("couch")}>
           Zurück
         </Button>
-        {options?.supported !== false && (
-          <Button disabled={busy || loading} onClick={() => void refresh()} title="Erneut prüfen" aria-label="Erneut prüfen" size="icon">
-            <Icon icon={RefreshCw} />
+        {!installing && options?.supported !== false && (
+          <Button disabled={busy || loading} onClick={() => void refresh()}>
+            <Icon icon={RefreshCw} size={16} /> Erneut prüfen
           </Button>
         )}
       </DialogActions>
     </>
+  );
+}
+
+function DriverSetup({ failed }: { failed: boolean }) {
+  const setup = useCouchStore((s) => s.setupDriver);
+  const openDriver = useCouchStore((s) => s.openDriver);
+  const confirm = useConfirm();
+
+  function ask() {
+    return confirm({
+      title: "Treiber installieren?",
+      description:
+        "GameTunnel lädt usbip-win2 0.9.8.1 (26 MB) und prüft die Datei. Der Hersteller empfiehlt vorher einen Wiederherstellungspunkt. Windows fragt nach Administratorrechten. Der Treiber bleibt für alle Benutzer installiert. Starte Windows danach selbst neu.",
+      confirmLabel: "Treiber installieren",
+    });
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm">
+        Für ein eigenes Spielfenster brauchst du als Host einmalig einen Treiber für virtuelle Controller. Deine Gäste müssen ihn nicht
+        installieren.
+      </p>
+      <p className="text-sm text-muted">26 MB · Administratorrechte und Neustart nötig</p>
+      <Button variant="action" onClick={() => void setup(ask)}>
+        <Icon icon={Download} size={16} /> Couch-Koop einrichten
+      </Button>
+      {failed && (
+        <Button variant="ghost" onClick={() => void openDriver()}>
+          <Icon icon={ExternalLink} size={16} /> Treiberseite öffnen
+        </Button>
+      )}
+    </div>
   );
 }
 

@@ -4,6 +4,7 @@ import { useId } from "react";
 import type { UpdateInfo } from "../requests/update";
 import { useAppStore } from "../store/app-store";
 import { useConfirm } from "../store/confirm-store";
+import { useCouchStore } from "../store/couch-store";
 import { useUpdateStore } from "../store/update-store";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -88,6 +89,7 @@ export function UpdateSettings({ version }: { version?: string }) {
 }
 
 function UpdateOffer({ info }: { info: UpdateInfo }) {
+  const installingDriver = useCouchStore((s) => s.installingDriver);
   const phase = useUpdateStore((s) => s.phase);
   const install = useUpdateStore((s) => s.install);
   const postpone = useUpdateStore((s) => s.postpone);
@@ -127,11 +129,12 @@ function UpdateOffer({ info }: { info: UpdateInfo }) {
           <Button variant="ghost" disabled={phase !== "idle"} onClick={postpone}>
             Später
           </Button>
-          <Button disabled={phase !== "idle"} onClick={() => void install(info.version, confirmUpdate)}>
+          <Button disabled={phase !== "idle" || installingDriver} onClick={() => void install(info.version, confirmUpdate)}>
             Jetzt aktualisieren
           </Button>
         </div>
       </div>
+      {installingDriver && <p className="text-muted">Warte, bis der Controller eingerichtet ist.</p>}
       {error && (
         <p role="alert" className="wrap-anywhere text-danger">
           {error}

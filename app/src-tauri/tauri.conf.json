@@ -37,6 +37,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "installer/couch.nsh",
         "languages": ["German", "English"],
         "displayLanguageSelector": false
       }
