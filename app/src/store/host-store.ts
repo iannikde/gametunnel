@@ -1,7 +1,15 @@
 // Zustand der Rolle „Hosten“: Status vom Kern, Dialoge, erkannte Server.
 import { create } from "zustand";
 
-import { couchResolution, couchSplit, couchStart, type SplitLayout, type StreamResolution } from "../requests/couch";
+import {
+  couchFps,
+  couchResolution,
+  couchSplit,
+  couchStart,
+  type SplitLayout,
+  type StreamFps,
+  type StreamResolution,
+} from "../requests/couch";
 import { onHostStatus } from "../requests/events";
 import {
   addServer,
@@ -69,10 +77,11 @@ interface HostState {
   setWebAddress: (address: string) => void;
   detectWeb: () => Promise<boolean>;
   shareWeb: (name: string) => Promise<boolean>;
-  startCouch: (windowId: string | null, audio?: boolean, resolution?: StreamResolution) => Promise<string | null>;
+  startCouch: (windowId: string | null, audio?: boolean, resolution?: StreamResolution, fps?: StreamFps) => Promise<string | null>;
   prepareCouch: () => void;
   cancelCouchLobby: () => void;
-  startSplit: (windowId: string, layout: SplitLayout, audio: boolean, resolution?: StreamResolution) => Promise<boolean>;
+  startSplit: (windowId: string, layout: SplitLayout, audio: boolean, resolution?: StreamResolution, fps?: StreamFps) => Promise<boolean>;
+  changeFps: (gameId: string, fps: StreamFps) => Promise<boolean>;
   changeResolution: (gameId: string, resolution: StreamResolution) => Promise<boolean>;
   stopWeb: (id: string) => Promise<boolean>;
   inviteWeb: (gameId: string, selectedFriendId?: string) => Promise<boolean>;
@@ -228,19 +237,19 @@ export const useHostStore = create<HostState>()((set, get) => {
     },
     cancelCouchLobby: () => set({ couchLobby: false }),
 
-    startSplit: async (windowId, layout, audio, resolution = "p1080") => {
+    startSplit: async (windowId, layout, audio, resolution = "p1080", fps = "30") => {
       const { status, dialog, addStep } = get();
       if (dialog !== "add-server" || addStep !== "window" || !status || !splitGuestsReady(status, layout.guests)) return false;
       if (status.web_games.some((game) => game.couch)) return false;
-      return submit(() => couchSplit(windowId, layout, audio, resolution));
+      return submit(() => couchSplit(windowId, layout, audio, resolution, fps));
     },
 
-    startCouch: async (windowId, audio = false, resolution = "p1080") => {
+    startCouch: async (windowId, audio = false, resolution = "p1080", fps = "30") => {
       if (windowId === null && !usePongStore.getState().enabled) return null;
       const { status, dialog, addStep } = get();
       if (!status || dialog !== "add-server" || addStep !== (windowId === null ? "couch" : "window")) return null;
       if (status.web_games.some((game) => game.couch)) return null;
-      const ok = await submit(() => couchStart(windowId, !!windowId && audio, resolution));
+      const ok = await submit(() => couchStart(windowId, !!windowId && audio, resolution, fps));
       if (!ok) return null;
       // Das Ereignis kann erst nach der Antwort eintreffen. Zum Öffnen braucht der Host die neue Spiel-ID.
       const current = get().status;
@@ -249,6 +258,13 @@ export const useHostStore = create<HostState>()((set, get) => {
         if (latest && get().status === current) applyStatus(latest);
       }
       return get().status?.web_games.find((game) => game.couch === (windowId === null ? "pong" : "window"))?.id ?? null;
+    },
+
+    changeFps: async (gameId, fps) => {
+      const { status, dialog } = get();
+      const game = status?.web_games.find((item) => item.id === gameId);
+      if (dialog || !game?.fps || game.fps === fps) return false;
+      return submit(() => couchFps(gameId, fps));
     },
 
     changeResolution: async (gameId, resolution) => {

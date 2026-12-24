@@ -190,11 +190,12 @@ export const useSplitStore = create<SplitState>()((set, get) => {
       )
         return false;
       if (!splitGuestsReady(useHostStore.getState().status, guests)) return false;
-      const { shareAudio, resolution } = useCouchStore.getState();
+      const { shareAudio, resolution, fps } = useCouchStore.getState();
       if (
         !(await confirm(selection.title, guests, fullGuests)) ||
         shareAudio !== useCouchStore.getState().shareAudio ||
         resolution !== useCouchStore.getState().resolution ||
+        fps !== useCouchStore.getState().fps ||
         get() !== current ||
         !isSelected(selection)
       )
@@ -206,7 +207,7 @@ export const useSplitStore = create<SplitState>()((set, get) => {
         guests,
         ...(fullGuests.length > 0 && { full_guests: fullGuests }),
       };
-      const started = await useHostStore.getState().startSplit(selection.windowId, layout, shareAudio, resolution);
+      const started = await useHostStore.getState().startSplit(selection.windowId, layout, shareAudio, resolution, fps);
       if (started && get().selection === selection) set(empty);
       return started;
     },

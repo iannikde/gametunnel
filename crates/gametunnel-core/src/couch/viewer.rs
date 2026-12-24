@@ -1,6 +1,6 @@
 //! Eingebetteter Browser-Client. Der bestehende HTTPS-Proxy hat Host und Origin
 //! geprüft und die Rolle schon anhand von Vorschau bzw. Einladung festgelegt.
-use super::{CouchMode, Pad, Player, Session};
+use super::{CouchMode, Pad, Player, Session, StreamFps};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use hyper::{Method, Request, Response, StatusCode, header};
@@ -55,6 +55,24 @@ pub(crate) fn http_response<B>(request: &Request<B>, ws: bool) -> io::Result<Res
         .map_err(io::Error::other)
 }
 
+const MAX_PENDING: usize = 4;
+
+// Bei 60 FPS decken vier Bilder dieselbe Laufzeit wie zwei bei 30 FPS ab.
+// reserve_many wartet auf genügend freie Plätze. Nur einen davon behalten.
+async fn frame_permit(
+    sent: &mpsc::Sender<Instant>,
+    fps: StreamFps,
+) -> Option<mpsc::Permit<'_, Instant>> {
+    let limit = match fps {
+        StreamFps::Fps15 | StreamFps::Fps30 => 2,
+        StreamFps::Fps60 => MAX_PENDING,
+    };
+    sent.reserve_many(MAX_PENDING - limit + 1)
+        .await
+        .ok()?
+        .next()
+}
+
 pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Session, local: bool) {
     let config = WebSocketConfig::default()
         .max_message_size(Some(128))
@@ -103,7 +121,7 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     let (mut output, mut input) = socket.split();
     // Ein Zeitstempel pro Bild bis zur Bestätigung nach dem Zeichnen. Der
     // Bildversand darf auch bei Rückstau niemals die Eingaben blockieren.
-    let (sent, mut pending) = mpsc::channel::<Instant>(2);
+    let (sent, mut pending) = mpsc::channel::<Instant>(MAX_PENDING);
     let read = async {
         let mut received = Instant::now();
         let mut window = Instant::now();
@@ -147,9 +165,12 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     };
     let write = async {
         let mut was_joined = None;
+        let mut rate = room.fps.subscribe();
         let mut heartbeat = tokio::time::interval(Duration::from_millis(250));
         loop {
+            let fps = *rate.borrow_and_update();
             let reply = tokio::select! {
+                _ = rate.changed() => continue,
                 _ = heartbeat.tick() => {
                     let joined = if local { room.guest.occupied() } else { room.host.occupied() };
                     if was_joined == Some(joined) { continue; }
@@ -164,7 +185,7 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
                     Message::text(format!("audio:{ticket}"))
                 }
                 permit = async {
-                    let permit = sent.reserve().await.ok()?;
+                    let permit = frame_permit(&sent, fps).await?;
                     picture.changed().await.ok()?;
                     Some(permit)
                 } => {
@@ -239,6 +260,57 @@ mod tests {
 
     async fn read(ws: &mut Client) -> Message {
         ws.next().await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn pending_video_stays_bounded_even_when_lowering_the_rate() {
+        use futures_util::FutureExt;
+        let (sent, mut pending) = mpsc::channel(MAX_PENDING);
+        for n in 0..=4 {
+            for fps in [StreamFps::Fps15, StreamFps::Fps30, StreamFps::Fps60] {
+                let ready = frame_permit(&sent, fps).now_or_never().flatten().is_some();
+                let max = if fps == StreamFps::Fps60 { 4 } else { 2 };
+                assert_eq!(ready, n < max);
+            }
+            if n < 4 {
+                sent.try_send(Instant::now()).unwrap();
+            }
+        }
+        for _ in 0..3 {
+            pending.try_recv().unwrap();
+        }
+        assert!(
+            frame_permit(&sent, StreamFps::Fps30)
+                .now_or_never()
+                .flatten()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn switching_to_sixty_expands_the_frame_window_for_an_active_split_guest() {
+        timeout(WAIT, async {
+            let id = iroh::SecretKey::generate().public();
+            let room = Session::split(vec![id]).unwrap();
+            let mut ws = guest(&room.guest_view(&id).unwrap().0).await;
+            for n in 1..=4 {
+                if n == 3 {
+                    // Die ersten beiden Bilder sind noch unbestätigt.
+                    room.set_fps(StreamFps::Fps60);
+                }
+                room.slot_frame(1, vec![n]);
+                loop {
+                    let msg = read(&mut ws).await;
+                    if msg.is_binary() {
+                        assert_eq!(msg, Message::binary(vec![n]));
+                        break;
+                    }
+                }
+            }
+            room.stop();
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

@@ -140,6 +140,7 @@ pub async fn couch_split(
     layout: SplitLayout,
     audio: Option<bool>,
     resolution: Option<gametunnel_core::couch::StreamResolution>,
+    fps: Option<gametunnel_core::couch::StreamFps>,
 ) -> Result<(), CommandError> {
     let id = selection(&window_id)?;
     let room = layout.session()?;
@@ -154,6 +155,7 @@ pub async fn couch_split(
         gametunnel_controller_test::validate_window(id)
             .map_err(|e| CommandError::failed(e.to_string()))?;
         room.set_resolution(resolution.unwrap_or_default());
+        room.set_fps(fps.unwrap_or_default());
         room.set_status("Spielerplätze werden vorbereitet …".into());
         state.tunnel()?.host.add_split(room.clone())?;
         *last = None;
@@ -171,7 +173,7 @@ pub async fn couch_split(
     }
     #[cfg(not(windows))]
     {
-        let _ = (id, room, state, audio, resolution);
+        let _ = (id, room, state, audio, resolution, fps);
         Err(CommandError::invalid(
             "Split-Screen benötigt Windows 11 x64.",
         ))

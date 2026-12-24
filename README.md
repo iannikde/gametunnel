@@ -116,7 +116,9 @@ Das Spiel muss schon lokalen Mehrspielerbetrieb mit einem zweiten Controller unt
 - Wechsle ins Spiel. Dein Gast klickt auf **Annehmen**, lässt kurz beide Sticks und alle Tasten los und wählt im Browser **Controller aktivieren**. Wenn du Ton freigegeben hast und das Spiel Ton liefert, erscheint **Ton an**. Zum Beitreten kann er **Start** oder **A** ausprobieren. An der Tastatur entsprechen ihnen **Enter** und **J**. Der Gast kann ein Standard-Gamepad oder die eingeblendete Tastenbelegung verwenden.
 - Bild, Spielton und Steuerung pausieren beim Wechsel in ein anderes Fenster. Mit **Beenden** in GameTunnel stoppst du die Freigabe und trennst die Controller. Alle Einladungen der Runde verfallen. Für die nächste Runde musst du erneut einladen und jeder Gast erneut annehmen. Spiele mit exklusivem Vollbild, gesperrter Aufnahme oder fehlender Erkennung nachträglich angeschlossener Controller können scheitern. Ein erfolgreicher Test mit LEGO unter Windows steht aus.
 
-### Auflösung wählen
+### Auflösung und Bildrate wählen
+
+Unter **Max. Bildrate** wählst du für die ganze Runde 15, 30 oder 60 FPS. Standard sind 30 FPS. Du kannst die Einstellung vor dem Start und später unter **Meine Spiele** ändern. 60 FPS sind ein Zielwert. Wie viele Bilder ankommen, hängt vom Spiel, der Kodierung, der Verbindung und dem Browser ab. Wenn es stockt, probiere zuerst 30 FPS oder eine kleinere Auflösung.
 
 Vor dem Start und später unter **Meine Spiele → Auflösung** stehen 1080p (Full HD), 720p, 540p, 360p und **Automatisch** zur Wahl. Beim Umschalten bleiben Spieler und Einladungen erhalten. Die Auswahl gilt für das ganze Fenster. Bei 1920 × 1080 Pixeln und der Voreinstellung 1080p bleibt eine linke Hälfte also 960 × 1080 Pixel groß, eine obere Hälfte 1920 × 540. Kleinere Quellen werden nicht hochgerechnet. Stockt der Stream, probiere **Automatisch**. Dann passt sich die Auflösung für jeden Gast einzeln an.
 

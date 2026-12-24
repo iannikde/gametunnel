@@ -42,6 +42,7 @@ describe("Geteiltes Spielbild", () => {
     useCouchStore.setState({
       shareAudio: false,
       resolution: "p1080",
+      fps: "30",
       windowId,
       options: { supported: true, driver: true, restart_required: false, minimized: [], windows: [[windowId, "Rennen"]] },
     });
@@ -109,6 +110,7 @@ describe("Geteiltes Spielbild", () => {
       },
       false,
       "p1080",
+      "30",
     );
     expect(hosting().dialog).toBeNull();
     expect(setup().preview).toBeNull();
@@ -243,6 +245,7 @@ describe("Geteiltes Spielbild", () => {
     setup().mark([500, 10, 200, 600]);
     useCouchStore.getState().setAudio(true);
     useCouchStore.getState().setResolution("auto");
+    useCouchStore.getState().setFps("60");
     expect(await setup().start(confirm)).toBe(true);
     expect(couch.couchSplit).toHaveBeenCalledExactlyOnceWith(
       windowId,
@@ -257,7 +260,17 @@ describe("Geteiltes Spielbild", () => {
       },
       true,
       "auto",
+      "60",
     );
+  });
+
+  it("verlangt nach geänderter Bildrate eine neue Bestätigung für den Split", async () => {
+    setup().assign(0, "a");
+    await setup().capture();
+    const pending = setup().start(async () => true);
+    useCouchStore.getState().setFps("60");
+    expect(await pending).toBe(false);
+    expect(couch.couchSplit).not.toHaveBeenCalled();
   });
 
   it("verwirft eine verspätete Vorschau sowie alte Freigaben nach einem Wechsel", async () => {

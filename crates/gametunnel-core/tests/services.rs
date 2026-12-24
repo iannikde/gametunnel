@@ -945,6 +945,13 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
     use gametunnel_core::couch::StreamResolution;
     let active = host.snapshot().web_games[0].clone();
     assert_eq!(active.resolution, Some(StreamResolution::P1080));
+    use gametunnel_core::couch::StreamFps;
+    assert_eq!(active.fps, Some(StreamFps::Fps30));
+    for next in [StreamFps::Fps60, StreamFps::Fps15] {
+        host.set_couch_fps(&active.id, next).unwrap();
+        assert_eq!(room.fps(), next);
+        assert_eq!(host.snapshot().web_games[0].fps, Some(next));
+    }
     assert_eq!(active.full_guests, Some(vec![b.to_string()]));
     assert_eq!(room.full_window_slots(), [false, true]);
     assert_eq!(room.stream_height(1), Some(1080));

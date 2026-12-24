@@ -63,7 +63,7 @@ describe("Couch-Koop", () => {
     usePongStore.setState({ enabled: true });
     expect(await hosting().startCouch(null)).toBe(pong.id);
     expect(couch.couchOptions).not.toHaveBeenCalled();
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith(null, false, "p1080");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith(null, false, "p1080", "30");
     expect(hosting().dialog).toBeNull();
     hosting().openDialog("add-server", "couch");
     expect(await hosting().startCouch(null)).toBeNull();
@@ -83,20 +83,31 @@ describe("Couch-Koop", () => {
     expect(couch.couchStart).not.toHaveBeenCalled();
     expect(await setup().startWindow(confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Mein Spiel");
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p1080");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p1080", "30");
     expect(hosting().dialog).toBeNull();
   });
 
-  it("startet in der gewählten Auflösung und setzt sie je Runde zurück", async () => {
+  it("startet mit den gewählten Streamwerten und setzt sie je Runde zurück", async () => {
     hosting().openDialog("add-server", "window");
     await setup().refresh();
-    expect(setup().resolution).toBe("p1080");
+    expect(setup()).toMatchObject({ resolution: "p1080", fps: "30" });
     setup().choose("123");
     setup().setResolution("p720");
+    setup().setFps("60");
     expect(await setup().startWindow(async () => true)).toBe(true);
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p720");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p720", "60");
     setup().reset();
-    expect(setup().resolution).toBe("p1080");
+    expect(setup()).toMatchObject({ resolution: "p1080", fps: "30" });
+  });
+
+  it("verwirft eine Bestätigung, wenn sich die Bildrate in der Zwischenzeit geändert hat", async () => {
+    hosting().openDialog("add-server", "window");
+    await setup().refresh();
+    setup().choose("123");
+    const pending = setup().startWindow(async () => true);
+    setup().setFps("15");
+    expect(await pending).toBe(false);
+    expect(couch.couchStart).not.toHaveBeenCalled();
   });
 
   it("bindet die Tonfreigabe an die bestätigte Fensterauswahl", async () => {
@@ -115,7 +126,7 @@ describe("Couch-Koop", () => {
     ).toBe(false);
     expect(couch.couchStart).not.toHaveBeenCalled();
     expect(await setup().startWindow(async () => true)).toBe(true);
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", true, "p1080");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", true, "p1080", "30");
     setup().reset();
     expect(setup().shareAudio).toBe(false);
   });
@@ -148,7 +159,7 @@ describe("Couch-Koop", () => {
     const confirm = vi.fn(async () => true);
     expect(await setup().startWindow(confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Mein Spiel");
-    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p1080");
+    expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p1080", "30");
   });
 
   it("startet nach Abbruch kein Fenster und verwirft veraltete Suchergebnisse", async () => {

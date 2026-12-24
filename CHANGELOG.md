@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Für Couch-Koop kannst du vor dem Start und während der Runde zwischen 15, 30 und 60 FPS wählen. 30 FPS bleiben voreingestellt.
+
 ## 0.3.1-experimental.4 – Vorabversion
 
 Für diese Korrektur aktualisiere den PC, auf dem das Spiel läuft. Die stabile Version bleibt 0.3.0.

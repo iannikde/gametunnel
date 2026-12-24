@@ -42,7 +42,7 @@ use windows::{
 };
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-const INTERVAL: Duration = Duration::from_millis(33);
+const RETRY_INTERVAL: Duration = Duration::from_millis(33);
 const POOL_SIZE: i32 = 2;
 const MAX_PREVIEW_BYTES: u32 = 1024 * 1024;
 const MAX_FRAME_BYTES: u32 = 4 * 1024 * 1024;
@@ -159,7 +159,7 @@ impl Recording {
                 check?;
                 break size;
             }
-            std::thread::sleep(INTERVAL);
+            std::thread::sleep(RETRY_INTERVAL);
         };
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, POOL_SIZE, size)?;
         let session = pool.CreateCaptureSession(item)?;
@@ -301,7 +301,7 @@ pub(crate) fn preview(game: &GameWindow) -> Result<(Vec<u8>, u32, u32)> {
             Instant::now() < deadline,
             "Keine Vorschau verfügbar. Wechsle im Spiel in den Fenstermodus."
         );
-        std::thread::sleep(INTERVAL);
+        std::thread::sleep(RETRY_INTERVAL);
     }
 }
 
@@ -430,8 +430,8 @@ pub(crate) fn stream(
             Ok(true)
         };
         let deadline = Instant::now() + Duration::from_secs(8);
+        let mut next_frame = Instant::now();
         while current()? {
-            let tick = Instant::now();
             if let Some(bitmap) = recording.next(&device, split)? {
                 let delivered = deliver(&bitmap, split, output, current)?;
                 bitmap.Close()?;
@@ -446,11 +446,11 @@ pub(crate) fn stream(
                 gate.ready() || Instant::now() < deadline,
                 "Kein Spielbild empfangen. Bitte das Spiel im Fenstermodus starten."
             );
-            if stopped.recv_timeout(INTERVAL.saturating_sub(tick.elapsed()))
-                != Err(RecvTimeoutError::Timeout)
-            {
-                break;
-            }
+            // Fester Takt einschließlich der Kodierzeit. Nach einem langsamen
+            // Bild direkt das neueste holen, keine alten Bilder nachholen.
+            let now = Instant::now();
+            next_frame = (next_frame + (output.frame_interval)()).max(now);
+            std::thread::sleep(next_frame - now);
         }
         Ok(())
     };
@@ -466,7 +466,7 @@ pub(crate) fn stream(
             gate.pause();
             status("Pausiert. Wechsle zurück ins Spiel und lass kurz alle Tasten los.".into());
         }
-        if stopped.recv_timeout(INTERVAL) != Err(RecvTimeoutError::Timeout) {
+        if stopped.recv_timeout(RETRY_INTERVAL) != Err(RecvTimeoutError::Timeout) {
             break;
         }
     }
@@ -550,6 +550,7 @@ mod tests {
         let (sender, frames) = mpsc::channel();
         let mut output = StreamOutput {
             full_window: vec![false; 3],
+            frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|seat| match seat {
                 1 => Some(1080),
                 2 => None,
@@ -594,6 +595,7 @@ mod tests {
         let (sender, frames) = mpsc::channel();
         let mut output = StreamOutput {
             full_window: vec![true, false],
+            frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|_| Some(720)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
             sound: None,
@@ -651,6 +653,7 @@ mod tests {
         let (sender, frames) = mpsc::channel();
         let output = StreamOutput {
             full_window: vec![false],
+            frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|_| Some(540)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
             sound: None,

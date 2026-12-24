@@ -25,7 +25,7 @@ use crate::control::{
     DenyReason, FriendMessage, HelloAuth, HostMessage, PROTOCOL_VERSION, ServerInfo, ServerStatus,
     read_message, write_message,
 };
-use crate::couch::{CouchMode, Session as CouchSession, StreamResolution};
+use crate::couch::{CouchMode, Session as CouchSession, StreamFps, StreamResolution};
 use crate::forward::host::{HostForwarder, PortGrants};
 use crate::net::{lan_ip, tcp_port_open};
 use crate::paths::{PathSnapshot, current_path, watch_path_switches};
@@ -486,17 +486,40 @@ impl HostService {
         Ok(())
     }
 
-    /// Die laufende Runde behält dieselben Einladungen, Bildrechte und Controller.
     pub fn set_couch_resolution(
         &self,
         id: &str,
         resolution: StreamResolution,
     ) -> Result<(), WebError> {
+        self.update_couch(id, |room, info| {
+            if room.mode() == CouchMode::Pong {
+                return Err(WebError::UnknownGame);
+            }
+            room.set_resolution(resolution);
+            info.resolution = Some(resolution);
+            Ok(())
+        })
+    }
+
+    pub fn set_couch_fps(&self, id: &str, fps: StreamFps) -> Result<(), WebError> {
+        self.update_couch(id, |room, info| {
+            room.set_fps(fps);
+            info.fps = Some(fps);
+            Ok(())
+        })
+    }
+
+    /// Die laufende Runde behält dieselben Einladungen, Bildrechte und Controller.
+    fn update_couch(
+        &self,
+        id: &str,
+        update: impl FnOnce(&CouchSession, &mut WebGame) -> Result<(), WebError>,
+    ) -> Result<(), WebError> {
         let mut access = lock(&self.inner.access);
         let game = access
             .web_games
             .iter_mut()
-            .find(|g| g.info.id == id && g.info.resolution.is_some())
+            .find(|g| g.info.id == id)
             .ok_or(WebError::UnknownGame)?;
         let WebTarget::Couch(room) = &game.target else {
             return Err(WebError::UnknownGame);
@@ -504,8 +527,7 @@ impl HostService {
         if room.stopped() {
             return Err(WebError::UnknownGame);
         }
-        room.set_resolution(resolution);
-        game.info.resolution = Some(resolution);
+        update(room, &mut game.info)?;
         self.inner.refresh_status(&access);
         Ok(())
     }

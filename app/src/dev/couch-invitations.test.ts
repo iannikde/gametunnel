@@ -14,9 +14,10 @@ it("öffnet beim Hosten nur Browser-Spiele und Pong lokal und lässt minimierte 
   await invoke("web_share", { name: "Sternenjagd", address: "5173" });
   await expect(invoke("web_open_local", { gameId: "5173" })).resolves.toBeNull();
   await invoke("set_pong_enabled", { enabled: true });
-  await invoke("couch_start", { windowId: null });
+  await invoke("couch_start", { windowId: null, fps: "60" });
   const host = (await invoke("host_status")) as HostStatus;
   const pong = host.web_games.find((game) => game.couch === "pong")!;
+  expect(pong.fps).toBe("60");
   await expect(invoke("web_open_local", { gameId: pong.id })).resolves.toBeNull();
 });
 
@@ -44,9 +45,12 @@ it("fordert nach dem Beenden für die nächste Runde eine neue Einladung und Ann
   expect(opens()).toHaveLength(0);
   expect(await play(invite, consent)).toBe(true);
   const firstGame = () => hosting().status?.web_games.find((game) => game.id === first);
-  expect(firstGame()?.resolution).toBe("p1080");
+  expect(firstGame()).toMatchObject({ resolution: "p1080", fps: "30" });
+  expect(await hosting().changeFps(first, "30")).toBe(false);
+  expect(await hosting().changeFps(first, "60")).toBe(true);
+  expect(firstGame()).toMatchObject({ resolution: "p1080", fps: "60" });
   expect(await hosting().changeResolution(first, "p720")).toBe(true);
-  expect(firstGame()?.resolution).toBe("p720");
+  expect(firstGame()).toMatchObject({ resolution: "p720", fps: "60" });
   expect(activeGame(joining().status, invite)).toBeDefined();
   expect(joining().invitations).toEqual([]);
   expect(opens()).toHaveLength(1);
@@ -71,8 +75,10 @@ it("fordert nach dem Beenden für die nächste Runde eine neue Einladung und Ann
   expect(await play({ gameId: second }, consent)).toBe(false);
   await expect(platform.invoke("web_open_local", { gameId: second })).rejects.toMatchObject({ kind: "invalid" });
   expect(await hosting().changeResolution(first, "p360")).toBe(false);
+  expect(await hosting().changeFps(first, "60")).toBe(false);
+  expect(await hosting().changeFps(second, "15")).toBe(true);
   expect(await hosting().changeResolution(second, "auto")).toBe(true);
-  expect(hosting().status!.web_games.find((game) => game.id === second)?.resolution).toBe("auto");
+  expect(hosting().status!.web_games.find((game) => game.id === second)).toMatchObject({ resolution: "auto", fps: "15" });
   expect(joining().invitations).toEqual([]);
   expect(await play(invite, consent)).toBe(false);
   hosting().openCouchInvite(second);

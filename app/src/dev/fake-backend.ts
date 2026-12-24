@@ -2,7 +2,7 @@
 // Nur für `pnpm dev` ohne Tauri, nie im fertigen Programm.
 import type { Platform } from "../requests/client";
 import type { ChatView } from "../requests/chat";
-import type { CouchOptions, DriverResult, SplitLayout, StreamResolution } from "../requests/couch";
+import type { CouchOptions, DriverResult, SplitLayout, StreamFps, StreamResolution } from "../requests/couch";
 import type { AppInfo } from "../requests/generated/AppInfo";
 import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
@@ -259,7 +259,7 @@ export function fakePlatform(): Platform {
       windowId === "1"
         ? invalid("Das Spiel ist minimiert. Öffne es im Fenstermodus und starte die Vorschau erneut.")
         : splitPreview(windowId === "4" ? 4 : 2),
-    couch_split: ({ layout, resolution }) => {
+    couch_split: ({ layout, resolution, fps = "30" }) => {
       if (!host.enabled || host.web_games.some((game) => game.couch))
         return invalid("Prüfe, ob Hosten aktiv und keine andere Runde geöffnet ist.");
       const { guests, full_guests, regions, width, height } = layout as SplitLayout;
@@ -274,11 +274,12 @@ export function fakePlatform(): Platform {
         split_guests: guests,
         ...(full_guests && { full_guests }),
         resolution: resolution as StreamResolution,
+        fps: fps as StreamFps,
       });
       changed();
       return null;
     },
-    couch_start: ({ windowId, resolution }) => {
+    couch_start: ({ windowId, resolution, fps = "30" }) => {
       if (host.web_games.some((game) => game.couch)) return invalid("Beende zuerst die laufende Couch-Koop-Runde.");
       const pong = windowId === null;
       if (pong && !pongEnabled) return invalid("Pong ist deaktiviert.");
@@ -287,8 +288,16 @@ export function fakePlatform(): Platform {
         name: pong ? "Couch-Koop · Doppel-Pong" : "Couch-Koop · Spielfenster",
         couch: pong ? "pong" : "window",
         ...(!pong && { resolution: resolution as StreamResolution }),
+        fps: fps as StreamFps,
         port: 0,
       });
+      changed();
+      return null;
+    },
+    set_couch_fps: ({ gameId, fps }) => {
+      const game = host.web_games.find((item) => item.id === gameId);
+      if (!game?.fps) return invalid("Die Runde ist beendet.");
+      game.fps = fps as StreamFps;
       changed();
       return null;
     },

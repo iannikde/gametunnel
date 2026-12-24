@@ -375,6 +375,14 @@ fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     let status = app.call("host_status", json!({})).unwrap();
     let game = &status["web_games"][0];
     assert_eq!(game["couch"], "pong");
+    assert_eq!(game["fps"], "30");
+    app.ok("set_couch_fps", json!({"gameId":game["id"], "fps":"60"}));
+    assert_eq!(
+        app.ok("host_status", json!({}))["web_games"][0]["fps"],
+        "60"
+    );
+    app.err("set_couch_fps", json!({"gameId":game["id"], "fps":"61"}));
+    app.err("set_couch_fps", json!({"gameId":"expired", "fps":"15"}));
     let id = json!({"gameId":game["id"]});
     assert!(app.call("couch_status", id.clone()).unwrap().is_string());
     assert!(app.call("couch_start", start).is_err());
