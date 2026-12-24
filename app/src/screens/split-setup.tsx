@@ -1,5 +1,4 @@
 import { Info, TriangleAlert } from "lucide-react";
-import { useId } from "react";
 
 import type { HostStatus } from "../requests/host";
 import { useCouchStore } from "../store/couch-store";
@@ -28,14 +27,11 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
   const setFullGuests = useSplitStore((s) => s.setFullGuests);
   const assign = useSplitStore((s) => s.assign);
   const changeSeats = useSplitStore((s) => s.changeSeats);
-  const hostView = useSplitStore((s) => s.hostView);
-  const setHostView = useSplitStore((s) => s.setHostView);
   const reset = useSplitStore((s) => s.reset);
   const capture = useSplitStore((s) => s.capture);
   const loading = useSplitStore((s) => s.loading);
   const error = useSplitStore((s) => s.error);
   const prepare = useHostStore((s) => s.prepareCouch);
-  const viewId = useId();
   const friends = host.friends.filter((friend) => friend.id !== host.host_id && eligibleGuest(friend));
   const missing = !host.enabled || friends.length < guests.length;
   const ready = splitGuestsReady(host, guests);
@@ -43,7 +39,7 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="text-sm text-muted">
-        <p>Du spielst auf Platz 1 mit Tastatur. Halte pro Gast einen Xbox-Platz frei.</p>
+        <p>Dein Spielfenster bleibt unverändert. Halte pro Gast einen Xbox-Platz frei.</p>
         {!missing && <p className="truncate">Lokales Standbild von „{title}“</p>}
       </div>
       <div className="flex items-center gap-2">
@@ -120,12 +116,6 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
           {allFull ? "Allen nur ihren Ausschnitt zeigen" : "Allen das ganze Bild zeigen"}
         </Button>
       )}
-      <div className="flex items-center gap-2">
-        <label htmlFor={viewId} className="flex min-h-11 flex-1 items-center text-sm">
-          Eigene Ansicht vergrößern
-        </label>
-        <Switch id={viewId} label="Eigene Ansicht vergrößern" checked={hostView} disabled={loading} onCheckedChange={setHostView} />
-      </div>
       {error && (
         <Notice tone="danger" icon={TriangleAlert}>
           {error}
@@ -152,7 +142,6 @@ function MarkAreas({ host }: { host: HostStatus }) {
   const preview = useSplitStore((s) => s.preview);
   const guests = useSplitStore((s) => s.guests);
   const fullGuests = useSplitStore((s) => s.fullGuests);
-  const hostView = useSplitStore((s) => s.hostView);
   const regions = useSplitStore((s) => s.regions);
   const editing = useSplitStore((s) => !!s.drag || !!s.pixelDraft);
   const back = useSplitStore((s) => s.back);
@@ -168,7 +157,6 @@ function MarkAreas({ host }: { host: HostStatus }) {
     return friend ? displayName(friend, host.friends) : "Getrennt";
   }
   const allFull = guests.every((id) => fullGuests.includes(id));
-  const previewOnly = allFull && !hostView;
 
   function ask(title: string, ids: string[], full: string[]) {
     const assignments = ids
@@ -179,14 +167,14 @@ function MarkAreas({ host }: { host: HostStatus }) {
       .join(" ");
     return confirm({
       title: full.length ? "Spielbild teilen?" : "Ausschnitte teilen?",
-      description: `„${title}“ · ${assignments} Das gilt auch in Menüs. ${shareAudio ? "Alle Gäste hören den Ton des Programms einschließlich seiner Unterprozesse." : "Der Spielton bleibt aus."} Lade danach deine Gäste ein. Jeder steuert bei aktivem Spiel einen systemweit sichtbaren virtuellen Xbox-Controller. GameTunnel lädt VIIPER 0.10.1 vorübergehend herunter (ca. 15 MB) und prüft die Datei. Deine Spieldateien bleiben unverändert. Lass das Fenster gleich groß. Mit Alt+Tab kommst du zurück.`,
+      description: `„${title}“ · ${assignments} Das gilt auch in Menüs. ${shareAudio ? "Alle Gäste hören den Ton des Programms einschließlich seiner Unterprozesse." : "Der Spielton bleibt aus."} Lade danach deine Gäste ein und wechsle ins Spiel. Jeder steuert bei aktivem Spiel einen systemweit sichtbaren virtuellen Xbox-Controller. GameTunnel lädt VIIPER 0.10.1 vorübergehend herunter (ca. 15 MB) und prüft die Datei. Deine Spieldateien bleiben unverändert. Lass das Fenster gleich groß.`,
       confirmLabel: "Runde starten",
     });
   }
 
   return (
     <div className="flex flex-col gap-2">
-      {previewOnly ? (
+      {allFull ? (
         <img
           alt="Vorschau des ganzen Spielfensters"
           className="max-h-52 max-w-full self-center rounded-sm object-contain"
@@ -195,13 +183,12 @@ function MarkAreas({ host }: { host: HostStatus }) {
           onError={() => back("Das Standbild ist unlesbar. Erstelle eine neue Vorschau.")}
         />
       ) : (
-        <SplitEditor preview={preview} names={["Du", ...guests.map(guestName)]} busy={busy} />
+        <SplitEditor preview={preview} names={guests.map((id) => (fullGuests.includes(id) ? null : guestName(id)))} busy={busy} />
       )}
       {fullGuests.length > 0 && (
         <p className="text-sm wrap-anywhere">
           {allFull && guests.length > 1 ? "Alle Gäste" : fullGuests.map(guestName).join(" und ")}{" "}
           {fullGuests.length === 1 ? "sieht" : "sehen"} das ganze Spielfenster.
-          {allFull && hostView && " Platz 1 bestimmt deine vergrößerte Ansicht."}
         </p>
       )}
       {!ready ? (
@@ -219,7 +206,7 @@ function MarkAreas({ host }: { host: HostStatus }) {
         </Button>
         <Button
           variant="action"
-          disabled={busy || editing || !!error || !ready || !completeRegions(preview, regions)}
+          disabled={busy || editing || !!error || !ready || !completeRegions(preview, { guests, fullGuests }, regions)}
           onClick={() => void start(ask)}
         >
           {busy ? "Spiel startet …" : "Weiter"}

@@ -6,6 +6,7 @@ import { useHostStore } from "./host-store";
 import {
   completeRegions,
   eligibleGuest,
+  needsRegion,
   presetRegions,
   rectangle,
   regionProblem,
@@ -21,7 +22,6 @@ interface SplitState {
   selection: Selection | null;
   guests: string[];
   fullGuests: string[];
-  hostView: boolean;
   loading: boolean;
   preview: CouchPreview | null;
   error: string | null;
@@ -34,7 +34,6 @@ interface SplitState {
   changeSeats: (count: number) => void;
   assign: (seat: number, id: string) => void;
   setFullGuests: (ids: string[], enabled: boolean) => void;
-  setHostView: (enabled: boolean) => void;
   capture: () => Promise<boolean>;
   back: (error?: string) => void;
   preset: (type: Preset | null) => void;
@@ -51,11 +50,10 @@ const empty = {
   selection: null,
   guests: [""],
   fullGuests: [],
-  hostView: true,
   loading: false,
   preview: null,
   error: null,
-  active: 0,
+  active: -1,
   regions: [],
   pixelDraft: null,
   drag: null,
@@ -74,15 +72,16 @@ export const useSplitStore = create<SplitState>()((set, get) => {
   }
 
   function mark(region: Region) {
-    const { preview, regions, active } = get();
-    if (!preview) return;
+    const views = get();
+    const { preview, regions, active } = views;
+    if (!preview || !needsRegion(views, active)) return;
     const error = regionProblem(preview, regions, active, region);
     if (error) {
       set({ drag: null, error });
       return;
     }
     const next = regions.map((item, i) => (i === active ? region : item));
-    const missing = next.indexOf(null);
+    const missing = next.findIndex((area, i) => !area && needsRegion(views, i));
     set({ regions: next, drag: null, pixelDraft: null, error: null, active: missing < 0 ? active : missing });
   }
   return {
@@ -110,11 +109,9 @@ export const useSplitStore = create<SplitState>()((set, get) => {
       if (enabled && !splitGuestsReady(useHostStore.getState().status, ids)) return;
       set({ fullGuests: guests.filter((id) => (ids.includes(id) ? enabled : fullGuests.includes(id))) });
     },
-    setHostView: (hostView) => {
-      if (!get().loading && !get().preview) set({ hostView });
-    },
     capture: async () => {
-      const { selection, loading, preview, guests, fullGuests, hostView } = get();
+      const views = get();
+      const { selection, loading, preview, guests } = views;
       if (!selection || loading || preview || !isSelected(selection) || !splitGuestsReady(useHostStore.getState().status, guests))
         return false;
       set({ loading: true, error: null });
@@ -130,37 +127,37 @@ export const useSplitStore = create<SplitState>()((set, get) => {
         set({ loading: false, error: error?.message ?? "Vorschau fehlt. Lass das Spielfenster sichtbar und versuche es erneut." });
         return false;
       }
-      const count = guests.length + 1;
-      const presets: Preset[] = count === 2 ? ["vertical", "horizontal"] : ["grid", "vertical", "horizontal"];
-      const regions = presets.map((type) => presetRegions(image, count, type)).find((areas) => completeRegions(image, areas));
-      if (!regions && !hostView && fullGuests.length === guests.length) {
-        set({ loading: false, error: "Vergrößere das Spielfenster und erstelle eine neue Vorschau." });
-        return false;
-      }
+      const active = guests.findIndex((_, i) => needsRegion(views, i));
+      const presets: Preset[] = guests.length === 1 ? ["vertical", "horizontal"] : ["grid", "vertical", "horizontal"];
+      const regions =
+        active < 0 ? null : presets.map((type) => presetRegions(image, views, type)).find((areas) => completeRegions(image, views, areas));
       set({
         preview: image,
         loading: false,
-        regions: regions ?? Array<null>(count).fill(null),
-        active: 0,
+        regions: regions ?? guests.map(() => null),
+        active,
       });
       return true;
     },
-    back: (error) => set({ preview: null, regions: [], active: 0, drag: null, pixelDraft: null, error: error ?? null }),
+    back: (error) => set({ preview: null, regions: [], active: -1, drag: null, pixelDraft: null, error: error ?? null }),
     preset: (type) => {
-      const { preview, regions } = get();
-      if (!preview) return;
-      const next = type ? presetRegions(preview, regions.length, type) : regions.map(() => null);
-      if (type && !completeRegions(preview, next)) {
+      const views = get();
+      const { preview, guests } = views;
+      if (!preview || views.active < 0) return;
+      const next = type ? presetRegions(preview, views, type) : guests.map(() => null);
+      if (type && !completeRegions(preview, views, next)) {
         set({ error: "Für diese Aufteilung ist das Spielfenster zu klein." });
         return;
       }
-      set({ regions: next, active: 0, error: null, drag: null, pixelDraft: null });
+      set({ regions: next, active: guests.findIndex((_, i) => needsRegion(views, i)), error: null, drag: null, pixelDraft: null });
     },
     choose: (active) => {
-      if (active >= 0 && active < get().regions.length) set({ active, drag: null, pixelDraft: null, error: null });
+      if (get().preview && needsRegion(get(), active)) set({ active, drag: null, pixelDraft: null, error: null });
     },
     draw: (id, origin) => {
-      if (get().preview && !get().drag) set({ drag: { id, origin, region: rectangle(origin, origin) }, pixelDraft: null, error: null });
+      const views = get();
+      if (views.preview && !views.drag && needsRegion(views, views.active))
+        set({ drag: { id, origin, region: rectangle(origin, origin) }, pixelDraft: null, error: null });
     },
     move: (id, point) => {
       const { drag } = get();
@@ -175,12 +172,13 @@ export const useSplitStore = create<SplitState>()((set, get) => {
     mark,
     editPixel: (index, value) => {
       const { pixelDraft, regions, active } = get();
+      if (!needsRegion(get(), active)) return;
       const fields = pixelDraft ?? regions[active]?.map(String) ?? ["", "", "", ""];
       set({ pixelDraft: fields.with(index, value), error: null });
     },
     start: async (confirm) => {
       const current = get();
-      const { selection, preview, regions, guests, fullGuests, hostView, drag, error } = current;
+      const { selection, preview, regions, guests, fullGuests, drag, error } = current;
       if (
         !selection ||
         !preview ||
@@ -188,10 +186,7 @@ export const useSplitStore = create<SplitState>()((set, get) => {
         drag ||
         error ||
         !isSelected(selection) ||
-        !completeRegions(preview, regions) ||
-        regions.length !== guests.length + 1 ||
-        fullGuests.some((id) => !guests.includes(id)) ||
-        new Set(fullGuests).size !== fullGuests.length
+        !completeRegions(preview, current, regions)
       )
         return false;
       if (!splitGuestsReady(useHostStore.getState().status, guests)) return false;
@@ -209,7 +204,6 @@ export const useSplitStore = create<SplitState>()((set, get) => {
         height: preview.height,
         regions,
         guests,
-        host_view: hostView,
         ...(fullGuests.length > 0 && { full_guests: fullGuests }),
       };
       const started = await useHostStore.getState().startSplit(selection.windowId, layout, shareAudio, resolution);

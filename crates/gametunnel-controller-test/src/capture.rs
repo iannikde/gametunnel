@@ -46,7 +46,6 @@ const INTERVAL: Duration = Duration::from_millis(33);
 const POOL_SIZE: i32 = 2;
 const MAX_PREVIEW_BYTES: u32 = 1024 * 1024;
 const MAX_FRAME_BYTES: u32 = 4 * 1024 * 1024;
-pub(crate) type HostView = dyn Fn(&[u8]) -> bool + Sync;
 
 // Nur der Bild-Thread startet eine neue Aufnahme. Der Eingabe-Thread kann
 // sie auch während der Bildkodierung endgültig für diesen Zyklus sperren.
@@ -349,28 +348,17 @@ fn regions(
 fn deliver(
     bitmap: &SoftwareBitmap,
     split: Option<&Split>,
-    host: Option<&HostView>,
     output: &StreamOutput,
     active: impl Fn() -> Result<bool>,
 ) -> Result<bool> {
     let source = (bitmap.PixelWidth()?, bitmap.PixelHeight()?);
-    let plan = FramePlan::new(source, split, &output.full_window, &output.height)?;
+    let plan = FramePlan::new(source, split, &output.height)?;
     if let Some(split) = split
-        && (host.is_some() || !plan.crops.is_empty())
+        && !plan.crops.is_empty()
     {
-        let include = |seat| (seat == 0 && host.is_some()) || plan.crops.contains_key(&seat);
-        for image in regions(bitmap, split, include)? {
+        for image in regions(bitmap, split, |seat| plan.crops.contains_key(&seat))? {
             if !active()? {
                 return Ok(false);
-            }
-            if image.seat == 0 {
-                if let Some(host) = host {
-                    ensure!(
-                        host(&image.pixels),
-                        "Die eigene Ansicht ist ausgefallen. Versuche es ohne Vergrößerung."
-                    );
-                }
-                continue;
             }
             // Für einen Ausschnitt bekommt der Encoder ausschließlich dessen Pixel.
             let target = plan.crops[&image.seat];
@@ -418,7 +406,6 @@ pub(crate) fn stream(
     output: &StreamOutput,
     status: impl Fn(String),
     split: Option<&Split>,
-    host: Option<&HostView>,
 ) -> Result<()> {
     let _apartment = Apartment::new()?;
     let active =
@@ -446,7 +433,7 @@ pub(crate) fn stream(
         while current()? {
             let tick = Instant::now();
             if let Some(bitmap) = recording.next(&device, split)? {
-                let delivered = deliver(&bitmap, split, host, output, current)?;
+                let delivered = deliver(&bitmap, split, output, current)?;
                 bitmap.Close()?;
                 if !delivered {
                     break;
@@ -489,7 +476,7 @@ pub(crate) fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, atomic::AtomicBool, mpsc};
+    use std::sync::mpsc;
     use windows::Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat};
     use windows::Storage::Streams::DataWriter;
 
@@ -554,15 +541,15 @@ mod tests {
         let split = Split::new(
             (1920, 1080),
             vec![
-                [0, 0, 960, 540],
-                [960, 0, 960, 540],
-                [0, 540, 960, 540],
-                [960, 540, 960, 540],
+                Some([960, 0, 960, 540]),
+                Some([0, 540, 960, 540]),
+                Some([960, 540, 960, 540]),
             ],
+            &[false; 3],
         )?;
         let (sender, frames) = mpsc::channel();
         let mut output = StreamOutput {
-            full_window: vec![],
+            full_window: vec![false; 3],
             height: Box::new(|seat| match seat {
                 1 => Some(1080),
                 2 => None,
@@ -572,7 +559,7 @@ mod tests {
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
             sound: None,
         };
-        assert!(deliver(&bitmap, Some(&split), None, &output, || Ok(true))?);
+        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
         for (seat, size) in [(1, (960, 540)), (3, (640, 360))] {
             let (index, data) = frames.try_recv()?;
             assert_eq!(index, seat);
@@ -581,10 +568,10 @@ mod tests {
         }
         assert!(frames.try_recv().is_err());
         output.height = Box::new(|_| None);
-        assert!(deliver(&bitmap, None, None, &output, || Ok(true))?);
+        assert!(deliver(&bitmap, None, &output, || Ok(true))?);
         assert!(frames.try_recv().is_err());
         output.height = Box::new(|_| Some(1080));
-        assert!(deliver(&bitmap, None, None, &output, || Ok(true))?);
+        assert!(deliver(&bitmap, None, &output, || Ok(true))?);
         let (seat, data) = frames.try_recv()?;
         assert_eq!(seat, 1);
         let decoded = decode(&data)?;
@@ -604,18 +591,19 @@ mod tests {
             1080,
             BitmapAlphaMode::Ignore,
         )?;
-        let split = Split::new(
-            (1920, 1080),
-            vec![[0, 0, 960, 540], [0, 540, 960, 540], [960, 0, 960, 1080]],
-        )?;
         let (sender, frames) = mpsc::channel();
         let mut output = StreamOutput {
-            full_window: vec![true],
+            full_window: vec![true, false],
             height: Box::new(|_| Some(720)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
             sound: None,
         };
-        assert!(deliver(&bitmap, Some(&split), None, &output, || Ok(true))?);
+        let split = Split::new(
+            (1920, 1080),
+            vec![None, Some([960, 0, 960, 1080])],
+            &output.full_window,
+        )?;
+        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
         let mut mixed = frames.try_iter().collect::<Vec<_>>();
         mixed.sort_by_key(|(seat, _)| *seat);
         assert_eq!(mixed.len(), 2);
@@ -628,7 +616,8 @@ mod tests {
         }
         output.full_window = vec![true, true];
         output.height = Box::new(|_| Some(1080));
-        assert!(deliver(&bitmap, Some(&split), None, &output, || Ok(true))?);
+        let split = Split::new((1920, 1080), vec![None; 2], &output.full_window)?;
+        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
         let (first, data) = frames.try_recv()?;
         let (second, other) = frames.try_recv()?;
         assert_eq!((first, second), (1, 2));
@@ -638,16 +627,16 @@ mod tests {
             (decoded.PixelWidth()?, decoded.PixelHeight()?),
             (1920, 1080)
         );
-        let resized = Split::new((1280, 720), vec![[0, 0, 640, 720], [640, 0, 640, 720]])?;
-        assert!(deliver(&bitmap, Some(&resized), None, &output, || Ok(true)).is_err());
+        let resized = Split::new((1280, 720), vec![None; 2], &output.full_window)?;
+        assert!(deliver(&bitmap, Some(&resized), &output, || Ok(true)).is_err());
         assert!(frames.try_recv().is_err());
         Ok(())
     }
 
     #[test]
-    fn sends_only_guest_jpeg_and_keeps_host_bgra_at_original_size() -> Result<()> {
+    fn sends_only_the_guest_crop_and_leaves_the_original_bitmap_intact() -> Result<()> {
         let _apartment = Apartment::new()?;
-        let split = Split::new((1985, 128), vec![[0, 0, 961, 128], [961, 0, 1024, 128]])?;
+        let split = Split::new((1985, 128), vec![Some([961, 0, 1024, 128])], &[false])?;
         let mut row = [255, 0, 0, 255].repeat(961);
         row.extend([0, 255, 0, 255].repeat(1024));
         let writer = DataWriter::new()?;
@@ -659,26 +648,21 @@ mod tests {
             128,
             BitmapAlphaMode::Ignore,
         )?;
-        let seen = Arc::new(AtomicBool::new(false));
-        let local = seen.clone();
-        let host = move |pixels: &[u8]| {
-            assert_eq!(pixels, [255u8, 0, 0, 255].repeat(961 * 128));
-            local.store(true, Ordering::Relaxed);
-            true
-        };
         let (sender, frames) = mpsc::channel();
         let output = StreamOutput {
-            full_window: vec![],
+            full_window: vec![false],
             height: Box::new(|_| Some(540)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
             sound: None,
         };
-        let show =
-            |host: &HostView| deliver(&bitmap, Some(&split), Some(host), &output, || Ok(true));
-        assert!(show(&|_| false).is_err());
+        assert!(!deliver(&bitmap, Some(&split), &output, || Ok(false))?);
         assert!(frames.try_recv().is_err());
-        assert!(show(&host)?);
-        assert!(seen.load(Ordering::Relaxed));
+        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
+        let entire = Split::new((1985, 128), vec![Some([0, 0, 1985, 128])], &[false])?;
+        assert_eq!(
+            regions(&bitmap, &entire, |_| true)?[0].pixels,
+            row.repeat(128)
+        );
         let (seat, data) = frames.try_recv()?;
         assert!(frames.try_recv().is_err());
         assert_eq!(seat, 1);
@@ -686,7 +670,11 @@ mod tests {
             .GetSoftwareBitmapConvertedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore)?
             .join()?;
         assert_eq!((guest.PixelWidth()?, guest.PixelHeight()?), (495, 61));
-        let halves = Split::new((495, 61), vec![[0, 0, 247, 61], [247, 0, 248, 61]])?;
+        let halves = Split::new(
+            (495, 61),
+            vec![Some([0, 0, 247, 61]), Some([247, 0, 248, 61])],
+            &[false; 2],
+        )?;
         for half in regions(&guest, &halves, |_| true)? {
             assert!(
                 half.pixels

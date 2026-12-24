@@ -10,7 +10,8 @@ type Consent = (action: HttpsAction) => Promise<boolean>;
 export type WebTarget = Invitation | { gameId: string };
 
 function isAvailable(target: WebTarget) {
-  if ("gameId" in target) return useHostStore.getState().status?.web_games.some((game) => game.id === target.gameId);
+  if ("gameId" in target)
+    return useHostStore.getState().status?.web_games.some((game) => game.id === target.gameId && (!game.couch || game.couch === "pong"));
   return !!activeGame(useFriendStore.getState().status, target);
 }
 

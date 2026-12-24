@@ -2,10 +2,11 @@
 import type { CouchPreview, SplitLayout } from "../requests/couch";
 import type { FriendView, HostStatus } from "../requests/host";
 
-export type Region = SplitLayout["regions"][number];
+export type Region = NonNullable<SplitLayout["regions"][number]>;
 export type Preset = "vertical" | "horizontal" | "grid";
 export type Point = { x: number; y: number };
 type Size = Pick<CouchPreview, "width" | "height">;
+type GuestViews = { guests: string[]; fullGuests: string[] };
 
 export const MIN_EDGE = 32;
 
@@ -23,15 +24,23 @@ export function splitGuestsReady(host: HostStatus | null, guests: string[]) {
   );
 }
 
-export function presetRegions(size: Size, count: number, preset: Preset): Region[] {
+export function needsRegion({ guests, fullGuests }: GuestViews, index: number) {
+  const id = guests[index];
+  return !!id && !fullGuests.includes(id);
+}
+
+export function presetRegions(size: Size, views: GuestViews, preset: Preset) {
+  const count = views.guests.length + 1;
   const columns = preset === "vertical" ? count : preset === "grid" ? 2 : 1;
   const rows = Math.ceil(count / columns);
   // Bei ungerader Auflösung teilen sich Nachbarn dieselbe gerundete Kante.
   const x = (n: number) => Math.round((size.width * n) / columns);
   const y = (n: number) => Math.round((size.height * n) / rows);
-  return Array.from({ length: count }, (_, i): Region => {
-    const col = i % columns;
-    const row = Math.floor(i / columns);
+  // Platz 1 bleibt im Raster frei. Die Liste enthält nur die Gäste ab Platz 2.
+  return views.guests.map((_, i): Region | null => {
+    if (!needsRegion(views, i)) return null;
+    const col = (i + 1) % columns;
+    const row = Math.floor((i + 1) / columns);
     return [x(col), y(row), x(col + 1) - x(col), y(row + 1) - y(row)];
   });
 }
@@ -50,9 +59,19 @@ export function regionProblem(size: Size, regions: (Region | null)[], index: num
     const [left, top, width, height] = other;
     return x < left + width && x + w > left && y < top + height && y + h > top;
   });
-  return conflict < 0 ? null : `Der Bereich überschneidet sich mit Platz ${conflict + 1}. Zeichne ihn kleiner oder lösche alle Bereiche.`;
+  return conflict < 0 ? null : `Der Bereich überschneidet sich mit Platz ${conflict + 2}. Zeichne ihn kleiner oder lösche alle Bereiche.`;
 }
 
-export function completeRegions(size: Size, regions: (Region | null)[]): regions is Region[] {
-  return regions.length >= 2 && regions.length <= 4 && regions.every((region, i) => region && !regionProblem(size, regions, i, region));
+export function completeRegions(size: Size, { guests, fullGuests }: GuestViews, regions: (Region | null)[]) {
+  return (
+    guests.length >= 1 &&
+    guests.length <= 3 &&
+    regions.length === guests.length &&
+    fullGuests.every((id) => guests.includes(id)) &&
+    new Set(fullGuests).size === fullGuests.length &&
+    guests.every((id, i) => {
+      const region = regions[i];
+      return fullGuests.includes(id) ? region === null : !!region && !regionProblem(size, regions, i, region);
+    })
+  );
 }

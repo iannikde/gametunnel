@@ -176,7 +176,7 @@ struct Inner {
     resolution: Mutex<StreamResolution>,
     full_guests: Vec<EndpointId>,
     status: watch::Sender<String>,
-    // Nur die lokale Vorschau kennt die Zuordnungen. Gast-Sitzungen behalten
+    // Nur die Runde auf dem Host kennt die Zuordnungen. Gast-Sitzungen behalten
     // ausschließlich ihren eigenen Platz und teilen sich das Stoppsignal.
     guests: Vec<(EndpointId, Session)>,
     index: usize,
@@ -210,8 +210,8 @@ impl Session {
         }))
     }
 
-    /// Platz 0 ist die lokale Vorschau. Die Reihenfolge der Gäste legt für
-    /// die ganze Runde fest, wer welchen Ausschnitt und welches Gamepad erhält.
+    /// Die Reihenfolge legt für die ganze Runde fest, welcher Gast welchen
+    /// Bildstrom und welches Gamepad erhält. Gastindex 1 entspricht Spieler 2.
     pub fn split(guests: Vec<EndpointId>) -> Result<Self, WebError> {
         Self::split_with_views(guests, Vec::new())
     }
@@ -293,16 +293,15 @@ impl Session {
             .map(|(_, room)| room)
     }
 
-    /// Die Vorschau steuert keinen virtuellen Controller.
+    /// Nur die Gäste steuern virtuelle Controller.
     pub fn slot_input(&self, index: usize) -> Option<GamepadInput> {
         self.guest_at(index)?.read_input()
     }
 
-    /// Keine JPEG-Kodierung für leere Plätze. Der lokale Bildausschnitt
-    /// für die vergrößerte Hostansicht bleibt davon unabhängig.
+    /// Nur verbundene Gäste brauchen kodierte Bilder.
     pub fn stream_height(&self, index: usize) -> Option<u32> {
         let room = match (self.mode(), index) {
-            (CouchMode::Window, 1) | (CouchMode::Split, 0) => &self.0,
+            (CouchMode::Window, 1) => &self.0,
             (CouchMode::Split, _) => &self.guest_at(index)?.0,
             _ => return None,
         };
@@ -313,9 +312,7 @@ impl Session {
     }
 
     pub fn slot_frame(&self, index: usize, jpeg: Vec<u8>) {
-        if index == 0 && !self.0.guests.is_empty() {
-            self.publish(jpeg);
-        } else if let Some(guest) = self.guest_at(index) {
+        if let Some(guest) = self.guest_at(index) {
             guest.publish(jpeg);
         }
     }
@@ -457,7 +454,9 @@ mod tests {
         assert!(!guest_picture.has_changed().unwrap());
         room.slot_frame(0, vec![1]);
         room.slot_frame(3, vec![4]);
-        assert_eq!(host_picture.borrow().as_ref(), &[1]);
+        assert_eq!(room.stream_height(0), None);
+        assert!(!host_picture.has_changed().unwrap());
+        assert!(host_picture.borrow().is_empty());
         assert_eq!(guest_picture.borrow().as_ref(), &[4]);
         room.stop();
         assert!(guest.stopped());

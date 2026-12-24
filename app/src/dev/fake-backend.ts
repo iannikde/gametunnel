@@ -9,6 +9,7 @@ import type { GameProfile } from "../requests/generated/GameProfile";
 import type { HostStatus } from "../requests/generated/HostStatus";
 import type { HttpsStatus } from "../requests/generated/HttpsStatus";
 import type { UpdateCheck, UpdateInfo } from "../requests/update";
+import { completeRegions, splitGuestsReady } from "../store/split-layout";
 import { splitPreview } from "./split-preview";
 
 const OWN_ID = "4f45862b5bb41ec2c6fd4a67404f1bcd35c5df5cba6da840a88b517b74d76771";
@@ -254,13 +255,17 @@ export function fakePlatform(): Platform {
       return "restart";
     },
     couch_driver: () => null,
-    couch_preview: ({ windowId }) => splitPreview(windowId === "4" ? 4 : 2),
+    couch_preview: ({ windowId }) =>
+      windowId === "1"
+        ? invalid("Das Spiel ist minimiert. Öffne es im Fenstermodus und starte die Vorschau erneut.")
+        : splitPreview(windowId === "4" ? 4 : 2),
     couch_split: ({ layout, resolution }) => {
       if (!host.enabled || host.web_games.some((game) => game.couch))
         return invalid("Prüfe, ob Hosten aktiv und keine andere Runde geöffnet ist.");
-      const { guests, full_guests } = layout as SplitLayout;
-      if (!guests.every((id) => host.friends.some((peer) => peer.id === id && peer.online && peer.web_supported)))
-        return invalid("Ein Gast ist nicht mehr erreichbar.");
+      const { guests, full_guests, regions, width, height } = layout as SplitLayout;
+      if (!splitGuestsReady(host, guests)) return invalid("Ein Gast ist nicht mehr erreichbar.");
+      if (!completeRegions({ width, height }, { guests, fullGuests: full_guests ?? [] }, regions))
+        return invalid("Prüfe die Ausschnitte deiner Gäste.");
       host.web_games.push({
         id: crypto.randomUUID(),
         name: "Couch-Koop · Split-Screen",
@@ -360,7 +365,12 @@ export function fakePlatform(): Platform {
       friend.hosts.some((h) => h.id === hostId && h.state.kind === "online" && h.web_invites.some((g) => g.id === inviteId))
         ? null
         : invalid("Die Einladung ist abgelaufen."),
-    web_open_local: ({ gameId }) => (host.web_games.some((game) => game.id === gameId) ? null : invalid("Die Runde ist beendet.")),
+    web_open_local: ({ gameId }) => {
+      const game = host.web_games.find((game) => game.id === gameId);
+      if (!game) return invalid("Die Runde ist beendet.");
+      if (game.couch && game.couch !== "pong") return invalid("Nur Gäste können das Spielfenster im Browser öffnen.");
+      return null;
+    },
     copy_text: () => null,
     copy_invite: () => null,
     open_config_dir: () => null,

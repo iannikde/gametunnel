@@ -773,6 +773,7 @@ async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
     );
     host.set_enabled(true).unwrap();
     let id = host.snapshot().web_games[0].id.clone();
+    assert!(host.local_web_game(&id).is_err());
     let (a, alice) = web_friend(&ep).await;
     let (b, bob) = web_friend(&ep).await;
     host.invite_web_game(&a, &id).unwrap();
@@ -1022,10 +1023,10 @@ async fn split_seats_isolate_frames_and_pads_and_survive_reconnect() {
     .await
     .unwrap();
 
-    let preview = host.local_web_game(id).unwrap().cancellation();
+    assert!(host.local_web_game(id).is_err());
+    assert_eq!(room.stream_height(0), None);
     room.stop();
     room.set_status("Aufnahme beendet".into());
-    assert!(preview.is_cancelled());
     assert!(host.local_web_game(id).is_err());
     assert_eq!(host.couch_status(id).unwrap(), "Aufnahme beendet");
     assert_eq!(host.invite_web_game(&a, id), Err(WebError::UnknownGame));

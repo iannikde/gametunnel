@@ -23,7 +23,7 @@ mod platform;
 mod trial;
 
 #[cfg(windows)]
-pub use couch::{StreamOutput, preview_window, run_split, run_window, selected_handle, windows};
+pub use couch::{StreamOutput, preview_window, run_split, run_window, validate_window, windows};
 #[cfg(windows)]
 pub use driver::{DriverStatus, driver_status, install_driver};
 #[cfg(windows)]

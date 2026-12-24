@@ -523,13 +523,16 @@ impl HostService {
         }
     }
 
-    /// Für die lokale Vorschau muss Hosten nicht eingeschaltet sein.
+    /// Nur Browser-Spiele und Pong laufen auch beim Host im Browser.
     pub fn local_web_game(&self, id: &str) -> Result<WebLocalAccess, WebError> {
         lock(&self.inner.access)
             .web_games
             .iter()
             .find(|g| g.info.id == id)
-            .filter(|g| !matches!(&g.target, WebTarget::Couch(room) if room.stopped()))
+            .filter(|g| match &g.target {
+                WebTarget::Http(_) => true,
+                WebTarget::Couch(room) => room.mode() == CouchMode::Pong && !room.stopped(),
+            })
             .map(HostedGame::local_access)
             .ok_or(WebError::UnknownGame)
     }

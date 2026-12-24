@@ -61,7 +61,10 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
         .max_frame_size(Some(128));
     let mut socket = WebSocketStream::from_raw_socket(io, Role::Server, Some(config)).await;
     let room = &session.0;
-    if session.stopped() || room.mode == CouchMode::Split && local != (room.index == 0) {
+    if session.stopped()
+        || (local && room.mode != CouchMode::Pong)
+        || (room.mode == CouchMode::Split && room.index == 0)
+    {
         return;
     }
     let seat = if local { &room.host } else { &room.guest };
@@ -82,8 +85,8 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     let role = if local { "host" } else { "guest" };
     let hello = match room.mode {
         CouchMode::Pong => format!("pong:{role}"),
-        CouchMode::Window => format!("window:{role}"),
-        CouchMode::Split => format!("split:{}:{role}", room.index + 1),
+        CouchMode::Window => "window:guest".to_owned(),
+        CouchMode::Split => format!("split:{}:guest", room.index + 1),
     };
     if socket.send(Message::text(hello)).await.is_err() {
         return;

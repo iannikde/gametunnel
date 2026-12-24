@@ -48,18 +48,23 @@ describe("Geteiltes Spielbild", () => {
     setup().begin();
   });
 
-  it.each([2, 3, 4])("teilt ein ungerades Bild für %i Plätze ohne Rundungsfehler", (count) => {
+  it.each([2, 3, 4])("markiert bei %i Plätzen nur die Gastbereiche eines ungeraden Bildes", (count) => {
+    const views = { guests: ["a", "b", "c"].slice(0, count - 1), fullGuests: [] };
     for (const preset of ["vertical", "horizontal", "grid"] as const) {
-      const parts = presetRegions(image, count, preset);
-      expect(parts).toHaveLength(count);
-      expect(completeRegions(image, parts)).toBe(true);
-      if (preset !== "grid" || count !== 3) expect(parts.reduce((sum, [, , w, h]) => sum + w * h, 0)).toEqual(image.width * image.height);
+      const parts = presetRegions(image, views, preset);
+      expect(parts).toHaveLength(count - 1);
+      expect(completeRegions(image, views, parts)).toBe(true);
+      const columns = preset === "vertical" ? count : preset === "grid" ? 2 : 1;
+      const rows = Math.ceil(count / columns);
+      const hostArea = Math.round(image.width / columns) * Math.round(image.height / rows);
+      if (preset !== "grid" || count !== 3)
+        expect(parts.reduce((sum, area) => sum + area![2] * area![3], 0) + hostArea).toEqual(image.width * image.height);
     }
   });
 
   it("erlaubt angrenzende Bereiche ab 32 Pixeln und verwirft ungültige Kanten", () => {
     const first: Region = [0, 0, 32, 32];
-    expect(completeRegions(image, [first, [32, 0, 32, 32]])).toBe(true);
+    expect(completeRegions(image, { guests: ["a", "b"], fullGuests: [] }, [first, [32, 0, 32, 32]])).toBe(true);
     const invalid: Region[] = [
       [31, 0, 32, 32],
       [32, 0, 31, 32],
@@ -95,10 +100,8 @@ describe("Geteiltes Spielbild", () => {
       {
         width: image.width,
         height: image.height,
-        host_view: true,
         guests: ["a", "b", "c"],
         regions: [
-          [0, 0, 641, 361],
           [641, 0, 640, 361],
           [0, 361, 641, 360],
           [641, 361, 640, 360],
@@ -134,23 +137,72 @@ describe("Geteiltes Spielbild", () => {
     const confirm = vi.fn(async () => true);
     expect(await setup().start(confirm)).toBe(true);
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Rennen", ["c", "b"], ["b"]);
-    expect(vi.mocked(couch.couchSplit).mock.calls[0]?.[1]).toMatchObject({ guests: ["c", "b"], full_guests: ["b"] });
+    expect(vi.mocked(couch.couchSplit).mock.calls[0]?.[1]).toMatchObject({
+      guests: ["c", "b"],
+      full_guests: ["b"],
+      regions: [[641, 0, 640, 361], null],
+    });
     expect(setup().fullGuests).toEqual([]);
   });
 
-  it("zeigt allen das ganze Fenster ohne manuelles Zuschneiden und behält gültige Platzgrenzen", async () => {
+  it("sendet bei ganzem Bild für alle Gäste keine Rechtecke und öffnet keinen Editor", async () => {
     setup().changeSeats(4);
     setup().assign(0, "a");
     setup().assign(1, "b");
     setup().assign(2, "c");
     setup().setFullGuests(setup().guests, true);
-    setup().setHostView(false);
-    const narrow = { ...image, width: 48 };
+    const narrow = { ...image, width: 48, height: 48 };
     vi.mocked(couch.couchPreview).mockResolvedValueOnce([narrow, null]);
     expect(await setup().capture()).toBe(true);
-    expect(completeRegions(narrow, setup().regions)).toBe(true);
+    expect(setup().active).toBe(-1);
+    setup().choose(0);
+    setup().mark([0, 0, 32, 32]);
+    setup().editPixel(1, "8");
+    setup().draw(1, { x: 2, y: 2 });
+    expect(setup().regions).toEqual([null, null, null]);
+    expect(completeRegions(narrow, setup(), setup().regions)).toBe(true);
     expect(await setup().start(async () => true)).toBe(true);
-    expect(vi.mocked(couch.couchSplit).mock.calls[0]?.[1]).toMatchObject({ full_guests: ["a", "b", "c"], host_view: false });
+    expect(vi.mocked(couch.couchSplit).mock.calls[0]?.[1]).toEqual({
+      width: 48,
+      height: 48,
+      guests: ["a", "b", "c"],
+      full_guests: ["a", "b", "c"],
+      regions: [null, null, null],
+    });
+  });
+
+  it("überspringt unveränderte Vollbilder beim Zeichnen und erhält die ursprünglichen Plätze", async () => {
+    setup().changeSeats(4);
+    setup().assign(0, "a");
+    setup().assign(1, "b");
+    setup().assign(2, "c");
+    setup().setFullGuests(["a"], true);
+    await setup().capture();
+    expect(setup().regions).toEqual([null, [0, 361, 641, 360], [641, 361, 640, 360]]);
+    expect(setup().active).toBe(1);
+    setup().choose(0);
+    expect(setup().active).toBe(1);
+    setup().preset(null);
+    expect(setup().active).toBe(1);
+    expect(await setup().start(async () => true)).toBe(false);
+    setup().mark([0, 0, 300, 300]);
+    expect(setup().active).toBe(2);
+    setup().mark([300, 0, 500, 300]);
+    expect(setup().regions).toEqual([null, [0, 0, 300, 300], [300, 0, 500, 300]]);
+    setup().preset("horizontal");
+    expect(setup().regions).toEqual([null, [0, 361, 1281, 180], [0, 541, 1281, 180]]);
+    expect(await setup().start(async () => true)).toBe(true);
+  });
+
+  it("verwirft zusätzliche Gastgeberbereiche und widersprüchliche Freigaben", () => {
+    const cropped = { guests: ["a"], fullGuests: [] };
+    const whole = { guests: ["a"], fullGuests: ["a"] };
+    const left: Region = [0, 0, 641, 721];
+    const right: Region = [641, 0, 640, 721];
+    expect(completeRegions(image, cropped, [left, right])).toBe(false);
+    expect(completeRegions(image, cropped, [null])).toBe(false);
+    expect(completeRegions(image, whole, [right])).toBe(false);
+    expect(completeRegions(image, whole, [null])).toBe(true);
   });
 
   it("verwirft eine alte Bestätigung nach Änderung der Freigabe und lässt das optionale Feld nach Widerruf weg", async () => {
@@ -168,8 +220,9 @@ describe("Geteiltes Spielbild", () => {
   });
 
   it("markiert freie Rechtecke, bricht unvollständige Mausgesten ab und sperrt bei Überlappung", async () => {
+    setup().changeSeats(3);
     setup().assign(0, "a");
-    setup().setHostView(false);
+    setup().assign(1, "b");
     await setup().capture();
     setup().preset(null);
     const confirm = vi.fn(async () => true);
@@ -184,7 +237,7 @@ describe("Geteiltes Spielbild", () => {
     setup().end(2, { x: 10, y: 15 });
     expect(setup().active).toBe(1);
     setup().mark([400, 10, 200, 600]);
-    expect(setup().error).toMatch(/überschneidet/);
+    expect(setup().error).toMatch(/überschneidet sich mit Platz 2/);
     expect(await setup().start(confirm)).toBe(false);
     expect(confirm).not.toHaveBeenCalled();
     setup().mark([500, 10, 200, 600]);
@@ -196,8 +249,7 @@ describe("Geteiltes Spielbild", () => {
       {
         width: image.width,
         height: image.height,
-        host_view: false,
-        guests: ["a"],
+        guests: ["a", "b"],
         regions: [
           [10, 15, 490, 585],
           [500, 10, 200, 600],
@@ -228,7 +280,7 @@ describe("Geteiltes Spielbild", () => {
     setup().assign(0, "a");
     await setup().capture();
     setup().editPixel(2, "550");
-    expect(setup().pixelDraft).toEqual(["0", "0", "550", "721"]);
+    expect(setup().pixelDraft).toEqual(["641", "0", "550", "721"]);
     const confirm = vi.fn(async () => true);
     expect(await setup().start(confirm)).toBe(false);
     expect(confirm).not.toHaveBeenCalled();

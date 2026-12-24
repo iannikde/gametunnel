@@ -214,7 +214,7 @@ export function WindowSetup() {
             label="Dein Spielfenster"
             description={
               options.minimized.includes(windowId)
-                ? "GameTunnel stellt das Fenster für die Vorschau oder den Spielstart wieder her. Mit Alt+Tab kommst du zurück."
+                ? "Öffne das minimierte Spiel selbst, bevor du die Vorschau lädst. GameTunnel wechselt keine Fenster."
                 : "Auch minimierte Spiele stehen zur Auswahl."
             }
             input={(wiring) => (
@@ -255,7 +255,7 @@ export function WindowSetup() {
             <Button disabled={busy || !windowId} onClick={begin}>
               Bild aufteilen
             </Button>
-            <p className="text-sm text-muted">2–4 Spieler mit ganzem Bild oder Ausschnitt.</p>
+            <p className="text-sm text-muted">Bis zu 3 Gäste sehen das ganze Spiel oder ihren Ausschnitt.</p>
           </div>
         </>
       )}

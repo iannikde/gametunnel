@@ -332,9 +332,11 @@ fn split_commands_reject_unselected_windows_and_overlapping_views() {
         app.err("couch_preview", json!({"windowId":"0"}))["kind"],
         "invalid"
     );
-    let peer = SecretKey::generate().public().to_string();
+    let guests: Vec<_> = (0..2)
+        .map(|_| SecretKey::generate().public().to_string())
+        .collect();
     let mut args = json!({"windowId":"77", "layout":{
-        "width": 640, "height":360, "regions":[[0,0,320,360],[319,0,320,360]],"guests":[peer], "host_view":true
+        "width": 640, "height":360, "regions":[[0,0,320,360],[319,0,320,360]],"guests":guests
     }});
     assert!(
         app.err("couch_split", args.clone())["message"]

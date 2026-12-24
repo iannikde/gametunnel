@@ -26,7 +26,6 @@ let lastSent = 0;
 let socket;
 let local = false;
 let pong = false;
-let split = false;
 let joined = false;
 let enabled = false;
 let lastFrame = 0;
@@ -50,8 +49,6 @@ function controls() {
       : joined
         ? "Du spielst links mit W und S. Haltet den Ball gemeinsam im Spiel."
         : "Links mit W und S, rechts mit ↑ und ↓. Dein Gast übernimmt nach der Einladung die rechte Seite.";
-  } else if (local && split) {
-    get("controls").textContent = "Das ist deine Vorschau. Spiele direkt im Spielfenster.";
   } else {
     get("controls").textContent =
       "Mit Gamepad kannst du beide Sticks nutzen. Lass zum Start alle Tasten und Sticks los. WASD steuert den linken Stick, Pfeile das Steuerkreuz. Enter für Start, J K U I für A B X Y.";
@@ -252,9 +249,8 @@ function connect() {
     } else {
       local = data.endsWith(":host");
       pong = data.startsWith("pong:");
-      const player = /^split:([1-4]):(?:guest|host)$/.exec(data)?.[1];
-      split = !!player;
-      document.body.classList.toggle("split", split);
+      const player = /^split:([2-4]):guest$/.exec(data)?.[1];
+      document.body.classList.toggle("split", !!player);
       get("game").textContent = player ? "Split-Screen · Spieler " + player : pong ? "Doppel-Pong" : "Gemeinsam spielen";
       document.title = get("game").textContent + " · GameTunnel";
       document.body.classList.add("live");

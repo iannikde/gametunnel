@@ -10,7 +10,7 @@ import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 
-type EditorProps = { preview: CouchPreview; names: string[]; busy: boolean };
+type EditorProps = { preview: CouchPreview; names: (string | null)[]; busy: boolean };
 
 export function SplitEditor({ preview, names, busy }: EditorProps) {
   const regions = useSplitStore((s) => s.regions);
@@ -29,7 +29,7 @@ export function SplitEditor({ preview, names, busy }: EditorProps) {
         <Button className="flex-1 px-2" disabled={busy} onClick={() => preset("horizontal")}>
           Horizontal
         </Button>
-        {names.length > 2 && (
+        {names.length > 1 && (
           <Button className="flex-1 px-2" disabled={busy} onClick={() => preset("grid")}>
             Raster
           </Button>
@@ -39,31 +39,37 @@ export function SplitEditor({ preview, names, busy }: EditorProps) {
         </Button>
       </div>
       <Preview preview={preview} names={names} busy={busy} />
-      <div className="flex gap-1">
-        {names.map((name, i) => (
-          <Button
-            key={i}
-            className="min-w-0 flex-1 px-1"
-            size="icon"
-            disabled={busy}
-            variant={active === i ? "action" : "secondary"}
-            aria-label={`Platz ${i + 1} · ${name}${regions[i] ? "" : ", noch nicht markiert"}`}
-            aria-pressed={i === active}
-            onClick={() => choose(i)}
-          >
-            <span className="truncate">
-              {i + 1} · {name}
-            </span>
-          </Button>
-        ))}
-      </div>
+      <fieldset className="min-w-0">
+        <legend className="sr-only">Ausschnitt für einen Gast wählen</legend>
+        <div className="flex gap-1">
+          {names.map(
+            (name, i) =>
+              name !== null && (
+                <Button
+                  key={i}
+                  className="min-w-0 flex-1 px-1"
+                  size="icon"
+                  disabled={busy}
+                  variant={active === i ? "action" : "secondary"}
+                  aria-label={`Platz ${i + 2} · ${name}${regions[i] ? "" : ", noch nicht markiert"}`}
+                  aria-pressed={i === active}
+                  onClick={() => choose(i)}
+                >
+                  <span className="truncate">
+                    {i + 2} · {name}
+                  </span>
+                </Button>
+              ),
+          )}
+        </div>
+      </fieldset>
       <p role="status" className={cx("text-sm", error ? "text-danger" : "text-muted")}>
         {error ??
           (pending
             ? "Übernimm deine Pixelwerte, bevor du fortfährst."
             : current
-              ? `Prüfe die Aufteilung oder zeichne Platz ${active + 1} neu. Mit dem Radierer löschst du alle Bereiche.`
-              : `Markiere Platz ${active + 1}. Ziehe dafür einen Rahmen im Bild.`)}
+              ? `Prüfe den Ausschnitt für Platz ${active + 2} oder ziehe einen neuen Rahmen. Dein Spielbild bleibt unverändert.`
+              : `Markiere Platz ${active + 2}. Ziehe dafür einen Rahmen im Bild.`)}
         {current && !error && (
           <span className="sr-only">
             {" "}
@@ -117,7 +123,7 @@ function Preview({ preview, names, busy }: EditorProps) {
       type="button"
       className="relative block max-w-full shrink-0 cursor-crosshair touch-none self-center overflow-hidden rounded-sm select-none"
       disabled={busy}
-      aria-label={`Standbild. Platz ${active + 1} · ${names[active]}. Mit Pfeiltasten verschieben oder mit Umschalt und Pfeiltasten vergrößern oder verkleinern.`}
+      aria-label={`Standbild. Platz ${active + 2} · ${names[active]}. Mit Pfeiltasten verschieben oder mit Umschalt und Pfeiltasten vergrößern oder verkleinern.`}
       onKeyDown={onKey}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0 || drag) return;
@@ -169,7 +175,7 @@ function Preview({ preview, names, busy }: EditorProps) {
                     : "bg-success text-success-foreground",
               )}
             >
-              {i + 1}
+              {i + 2}
             </span>
           </span>
         );

@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Beim Couch-Koop bleibt dein Spielfenster unverändert. GameTunnel legt keine vergrößerte Ansicht mehr darüber und holt minimierte Fenster nicht selbst in den Vordergrund. In der Vorschau markierst du nur die Ausschnitte deiner Gäste.
+
 ## 0.3.1-experimental.3 – Vorabversion
 
 Für alle neuen Funktionen aktualisiert beide PCs. Die stabile Version bleibt 0.3.0.

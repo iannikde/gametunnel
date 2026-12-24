@@ -9,17 +9,14 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     mpsc,
 };
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::{thread, time::Duration};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
     Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     UI::WindowsAndMessaging::{
         EnumWindows, GW_OWNER, GWL_EXSTYLE, GetDesktopWindow, GetForegroundWindow, GetShellWindow,
         GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_TOOLWINDOW,
+        IsWindowVisible, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -44,13 +41,6 @@ impl WindowState {
             (true, false) => Self::Visible,
         }
     }
-}
-
-fn our_window(hwnd: HWND) -> bool {
-    let mut pid = 0;
-    // SAFETY: Reine Abfrage. Bei ungültigem Fenster bleibt die PID null.
-    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-    pid == std::process::id()
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -134,29 +124,6 @@ impl GameWindow {
         Ok(self.state()? == WindowState::Visible)
     }
 
-    /// Nur bei expliziter Vorschau oder beim Start einmalig wiederherstellen.
-    /// Wer in der Zwischenzeit zu einem anderen Programm wechselt, behält den Fokus.
-    fn restore(&self) -> Result<Option<HWND>> {
-        // SAFETY: Ein Vergleichswert, kein Zugriff auf den fremden Prozess.
-        let previous = unsafe { GetForegroundWindow() };
-        if !our_window(previous) || self.state()? != WindowState::Minimized {
-            return Ok(None);
-        }
-        let message = "Das Spiel bleibt minimiert. Wechsle mit Alt+Tab ins Spiel oder wähle den randlosen Fenstermodus.";
-        // SAFETY: Nur an das soeben erneut identifizierte Spielfenster. Der
-        // asynchrone Aufruf wartet nicht auf die Nachrichtenschleife des Spiels.
-        ensure!(
-            unsafe { ShowWindowAsync(self.hwnd(), SW_RESTORE) } != 0,
-            message
-        );
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !self.visible_selection()? {
-            ensure!(Instant::now() < deadline, message);
-            thread::sleep(Duration::from_millis(40));
-        }
-        Ok(Some(previous))
-    }
-
     pub(crate) fn foreground(&self) -> Result<bool> {
         // SAFETY: Vergleicht nur die Kennung des aktuellen Vordergrundfensters.
         Ok(self.visible_selection()? && unsafe { GetForegroundWindow() } == self.hwnd())
@@ -216,9 +183,9 @@ fn selected(id: u64, consume: bool) -> Result<GameWindow> {
     Ok(selected)
 }
 
-/// Nur für den lokalen Anzeigecode. Die Kennung darf nie an Gäste gelangen.
-pub fn selected_handle(id: u64) -> Result<usize> {
-    Ok(selected(id, false)?.handle)
+/// Prüft die Auswahl, ohne das Fenster zu aktivieren oder die Kennung weiterzugeben.
+pub fn validate_window(id: u64) -> Result<()> {
+    selected(id, false).map(|_| ())
 }
 
 /// Ein einzelnes Bild an den Host, ohne Controller oder Spielstart. Die
@@ -229,21 +196,13 @@ pub fn preview_window(id: u64) -> Result<(Vec<u8>, u32, u32)> {
         "Bitte GameTunnel ohne Administratorrechte starten."
     );
     let game = selected(id, false)?;
-    thread::spawn(move || {
-        let previous = game.restore()?;
-        let result = capture::preview(&game);
-        if let Some(window) = previous
-            && our_window(window)
-            && game.foreground().unwrap_or(false)
-        {
-            // SAFETY: Nur zur eigenen App zurückkehren, wenn die einmalige
-            // Wiederherstellung das Spiel tatsächlich in den Vordergrund brachte.
-            unsafe { SetForegroundWindow(window) };
-        }
-        result
-    })
-    .join()
-    .map_err(|_| anyhow::anyhow!("Die Vorschau ist abgebrochen."))?
+    ensure!(
+        game.visible_selection()?,
+        "Das Spiel ist minimiert. Öffne es im Fenstermodus und starte die Vorschau erneut."
+    );
+    thread::spawn(move || capture::preview(&game))
+        .join()
+        .map_err(|_| anyhow::anyhow!("Die Vorschau ist abgebrochen."))?
 }
 
 /// Ausgabe nach der lokalen Bestätigung. Nur aktive Plätze benötigen ein Bild.
@@ -264,29 +223,21 @@ pub fn run_window(
     output: StreamOutput,
     status: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<()> {
-    play(id, None, move |_| input(), output, status, None)
+    play(id, None, move |_| input(), output, status)
 }
 
-/// Die Regionen beziehen sich auf das Originalfenster in Pixeln. Platz 0
-/// bleibt lokal, nur Plätze ab 1 erhalten ein eigenes komprimiertes Bild.
+/// Die Ausschnitte in Originalpixeln gehören ausschließlich den Gästen.
+/// Der erste Eintrag gehört zum Gast mit Platznummer 1 im Protokoll.
 pub fn run_split(
     id: u64,
     size: (u32, u32),
-    regions: Vec<[u16; 4]>,
+    regions: Vec<Option<[u16; 4]>>,
     input: impl Fn(usize) -> Option<GamepadInput> + Send + Sync + 'static,
     output: StreamOutput,
     status: impl Fn(String) + Send + Sync + 'static,
-    host: Option<impl Fn(&[u8]) -> bool + Send + Sync + 'static>,
 ) -> Result<()> {
-    let split = Split::new(size, regions)?;
-    play(
-        id,
-        Some(split),
-        input,
-        output,
-        status,
-        host.as_ref().map(|view| view as &capture::HostView),
-    )
+    let split = Split::new(size, regions, &output.full_window)?;
+    play(id, Some(split), input, output, status)
 }
 
 fn play(
@@ -295,7 +246,6 @@ fn play(
     input: impl Fn(usize) -> Option<GamepadInput>,
     mut output: StreamOutput,
     status: impl Fn(String) + Send,
-    host: Option<&capture::HostView>,
 ) -> Result<()> {
     ensure!(
         !platform::elevated(),
@@ -349,7 +299,6 @@ fn play(
         return Ok(());
     }
     status("Controller bereit. Wechsle mit Alt+Tab ins Spiel.".into());
-    game.restore()?;
     let requested = output.sound.is_some();
     let audio = output
         .sound
@@ -367,9 +316,8 @@ fn play(
     let gate = capture::CaptureGate::default();
     thread::scope(|scope| {
         let (stop, stopped) = mpsc::channel();
-        let video = scope.spawn(|| {
-            capture::stream(&game, stopped, &gate, &output, status, split.as_ref(), host)
-        });
+        let video =
+            scope.spawn(|| capture::stream(&game, stopped, &gate, &output, status, split.as_ref()));
         'playing: while !video.is_finished() {
             let focused = game.foreground()?;
             if !focused {
