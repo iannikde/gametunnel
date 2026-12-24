@@ -3,7 +3,10 @@ import type { FormEvent } from "react";
 
 import type { FriendView, HostStatus } from "../requests/host";
 import { useConfirm } from "../store/confirm-store";
-import { canInvite, couchGuests, useHostStore } from "../store/host-store";
+import { canInvite, canTestCouch, couchGuests, useHostStore } from "../store/host-store";
+import { useHttpsStore } from "../store/https-store";
+import { useSelfInviteStore } from "../store/self-invite-store";
+import { SELF_NAME } from "../store/split-layout";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
@@ -11,7 +14,7 @@ import { Input } from "../ui/input";
 import { Item, ItemGroup } from "../ui/item";
 import { Dialog, DialogActions } from "../ui/motion/dialog";
 import { Notice } from "../ui/notice";
-import { OpenError, PlayButton } from "./browser-play";
+import { OpenError, PlayButton, usePlayGame } from "./browser-play";
 import { displayName } from "./format";
 
 type WebGame = HostStatus["web_games"][number];
@@ -134,32 +137,54 @@ export function WebGameRow({ game }: { game: WebGame }) {
 /** Die Runde steht fest. Erst die Wahl einer Person sendet die Einladung. */
 export function CouchInvites({ game }: { game: WebGame }) {
   const status = useHostStore((s) => s.status);
-  const open = useHostStore((s) => typeof s.dialog === "object" && s.dialog?.inviteTo === game.id);
+  const dialog = useHostStore((s) => s.dialog);
+  const open = typeof dialog === "object" && dialog?.inviteTo === game.id;
   const show = useHostStore((s) => s.openCouchInvite);
   const close = useHostStore((s) => s.closeDialog);
   const busy = useHostStore((s) => s.busy);
   const error = useHostStore((s) => s.formError);
   const invite = useHostStore((s) => s.inviteWeb);
   const sent = useHostStore((s) => s.sentInvitation);
+  const selfId = useSelfInviteStore((s) => s.id);
+  const opening = useHttpsStore((s) => s.busy);
+  const confirm = useConfirm();
+  const play = usePlayGame();
   if (!status || !game.couch) return null;
+  const self = selfId && canTestCouch(game, selfId) ? { friendId: selfId, gameId: game.id } : null;
   const split = game.couch === "split";
   const friends = couchGuests(status, game);
   const sentHere = sent?.gameId === game.id;
+
+  async function inviteSelf() {
+    if (!self) return;
+    const opened = await play(self, () =>
+      confirm({
+        title: "Testeinladung annehmen?",
+        description:
+          "Dein Stream läuft über ein Relay zurück in deinen Browser." +
+          (game.couch === "pong" ? "" : " Stell Browser und Spiel nebeneinander und wechsle ins Spiel."),
+        confirmLabel: "Annehmen",
+      }),
+    );
+    if (opened) close(dialog);
+  }
 
   return (
     <Dialog
       open={open}
       onOpenChange={(value) => (value ? show(game.id) : close())}
       trigger={
-        <Button className="ml-auto" disabled={busy || !status.enabled} aria-live="polite">
+        <Button className="ml-auto" disabled={busy || (!status.enabled && !self)} aria-live="polite">
           <Icon icon={sentHere ? Check : Send} size={16} /> {sentHere ? "Gesendet" : "Einladen"}
         </Button>
       }
       title="Wen möchtest du einladen?"
       description={
-        split
-          ? "Lade jeden Gast einzeln auf seinen reservierten Platz ein."
-          : "Wähle einen Freund für diese Runde. Lade nur jemanden ein, dem du vertraust."
+        self && !friends.length
+          ? "Teste die Gastansicht auf diesem PC."
+          : split
+            ? "Lade jeden Gast einzeln auf seinen reservierten Platz ein."
+            : "Wähle einen Freund für diese Runde. Lade nur jemanden ein, dem du vertraust."
       }
     >
       {error && (
@@ -167,17 +192,29 @@ export function CouchInvites({ game }: { game: WebGame }) {
           {error}
         </Notice>
       )}
-      {friends.length ? (
-        <ItemGroup label="Verfügbare Freunde">
+      {self && <OpenError target={self} />}
+      {friends.length || self ? (
+        <ItemGroup label="Verfügbare Gäste">
+          {self && (
+            <Item
+              title={SELF_NAME}
+              description={split ? seatLabel(game, self.friendId) : "Auf diesem PC"}
+              trailing={
+                <Button disabled={busy || opening} aria-label="Mich selbst einladen" onClick={() => void inviteSelf()}>
+                  <Icon icon={Send} size={16} /> {opening ? "Verbinde …" : "Einladen"}
+                </Button>
+              }
+            />
+          )}
           {friends.map((friend) => {
-            const name = displayName(friend, status.friends);
+            const name = displayName(friend, [...status.friends, { id: status.host_id, name: SELF_NAME }]);
             return (
               <Item
                 key={friend.id}
                 title={name}
                 description={split ? seatLabel(game, friend.id) : "online"}
                 trailing={
-                  <Button disabled={busy} aria-label={`${name} einladen`} onClick={() => void invite(game.id, friend.id)}>
+                  <Button disabled={busy || opening} aria-label={`${name} einladen`} onClick={() => void invite(game.id, friend.id)}>
                     <Icon icon={Send} size={16} /> Einladen
                   </Button>
                 }

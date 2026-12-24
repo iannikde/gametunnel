@@ -100,8 +100,10 @@ export function usePlayGame() {
   const play = useHttpsStore((s) => s.play);
   const confirm = useConfirm();
   const setTab = useAppStore((s) => s.setTab);
-  return async (target: WebTarget) => {
-    if ((await play(target, (action) => confirm(CONFIRM[action]))) && "inviteId" in target) setTab("join");
+  return async (target: WebTarget, acceptSelf?: () => Promise<boolean>) => {
+    const opened = await play(target, (action) => confirm(CONFIRM[action]), acceptSelf);
+    if (opened && "inviteId" in target) setTab("join");
+    return opened;
   };
 }
 

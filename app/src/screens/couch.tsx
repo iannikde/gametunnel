@@ -8,6 +8,7 @@ import { useCouchStore } from "../store/couch-store";
 import { useHostStore } from "../store/host-store";
 import { useHttpsStore } from "../store/https-store";
 import { usePongStore } from "../store/pong-store";
+import { useSelfInviteStore } from "../store/self-invite-store";
 import { eligibleGuest } from "../store/split-layout";
 import { useSplitStore } from "../store/split-store";
 import { Button } from "../ui/button";
@@ -34,6 +35,7 @@ export function CouchIntro() {
   const checking = useHttpsStore((s) => s.busy);
   const refresh = useHttpsStore((s) => s.refresh);
   const prepare = useHostStore((s) => s.prepareCouch);
+  const test = useSelfInviteStore((s) => s.enabled);
   const ready = useHostStore((s) => !!s.status?.enabled && s.status.friends.some(eligibleGuest));
   const play = usePlayGame();
 
@@ -90,16 +92,18 @@ export function CouchIntro() {
       )}
       {https !== "unsupported" && (
         <p className="text-sm text-muted">
-          {ready
-            ? "Nach dem Start lädst du deine Gäste direkt beim Spiel ein."
-            : "Für getrennte Ausschnitte zuerst Hosten starten und Freunde per Link verbinden."}
+          {test
+            ? "Zum Testen wähle nach dem Start beim Spiel „Einladen“ und dann „Ich (Relay-Test)“."
+            : ready
+              ? "Nach dem Start lädst du deine Gäste direkt beim Spiel ein."
+              : "Für getrennte Ausschnitte zuerst Hosten starten und Freunde per Link verbinden."}
         </p>
       )}
       <DialogActions>
         <Button disabled={busy} onClick={() => change("pick")}>
           Zurück
         </Button>
-        {!ready && https !== "unsupported" && (
+        {!ready && !test && https !== "unsupported" && (
           <Button disabled={busy} onClick={prepare}>
             Freunde verbinden
           </Button>

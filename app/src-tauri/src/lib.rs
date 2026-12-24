@@ -122,6 +122,8 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         web::web_detect,
         couch::pong::pong_enabled,
         couch::pong::set_pong_enabled,
+        couch::pong::self_invite_id,
+        couch::pong::set_self_invite_enabled,
         couch::couch_options,
         couch::couch_driver,
         couch::driver::couch_install_driver,
@@ -139,6 +141,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         web::web_https_remove,
         web::web_open,
         web::web_open_local,
+        web::web_open_self,
     ]
 }
 

@@ -7,6 +7,7 @@ import { setTargetIp } from "../requests/host";
 import { useDisplayStore } from "./display-store";
 import { useFriendStore } from "./friend-store";
 import { usePongStore } from "./pong-store";
+import { useSelfInviteStore } from "./self-invite-store";
 import { useUpdateStore } from "./update-store";
 
 export type Tab = "host" | "join";
@@ -81,6 +82,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (info.start_error) return false;
       void useDisplayStore.getState().load();
       void usePongStore.getState().load();
+      void useSelfInviteStore.getState().load();
       useUpdateStore.subscribe(showPendingInvite);
       await onInvite(() => void receiveInvite());
       await receiveInvite();

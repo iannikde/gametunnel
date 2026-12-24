@@ -364,6 +364,34 @@ fn peer_versions_are_hidden_by_default_and_saved_per_profile() {
 }
 
 #[test]
+fn self_invitation_is_opt_in_and_independent_of_pong() {
+    let app = TestApp::start();
+    assert_eq!(app.ok("self_invite_id", json!({})), Value::Null);
+    std::fs::create_dir_all(&app.dir).unwrap();
+    std::fs::write(app.dir.join("couch.toml"), "pong = true\n").unwrap();
+    assert_eq!(app.ok("self_invite_id", json!({})), Value::Null);
+    let enable = json!({"enabled":true});
+    let guest = app.ok("set_self_invite_enabled", enable.clone());
+    assert!(guest.as_str().unwrap().parse::<iroh::EndpointId>().is_ok());
+    assert_ne!(guest, app.ok("app_info", json!({}))["id"]);
+    assert_eq!(app.ok("pong_enabled", json!({})), true);
+    app.ok("set_pong_enabled", json!({"enabled":false}));
+    assert_eq!(app.ok("self_invite_id", json!({})), guest);
+    assert_eq!(
+        app.ok("set_self_invite_enabled", json!({"enabled":false})),
+        Value::Null
+    );
+    assert_eq!(app.ok("self_invite_id", json!({})), Value::Null);
+    let err = app.err(
+        "web_open_self",
+        json!({"gameId":"invalid","friendId":guest}),
+    );
+    assert_eq!(err["kind"], "invalid");
+    assert_eq!(app.ok("set_self_invite_enabled", enable), guest);
+    assert_eq!(app.ok("pong_enabled", json!({})), false);
+}
+
+#[test]
 fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     let app = TestApp::start();
     let start = json!({"windowId":null});

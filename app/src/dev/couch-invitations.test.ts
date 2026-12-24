@@ -19,6 +19,8 @@ it("öffnet beim Hosten nur Browser-Spiele und Pong lokal und lässt minimierte 
   const pong = host.web_games.find((game) => game.couch === "pong")!;
   expect(pong.fps).toBe("60");
   await expect(invoke("web_open_local", { gameId: pong.id })).resolves.toBeNull();
+  const friendId = await invoke("set_self_invite_enabled", { enabled: true });
+  await expect(invoke("web_open_self", { gameId: pong.id, friendId })).resolves.toBeNull();
 });
 
 it("fordert nach dem Beenden für die nächste Runde eine neue Einladung und Annahme", async () => {

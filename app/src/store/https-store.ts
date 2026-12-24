@@ -2,22 +2,27 @@
 import { create } from "zustand";
 
 import { httpsStatus, installHttps, openLocalWebGame, openWebGame, removeHttps, type HttpsStatus } from "../requests/web";
+import { openSelfGame } from "../requests/self-invite";
 import { activeGame, useFriendStore, type Invitation } from "./friend-store";
-import { useHostStore } from "./host-store";
+import { canTestCouch, useHostStore } from "./host-store";
+import { useSelfInviteStore } from "./self-invite-store";
 
 export type HttpsAction = "install" | "renew" | "remove";
 type Consent = (action: HttpsAction) => Promise<boolean>;
-export type WebTarget = Invitation | { gameId: string };
+export type WebTarget = Invitation | { gameId: string; friendId?: string };
 
 function isAvailable(target: WebTarget) {
-  if ("gameId" in target)
-    return useHostStore.getState().status?.web_games.some((game) => game.id === target.gameId && (!game.couch || game.couch === "pong"));
-  return !!activeGame(useFriendStore.getState().status, target);
+  if ("inviteId" in target) return !!activeGame(useFriendStore.getState().status, target);
+  const game = useHostStore.getState().status?.web_games.find((item) => item.id === target.gameId);
+  if (!game) return false;
+  if (!("friendId" in target)) return !game.couch || game.couch === "pong";
+  const { id, busy } = useSelfInviteStore.getState();
+  return !busy && target.friendId === id && canTestCouch(game, id);
 }
 
 export function sameTarget(a: WebTarget | null, b: WebTarget) {
   if (!a) return false;
-  if ("gameId" in b) return "gameId" in a && a.gameId === b.gameId;
+  if ("gameId" in b) return "gameId" in a && a.gameId === b.gameId && a.friendId === b.friendId;
   return "inviteId" in a && a.hostId === b.hostId && a.inviteId === b.inviteId;
 }
 
@@ -29,7 +34,7 @@ interface HttpsState {
   opening: WebTarget | null;
   refresh: () => Promise<boolean>;
   configure: (action: HttpsAction, confirm: Consent) => Promise<boolean>;
-  play: (target: WebTarget, confirmInstall: Consent) => Promise<boolean>;
+  play: (target: WebTarget, confirmInstall: Consent, acceptSelf?: () => Promise<boolean>) => Promise<boolean>;
   dismissError: () => void;
 }
 
@@ -72,14 +77,19 @@ export const useHttpsStore = create<HttpsState>()((set, get) => {
     dismissError: () => set({ error: null, failed: null }),
     refresh: () => run(check),
     configure: (action, confirm) => run(() => configure(action, confirm)),
-    play: (target, confirmInstall) =>
+    play: (target, confirmInstall, acceptSelf) =>
       run(async () => {
+        if ("friendId" in target && (!isAvailable(target) || !(await acceptSelf?.()))) return false;
         if (!isAvailable(target) || !(await check()) || !isAvailable(target)) return false;
         const { status } = get();
         if (status === "unsupported" || !status) return false;
         if (status !== "ready" && !(await configure(status === "renew" ? "renew" : "install", confirmInstall, target))) return false;
         if (!isAvailable(target)) return false;
-        const [, error] = await ("gameId" in target ? openLocalWebGame(target.gameId) : openWebGame(target.hostId, target.inviteId));
+        const [, error] = await ("inviteId" in target
+          ? openWebGame(target.hostId, target.inviteId)
+          : target.friendId
+            ? openSelfGame(target.gameId, target.friendId)
+            : openLocalWebGame(target.gameId));
         if (error) {
           set({ error: error.message });
           return false;

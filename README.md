@@ -122,6 +122,15 @@ Unter **Max. Bildrate** wählst du für die ganze Runde 15, 30 oder 60 FPS. Stan
 
 Vor dem Start und später unter **Meine Spiele → Auflösung** stehen 1080p (Full HD), 720p, 540p, 360p und **Automatisch** zur Wahl. Beim Umschalten bleiben Spieler und Einladungen erhalten. Die Auswahl gilt für das ganze Fenster. Bei 1920 × 1080 Pixeln und der Voreinstellung 1080p bleibt eine linke Hälfte also 960 × 1080 Pixel groß, eine obere Hälfte 1920 × 540. Kleinere Quellen werden nicht hochgerechnet. Stockt der Stream, probiere **Automatisch**. Dann passt sich die Auflösung für jeden Gast einzeln an.
 
+### Gastansicht auf einem PC testen
+
+1. Schalte in den Einstellungen unter **Pong** den Schalter **Mich selbst einladen** ein. Er ist standardmäßig aus. Für den Test allein brauchst du weder ein Host-Passwort noch einen zweiten PC.
+2. Starte eine Couch-Koop-Runde. Bei **Bild aufteilen** weist du **Ich (Relay-Test)** einen Gastplatz zu. Für einen Test ohne Treiber kannst du zusätzlich **Pong** einschalten und den ersten Spieltab geöffnet lassen.
+3. Wähle unter **Meine Spiele → Einladen** den Eintrag **Ich (Relay-Test)** und bestätige mit **Annehmen**. Richte auf Nachfrage lokales HTTPS ein.
+4. Bei einem Spielfenster stellst du den Browser daneben oder auf einen zweiten Monitor und wechselst selbst ins Spiel. Solange das Spiel im Hintergrund ist, pausiert die Aufnahme. Im Testbrowser siehst du die gezeichneten Bilder pro Sekunde und den Datenverbrauch der JPEG-Bilder in Mbit/s.
+
+Der Stream läuft tatsächlich über das aktive Relay und benötigt sowohl Upload als auch Download. Er bildet die Verbindung zu einem entfernten Freund nur näherungsweise ab. Das Relay muss die beiden temporären Test-IDs zulassen. Ohne erreichbares Relay startet der Test nicht. Schalte **Mich selbst einladen** wieder aus, um den Test zu trennen, oder beende die Runde.
+
 ### Split-Screen mit persönlichen Einladungen
 
 1. Stelle im Spiel eine feste Aufteilung ein. Starte das Hosten und lass deine Freunde in GameTunnel beitreten. Wähle das Spielfenster und dann **Bild aufteilen**.

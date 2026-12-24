@@ -113,6 +113,28 @@ pub async fn web_open<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn web_open_self<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    game_id: String,
+    friend_id: String,
+) -> CmdResult<()> {
+    let guest = endpoint_id(&friend_id)?;
+    let access = state
+        .tunnel()?
+        .host
+        .open_self_test(&guest, &game_id)
+        .await?;
+    open(
+        app,
+        &state,
+        (guest, game_id),
+        BrowserAccess::Invited(access),
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn web_open_local<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
@@ -138,19 +160,26 @@ async fn open<R: Runtime>(
     let mut sessions = state.browsers.lock().await;
     sessions.retain(|_, session| session.url().is_some());
     let identity = identity(state, web_identity::load).await?;
-    let session = match sessions.entry(key) {
-        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+    let (session, created) = match sessions.entry(key.clone()) {
+        std::collections::hash_map::Entry::Occupied(entry) => (entry.into_mut(), false),
         std::collections::hash_map::Entry::Vacant(entry) => {
             let session = BrowserSession::start(access, &identity.suffix, identity.tls)
                 .await
                 .map_err(|_| CommandError::failed("Lokales HTTPS konnte nicht starten"))?;
-            entry.insert(session)
+            (entry.insert(session), true)
         }
     };
     let url = session.url().ok_or(WebError::Expired)?;
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|_| CommandError::failed("Der Standardbrowser konnte nicht geöffnet werden"))
+    if app.opener().open_url(url, None::<&str>).is_err() {
+        // Einen fehlgeschlagenen Testaufbau freigeben, offene Tabs beibehalten.
+        if created {
+            sessions.remove(&key);
+        }
+        return Err(CommandError::failed(
+            "Der Standardbrowser konnte nicht geöffnet werden",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Default)]

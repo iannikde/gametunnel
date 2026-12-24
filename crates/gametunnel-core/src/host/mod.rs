@@ -2,6 +2,7 @@
 //! Server-Liste und leitet freigegebene Ports weiter.
 
 pub mod limiter;
+mod relay_test;
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -139,6 +140,7 @@ struct Access {
     config: HostConfig,
     allowlist: Allowlist,
     sessions: HashMap<EndpointId, Session>,
+    self_invite: relay_test::SelfInvite,
     web_games: Vec<HostedGame>,
     target: Option<IpAddr>,
     revision: u64,
@@ -168,6 +170,23 @@ impl Access {
         for session in self.sessions.values() {
             session.replace_grant(id, None);
         }
+    }
+
+    fn check_guest(&self, game: &HostedGame, guest: &EndpointId) -> Result<(), WebError> {
+        if matches!(game.info.couch, Some(CouchMode::Window | CouchMode::Pong))
+            && (self.self_invite.blocks(guest)
+                || self.sessions.iter().any(|(id, other)| {
+                    id != guest
+                        && other
+                            .grants
+                            .borrow()
+                            .iter()
+                            .any(|g| g.game_id == game.info.id && !g.cancel.is_cancelled())
+                }))
+        {
+            return Err(WebError::GuestBusy);
+        }
+        Ok(())
     }
 
     fn check_login(&self, login: &Login, id: &EndpointId) -> Result<IpAddr, DenyReason> {
@@ -287,6 +306,7 @@ impl HostService {
                 config,
                 allowlist,
                 sessions: HashMap::new(),
+                self_invite: Default::default(),
                 web_games: Vec::new(),
                 revision: 0,
             }),
@@ -460,9 +480,11 @@ impl HostService {
         }
 
         // Ein Platz legt nur den Bildausschnitt fest. Zugriff auf diese Runde
-        // bekommt auch ein zugeteilter Gast erst über invite_web_game.
+        // bekommt auch ein zugeteilter Gast erst nach einer Einladung.
         for id in room.split_guests() {
-            access.web_session(id)?;
+            if !access.self_invite.matches(id) {
+                access.web_session(id)?;
+            }
         }
         let game = HostedGame::couch(room.clone())?;
         let id = game.info.id.clone();
@@ -580,18 +602,7 @@ impl HostService {
             .find(|g| g.info.id == game_id)
             .ok_or(WebError::UnknownGame)?;
         let session = access.web_session(friend_id)?;
-        if matches!(game.info.couch, Some(CouchMode::Pong | CouchMode::Window))
-            && access.sessions.iter().any(|(id, other)| {
-                id != friend_id
-                    && other
-                        .grants
-                        .borrow()
-                        .iter()
-                        .any(|g| g.game_id == game_id && !g.cancel.is_cancelled())
-            })
-        {
-            return Err(WebError::GuestBusy);
-        }
+        access.check_guest(game, friend_id)?;
         session.replace_grant(game_id, Some(game.grant(friend_id, &session.removed)?));
         Ok(())
     }
@@ -1168,6 +1179,7 @@ mod tests {
     fn final_check_requires_current_permission_and_target() {
         let id = iroh::SecretKey::generate().public();
         let mut access = Access {
+            self_invite: Default::default(),
             config: HostConfig {
                 enabled: true,
                 ..Default::default()

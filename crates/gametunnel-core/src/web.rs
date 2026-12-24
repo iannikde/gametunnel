@@ -44,6 +44,12 @@ pub enum WebError {
     Expired,
     #[error("Die Kennung konnte nicht erstellt werden")]
     Randomness,
+    #[error("Aktiviere zuerst „Mich selbst einladen“ in den Einstellungen.")]
+    SelfInviteDisabled,
+    #[error(
+        "Der Relay-Test konnte keine Verbindung aufbauen. Prüfe dein Relay und versuche es erneut."
+    )]
+    RelayUnavailable,
 }
 
 pub(crate) fn random_id() -> Result<String, WebError> {
@@ -237,9 +243,24 @@ pub struct WebAccess {
     conn: Connection,
     id: String,
     cancel: CancellationToken,
+    // Beim letzten lokalen Browserzugriff auch beide Test-Endpunkte beenden.
+    relay_test: Option<std::sync::Arc<tokio_util::sync::DropGuard>>,
 }
 
 impl WebAccess {
+    pub(crate) fn relay_test(conn: Connection, grant: &WebGrant) -> Self {
+        Self {
+            conn,
+            id: grant.invite.id.clone(),
+            cancel: grant.cancel.clone(),
+            relay_test: Some(std::sync::Arc::new(grant.cancel.clone().drop_guard())),
+        }
+    }
+
+    pub(crate) fn is_relay_test(&self) -> bool {
+        self.relay_test.is_some()
+    }
+
     pub(crate) fn find(access: &[Self], id: &str) -> Option<Self> {
         access
             .iter()
@@ -267,6 +288,7 @@ impl WebAccess {
                     conn: conn.clone(),
                     id: invite.id.clone(),
                     cancel: session.child_token(),
+                    relay_test: None,
                 });
             }
         }

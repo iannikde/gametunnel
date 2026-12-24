@@ -3,9 +3,9 @@ import { create } from "zustand";
 import { couchPreview, type CouchPreview, type SplitLayout } from "../requests/couch";
 import { useCouchStore } from "./couch-store";
 import { useHostStore } from "./host-store";
+import { useSelfInviteStore } from "./self-invite-store";
 import {
   completeRegions,
-  eligibleGuest,
   needsRegion,
   presetRegions,
   rectangle,
@@ -65,6 +65,10 @@ function isSelected(selection: Selection) {
   return dialog === "add-server" && addStep === "window" && current?.windowId === selection.windowId && current.title === selection.title;
 }
 
+function guestsReady(guests: string[]) {
+  return splitGuestsReady(useHostStore.getState().status, guests, useSelfInviteStore.getState().id);
+}
+
 export const useSplitStore = create<SplitState>()((set, get) => {
   function assignGuests(guests: string[]) {
     // Beim Wechsel oder Entfernen eines Gasts erlischt dessen Freigabe.
@@ -98,22 +102,19 @@ export const useSplitStore = create<SplitState>()((set, get) => {
     assign: (seat, id) => {
       const { guests, preview, loading } = get();
       if (loading || preview || seat < 0 || seat >= guests.length) return;
-      const host = useHostStore.getState().status;
-      if (id && (guests.includes(id) || id === host?.host_id || !host?.friends.some((friend) => friend.id === id && eligibleGuest(friend))))
-        return;
+      if (id && (guests.includes(id) || !guestsReady([id]))) return;
       assignGuests(guests.map((guest, i) => (i === seat ? id : guest)));
     },
     setFullGuests: (ids, enabled) => {
       const { guests, fullGuests, loading, preview } = get();
       if (loading || preview || !ids.length || ids.some((id) => !id || !guests.includes(id))) return;
-      if (enabled && !splitGuestsReady(useHostStore.getState().status, ids)) return;
+      if (enabled && !guestsReady(ids)) return;
       set({ fullGuests: guests.filter((id) => (ids.includes(id) ? enabled : fullGuests.includes(id))) });
     },
     capture: async () => {
       const views = get();
       const { selection, loading, preview, guests } = views;
-      if (!selection || loading || preview || !isSelected(selection) || !splitGuestsReady(useHostStore.getState().status, guests))
-        return false;
+      if (!selection || loading || preview || !isSelected(selection) || !guestsReady(guests)) return false;
       set({ loading: true, error: null });
       const [image, error] = await couchPreview(selection.windowId);
       if (get().selection !== selection || !isSelected(selection)) return false;
@@ -189,7 +190,7 @@ export const useSplitStore = create<SplitState>()((set, get) => {
         !completeRegions(preview, current, regions)
       )
         return false;
-      if (!splitGuestsReady(useHostStore.getState().status, guests)) return false;
+      if (!guestsReady(guests)) return false;
       const { shareAudio, resolution, fps } = useCouchStore.getState();
       if (
         !(await confirm(selection.title, guests, fullGuests)) ||

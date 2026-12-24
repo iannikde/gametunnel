@@ -69,9 +69,12 @@ impl BrowserSession {
         let port = v4.local_addr()?.port();
         let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await.ok();
         let authority = format!("{name}:{port}");
-        let url = format!("https://{authority}/");
+        let mut url = format!("https://{authority}/");
         let (target, cancel) = match access {
             BrowserAccess::Invited(access) => {
+                if access.is_relay_test() {
+                    url.push_str("#relay-test");
+                }
                 let cancel = access.cancellation();
                 (
                     http::Target::Tunnel {

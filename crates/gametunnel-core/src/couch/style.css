@@ -52,6 +52,17 @@ strong { flex: 1; font-size: clamp(.85rem, 1.8vw, 1.2rem) }
 output { color: var(--gold); text-align: center; font-weight: 700 }
 .screen { position: relative; aspect-ratio: 16/9; background: #0a1022 }
 canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none }
+#metrics {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: #070b19db;
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 #panel {
   position: absolute; inset: 0; display: grid; align-content: center; justify-items: center;
   text-align: center; background: #080e22db; padding: 16px; font-size: clamp(1rem, 2vw, 1.3rem)

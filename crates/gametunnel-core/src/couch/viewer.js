@@ -32,6 +32,44 @@ let lastFrame = 0;
 let lastDrawn = 0;
 let sequence = 0;
 let full = false;
+const metrics = location.hash === "#relay-test" ? relayMetrics() : null;
+
+// Das Fragment schaltet nur die Anzeige ein. Die Gastrolle kommt vom Host.
+// Alle empfangenen Bilddaten zählen, bei FPS nur tatsächlich gezeichnete Bilder.
+function relayMetrics() {
+  const label = get("metrics");
+  const rate = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  let start;
+  let frames = 0;
+  let bytes = 0;
+  return {
+    received(size) {
+      if (local || document.hidden) return;
+      start ??= performance.now();
+      bytes += size;
+    },
+    drawn() {
+      if (start !== undefined) frames++;
+    },
+    update() {
+      if (start === undefined || document.hidden) return;
+      const now = performance.now();
+      const elapsed = now - start;
+      if (elapsed < 1000) return;
+      const fps = Math.round(frames * 1000 / elapsed);
+      const mbps = rate.format(bytes * 8 / (elapsed * 1000));
+      label.textContent = `Relay-Test · ${fps} FPS · ${mbps} Mbit/s`;
+      label.hidden = false;
+      start = now;
+      frames = bytes = 0;
+    },
+    reset() {
+      label.hidden = true;
+      start = undefined;
+      frames = bytes = 0;
+    },
+  };
+}
 
 function panel(message, retry = false) {
   get("panel").hidden = !message;
@@ -124,6 +162,7 @@ async function draw(client, data, number) {
         picture.height = image.height;
       }
       ctx.drawImage(image, 0, 0);
+      metrics?.drawn();
       lastDrawn = number;
       lastFrame = performance.now();
       if (!get("panel").hidden) panel("");
@@ -230,7 +269,10 @@ function connect() {
   socket = client;
   client.onmessage = ({ data }) => {
     if (socket !== client) return;
-    if (data instanceof Blob) return void draw(client, data, ++sequence);
+    if (data instanceof Blob) {
+      metrics?.received(data.size);
+      return void draw(client, data, ++sequence);
+    }
     if (data === "full") {
       full = true;
       return;
@@ -263,6 +305,7 @@ function connect() {
   };
   client.onclose = () => {
     if (client !== socket) return;
+    metrics?.reset();
     resetAudio();
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     document.body.classList.remove("live");
@@ -298,6 +341,7 @@ function suspend() {
 }
 window.addEventListener("blur", suspend);
 document.addEventListener("visibilitychange", () => {
+  metrics?.reset();
   if (document.hidden) {
     suspend();
     stopAudio();
@@ -326,6 +370,7 @@ get("shrink").onclick = () => {
 };
 document.addEventListener("fullscreenchange", () => expand.setAttribute("aria-pressed", String(!!document.fullscreenElement)));
 setInterval(() => {
+  metrics?.update();
   if (socket?.readyState === WebSocket.OPEN && lastFrame && performance.now() - lastFrame >= 1200 && get("panel").hidden) {
     suspend();
     panel(pong ? "Warte auf den Host …" : "Bild pausiert. Der Host muss ins Spiel wechseln.");

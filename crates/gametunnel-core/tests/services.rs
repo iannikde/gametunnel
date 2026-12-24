@@ -779,6 +779,11 @@ async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
     host.invite_web_game(&a, &id).unwrap();
     let invite = next_invite(&alice, "").await;
     assert_eq!(host.invite_web_game(&b, &id), Err(WebError::GuestBusy));
+    let me = host.set_self_invite_enabled(true).unwrap();
+    assert!(matches!(
+        host.open_self_test(&me, &id).await,
+        Err(WebError::GuestBusy)
+    ));
     assert!(bob.web_access(&ep.id(), &invite.id).is_err());
     let access = alice.web_access(&ep.id(), &invite.id).unwrap();
     let mut socket = open_pad(&access, "/pad", "window:guest").await;

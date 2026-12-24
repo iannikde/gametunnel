@@ -4,7 +4,8 @@ import type { HostStatus } from "../requests/host";
 import { useCouchStore } from "../store/couch-store";
 import { useConfirm } from "../store/confirm-store";
 import { useHostStore } from "../store/host-store";
-import { completeRegions, eligibleGuest, splitGuestsReady } from "../store/split-layout";
+import { useSelfInviteStore } from "../store/self-invite-store";
+import { completeRegions, guestOptions, splitGuestsReady } from "../store/split-layout";
 import { useSplitStore } from "../store/split-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
@@ -32,9 +33,10 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
   const loading = useSplitStore((s) => s.loading);
   const error = useSplitStore((s) => s.error);
   const prepare = useHostStore((s) => s.prepareCouch);
-  const friends = host.friends.filter((friend) => friend.id !== host.host_id && eligibleGuest(friend));
-  const missing = !host.enabled || friends.length < guests.length;
-  const ready = splitGuestsReady(host, guests);
+  const selfId = useSelfInviteStore((s) => s.id);
+  const friends = guestOptions(host, selfId);
+  const missing = friends.length < guests.length;
+  const ready = splitGuestsReady(host, guests, selfId);
   const allFull = guests.every((id) => fullGuests.includes(id));
   return (
     <div className="flex flex-col gap-1">
@@ -65,8 +67,7 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
             : "Starte zuerst das Hosten und verbinde deine Freunde per Link und Passwort."}
         </Notice>
       )}
-      {host.enabled &&
-        friends.length > 0 &&
+      {friends.length > 0 &&
         guests.map((guest, i) => {
           const person = friends.find((friend) => friend.id === guest);
           return (
@@ -82,12 +83,12 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
                       value={person?.id ?? ""}
                       onChange={(event) => assign(i, event.target.value)}
                     >
-                      <option value="">{guest && !person ? "Gast nicht mehr verbunden" : "Freund auswählen"}</option>
+                      <option value="">{guest && !person ? "Gast nicht mehr verbunden" : "Gast auswählen"}</option>
                       {friends
                         .filter((friend) => friend.id === guest || !guests.includes(friend.id))
                         .map((friend) => (
                           <option key={friend.id} value={friend.id}>
-                            {displayName(friend, host.friends)}
+                            {displayName(friend, friends)}
                           </option>
                         ))}
                     </select>
@@ -100,7 +101,7 @@ function ChooseGuests({ host, title }: { host: HostStatus; title: string }) {
                   <div className="flex justify-end">
                     <Switch
                       id={id}
-                      label={`Ganzes Bild für Platz ${i + 2}${person ? ` · ${displayName(person, host.friends)}` : ""}`}
+                      label={`Ganzes Bild für Platz ${i + 2}${person ? ` · ${displayName(person, friends)}` : ""}`}
                       checked={!!person && fullGuests.includes(guest)}
                       disabled={loading || !person}
                       onCheckedChange={(enabled) => setFullGuests([guest], enabled)}
@@ -150,11 +151,13 @@ function MarkAreas({ host }: { host: HostStatus }) {
   const busy = useHostStore((s) => s.busy);
   const formError = useHostStore((s) => s.formError);
   const confirm = useConfirm();
+  const selfId = useSelfInviteStore((s) => s.id);
   if (!preview) return null;
-  const ready = splitGuestsReady(host, guests);
+  const friends = guestOptions(host, selfId);
+  const ready = splitGuestsReady(host, guests, selfId);
   function guestName(id: string) {
-    const friend = host.friends.find((f) => f.id === id);
-    return friend ? displayName(friend, host.friends) : "Getrennt";
+    const friend = friends.find((f) => f.id === id);
+    return friend ? displayName(friend, friends) : "Getrennt";
   }
   const allFull = guests.every((id) => fullGuests.includes(id));
 

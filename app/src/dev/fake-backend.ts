@@ -136,6 +136,8 @@ export function fakePlatform(): Platform {
   let showPeerVersions = false;
   let relay: string | null = null;
   let pongEnabled = false;
+  const testId = crypto.randomUUID();
+  let selfId: string | null = null;
   let localHttps: HttpsStatus = "missing";
   // ?driver=missing zeigt im Browser die Einrichtung ohne einen echten Download.
   let driver = new URLSearchParams(globalThis.location?.search).get("driver") ?? "ready";
@@ -184,6 +186,11 @@ export function fakePlatform(): Platform {
     set_show_peer_versions: ({ enabled }) => {
       showPeerVersions = enabled === true;
       return null;
+    },
+    self_invite_id: () => selfId,
+    set_self_invite_enabled: ({ enabled }) => {
+      selfId = enabled === true ? testId : null;
+      return selfId;
     },
     pong_enabled: () => pongEnabled,
     set_pong_enabled: ({ enabled }) => {
@@ -260,10 +267,9 @@ export function fakePlatform(): Platform {
         ? invalid("Das Spiel ist minimiert. Öffne es im Fenstermodus und starte die Vorschau erneut.")
         : splitPreview(windowId === "4" ? 4 : 2),
     couch_split: ({ layout, resolution, fps = "30" }) => {
-      if (!host.enabled || host.web_games.some((game) => game.couch))
-        return invalid("Prüfe, ob Hosten aktiv und keine andere Runde geöffnet ist.");
+      if (host.web_games.some((game) => game.couch)) return invalid("Beende zuerst die laufende Couch-Koop-Runde.");
       const { guests, full_guests, regions, width, height } = layout as SplitLayout;
-      if (!splitGuestsReady(host, guests)) return invalid("Ein Gast ist nicht mehr erreichbar.");
+      if (!splitGuestsReady(host, guests, selfId)) return invalid("Ein Gast ist nicht mehr erreichbar.");
       if (!completeRegions({ width, height }, { guests, fullGuests: full_guests ?? [] }, regions))
         return invalid("Prüfe die Ausschnitte deiner Gäste.");
       host.web_games.push({
@@ -374,6 +380,12 @@ export function fakePlatform(): Platform {
       friend.hosts.some((h) => h.id === hostId && h.state.kind === "online" && h.web_invites.some((g) => g.id === inviteId))
         ? null
         : invalid("Die Einladung ist abgelaufen."),
+    web_open_self: ({ gameId, friendId }) => {
+      const game = host.web_games.find((item) => item.id === gameId);
+      if (!selfId || friendId !== selfId || !game?.couch || (game.couch === "split" && !game.split_guests?.includes(selfId)))
+        return invalid("Die Testeinladung ist abgelaufen.");
+      return null;
+    },
     web_open_local: ({ gameId }) => {
       const game = host.web_games.find((game) => game.id === gameId);
       if (!game) return invalid("Die Runde ist beendet.");

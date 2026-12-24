@@ -14,13 +14,22 @@ export function eligibleGuest(friend: FriendView) {
   return friend.online && friend.web_supported;
 }
 
-export function splitGuestsReady(host: HostStatus | null, guests: string[]) {
+export const SELF_NAME = "Ich (Relay-Test)";
+
+// Einzig der eigene Testgast darf auch ohne aktives Hosten einen Platz belegen.
+export function guestOptions(host: HostStatus, selfId: string | null): Pick<FriendView, "id" | "name">[] {
+  const others = host.enabled ? host.friends.filter((f) => f.id !== host.host_id && eligibleGuest(f)) : [];
+  return selfId && selfId !== host.host_id ? [{ id: selfId, name: SELF_NAME }, ...others] : others;
+}
+
+export function splitGuestsReady(host: HostStatus | null, guests: string[], selfId: string | null) {
+  if (!host) return false;
+  const options = guestOptions(host, selfId);
   return (
-    !!host?.enabled &&
     guests.length >= 1 &&
     guests.length <= 3 &&
     new Set(guests).size === guests.length &&
-    guests.every((id) => id !== host.host_id && host.friends.some((friend) => friend.id === id && eligibleGuest(friend)))
+    guests.every((id) => options.some((guest) => guest.id === id))
   );
 }
 

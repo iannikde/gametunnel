@@ -25,6 +25,7 @@ import {
 } from "../requests/host";
 import { detectWebGames, inviteToWebGame, shareWebGame, stopWebGame } from "../requests/web";
 import { usePongStore } from "./pong-store";
+import { useSelfInviteStore } from "./self-invite-store";
 import { eligibleGuest, splitGuestsReady } from "./split-layout";
 
 export type HostDialog = "password" | "add-server" | "friend" | { inviteTo: string } | null;
@@ -41,6 +42,15 @@ export function hostStep(status: HostStatus, couchLobby = false) {
 
 export function canInvite(game: HostStatus["web_games"][number], friendId: string) {
   return game.couch !== "split" || !!game.split_guests?.includes(friendId);
+}
+
+export function canTestCouch(game: HostStatus["web_games"][number], selfId: string | null) {
+  return !!game.couch && !!selfId && canInvite(game, selfId);
+}
+
+function canOpenCouchInvite(status: HostStatus, gameId: string) {
+  const game = status.web_games.find((item) => item.id === gameId);
+  return !!game?.couch && (status.enabled || canTestCouch(game, useSelfInviteStore.getState().id));
 }
 
 export function couchGuests(status: HostStatus, game: HostStatus["web_games"][number]) {
@@ -69,7 +79,7 @@ interface HostState {
   openDialog: (dialog: "password" | "add-server", step?: AddStep) => void;
   openFriend: (friendId: string) => void;
   openCouchInvite: (gameId: string) => void;
-  closeDialog: () => void;
+  closeDialog: (expected?: HostDialog) => void;
   setAddStep: (step: AddStep) => void;
   savePassword: (password: string) => Promise<boolean>;
   addServer: (server: NewServer, confirmSharing?: () => Promise<boolean>) => Promise<boolean>;
@@ -104,12 +114,7 @@ export const useHostStore = create<HostState>()((set, get) => {
   function applyStatus(status: HostStatus) {
     const { dialog, actionFriendId, closeDialog } = get();
     if (dialog === "friend" && !status.friends.some((friend) => friend.id === actionFriendId)) closeDialog();
-    if (
-      dialog &&
-      typeof dialog === "object" &&
-      (!status.enabled || !status.web_games.some((game) => game.couch && game.id === dialog.inviteTo))
-    )
-      closeDialog();
+    if (dialog && typeof dialog === "object" && !canOpenCouchInvite(status, dialog.inviteTo)) closeDialog();
     if (get().status?.target_ip === status.target_ip) {
       set({ status });
       return;
@@ -184,11 +189,12 @@ export const useHostStore = create<HostState>()((set, get) => {
 
     openCouchInvite: (gameId) => {
       const { status, busy } = get();
-      if (busy || !status?.enabled || !status.web_games.some((game) => game.couch && game.id === gameId)) return;
+      if (busy || !status || !canOpenCouchInvite(status, gameId)) return;
       set({ dialog: { inviteTo: gameId }, formError: null });
     },
 
-    closeDialog: () => {
+    closeDialog: (expected) => {
+      if (expected !== undefined && get().dialog !== expected) return;
       webDetection++;
       set({ dialog: null, formError: null, findingWeb: false });
     },
@@ -239,7 +245,13 @@ export const useHostStore = create<HostState>()((set, get) => {
 
     startSplit: async (windowId, layout, audio, resolution = "p1080", fps = "30") => {
       const { status, dialog, addStep } = get();
-      if (dialog !== "add-server" || addStep !== "window" || !status || !splitGuestsReady(status, layout.guests)) return false;
+      if (
+        dialog !== "add-server" ||
+        addStep !== "window" ||
+        !status ||
+        !splitGuestsReady(status, layout.guests, useSelfInviteStore.getState().id)
+      )
+        return false;
       if (status.web_games.some((game) => game.couch)) return false;
       return submit(() => couchSplit(windowId, layout, audio, resolution, fps));
     },

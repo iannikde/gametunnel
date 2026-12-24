@@ -5,7 +5,8 @@ import type { HostStatus, NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
 import { useConfirm } from "../store/confirm-store";
 import { useDisplayStore } from "../store/display-store";
-import { hostStep, useHostStore } from "../store/host-store";
+import { canTestCouch, hostStep, useHostStore } from "../store/host-store";
+import { useSelfInviteStore } from "../store/self-invite-store";
 import { Button } from "../ui/button";
 import { Code } from "../ui/code";
 import { GameIcon } from "../ui/game-icon";
@@ -70,6 +71,8 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
   const couchLobby = useHostStore((s) => s.couchLobby);
   const cancelLobby = useHostStore((s) => s.cancelCouchLobby);
 
+  const selfId = useSelfInviteStore((s) => s.id);
+  const test = !status.enabled && status.web_games.some((game) => canTestCouch(game, selfId));
   const step = hostStep(status, couchLobby);
   const suggestion = step === "game" && detected.length === 1 ? profiles.find((p) => p.id === detected[0]) : undefined;
   const hasWeb = status.web_games.length > 0;
@@ -81,6 +84,10 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
   const chooseGame = () => openDialog("add-server");
 
   function startHint() {
+    if (test)
+      return status.servers.length
+        ? "Beim Hosten gibst du alle Spielserver frei."
+        : "Starte das Hosten, wenn du Freunde einladen möchtest.";
     if (waiting && !status.servers.length && !hasWeb)
       return "Verbinde zuerst deine Freunde. Das Spielfenster teilst du später im Couch-Koop.";
     if (hasCouch)
@@ -160,6 +167,7 @@ function HostGuide({ status, onAdd }: { status: HostStatus; onAdd: AddServer }) 
       </div>
       {status.enabled && (step === "game" || step === "password") && <StatusText tone="success">Hosten aktiv</StatusText>}
       <p className="text-sm text-muted" role="status">
+        {test && "Zum Testen reicht „Einladen“ beim Spiel. "}
         {next.hint}
       </p>
       <Button variant="action" disabled={busy} onClick={next.run}>

@@ -7,6 +7,7 @@ import { useAppStore } from "../store/app-store";
 import { useDisplayStore } from "../store/display-store";
 import { useHostStore } from "../store/host-store";
 import { usePongStore } from "../store/pong-store";
+import { useSelfInviteStore } from "../store/self-invite-store";
 import type { PreferenceState } from "../store/preference-store";
 import { Button } from "../ui/button";
 import { Code } from "../ui/code";
@@ -91,12 +92,13 @@ export function SettingsDialog() {
         )}
         <p className="text-xs text-muted">Schließen lässt GameTunnel im Infobereich weiterlaufen. Beenden über das Symbol dort.</p>
         <PreferenceSwitch label="Pong" store={usePongStore} />
+        <PreferenceSwitch label="Mich selbst einladen" store={useSelfInviteStore} />
       </div>
     </Dialog>
   );
 }
 
-function PreferenceSwitch({ label, store }: { label: string; store: StoreApi<PreferenceState> }) {
+function PreferenceSwitch<T extends PreferenceState>({ label, store }: { label: string; store: StoreApi<T> }) {
   const id = useId();
   const enabled = useStore(store, (s) => s.enabled);
   const busy = useStore(store, (s) => s.busy);
