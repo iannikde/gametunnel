@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { couchPreview, type CouchPreview, type SplitLayout } from "../requests/couch";
 import { useCouchStore } from "./couch-store";
+import { useStreamStore } from "./stream-store";
 import { useHostStore } from "./host-store";
 import { useSelfInviteStore } from "./self-invite-store";
 import {
@@ -191,12 +192,14 @@ export const useSplitStore = create<SplitState>()((set, get) => {
       )
         return false;
       if (!guestsReady(guests)) return false;
-      const { shareAudio, resolution, fps } = useCouchStore.getState();
+      const { shareAudio } = useCouchStore.getState();
+      const stream = useStreamStore.getState();
+      const { resolution, fps } = stream.settings;
       if (
+        stream.busy ||
         !(await confirm(selection.title, guests, fullGuests)) ||
         shareAudio !== useCouchStore.getState().shareAudio ||
-        resolution !== useCouchStore.getState().resolution ||
-        fps !== useCouchStore.getState().fps ||
+        stream !== useStreamStore.getState() ||
         get() !== current ||
         !isSelected(selection)
       )

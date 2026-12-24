@@ -2,6 +2,7 @@
 //! und kann genau ein fest belegtes Gamepad bedienen. Kein lokaler Serverport.
 mod pong;
 mod sound;
+mod telemetry;
 mod viewer;
 
 use bytes::Bytes;
@@ -17,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::web::WebError;
 
 pub(crate) use sound::play_sound;
+pub(crate) use telemetry::ViewerContext;
 pub(crate) use viewer::{http_response, play};
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -59,6 +61,8 @@ impl StreamResolution {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StreamFps {
+    #[serde(rename = "auto")]
+    Auto,
     #[serde(rename = "15")]
     Fps15,
     #[default]
@@ -73,7 +77,7 @@ impl StreamFps {
         let rate = match self {
             Self::Fps15 => 15,
             Self::Fps30 => 30,
-            Self::Fps60 => 60,
+            Self::Auto | Self::Fps60 => 60,
         };
         Duration::from_secs(1) / rate
     }
@@ -187,61 +191,67 @@ impl Drop for Player<'_> {
 }
 
 #[derive(Clone)]
-pub struct Session(Arc<Inner>);
+pub struct Session(Arc<Inner>, Option<ViewerContext>);
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct Playback {
+    generation: u64,
+    paused: bool,
+}
+
+#[derive(Default)]
+struct Round {
+    stop: CancellationToken,
+    quality: watch::Sender<(StreamResolution, StreamFps)>,
+    playback: watch::Sender<Playback>,
+}
 
 struct Inner {
     mode: CouchMode,
-    stop: CancellationToken,
+    round: Arc<Round>,
     host: Seat,
     guest: Seat,
     picture: watch::Sender<Bytes>,
     sound: sound::Sound,
-    quality: AtomicU8,
-    resolution: Mutex<StreamResolution>,
-    fps: watch::Sender<StreamFps>,
+    level: AtomicU8,
+    next_frame: Mutex<Option<Instant>>,
     full_guests: Vec<EndpointId>,
     status: watch::Sender<String>,
     // Nur die Runde auf dem Host kennt die Zuordnungen. Gast-Sitzungen behalten
-    // ausschließlich ihren eigenen Platz und teilen sich das Stoppsignal.
+    // ausschließlich ihren eigenen Platz und teilen sich die Streamsteuerung.
     guests: Vec<(EndpointId, Session)>,
     index: usize,
 }
 
 impl Session {
     pub fn new(mode: CouchMode) -> Self {
-        Self::create(
-            mode,
-            CancellationToken::new(),
-            0,
-            Vec::new(),
-            Vec::new(),
-            watch::channel(StreamFps::default()).0,
-        )
+        Self::create(mode, Arc::default(), 0, Vec::new(), Vec::new())
     }
 
     fn create(
         mode: CouchMode,
-        stop: CancellationToken,
+        round: Arc<Round>,
         index: usize,
         guests: Vec<(EndpointId, Self)>,
         full_guests: Vec<EndpointId>,
-        fps: watch::Sender<StreamFps>,
     ) -> Self {
-        Self(Arc::new(Inner {
-            mode,
-            stop,
-            guests,
-            index,
-            host: Seat::new(),
-            guest: Seat::new(),
-            picture: watch::channel(Bytes::new()).0,
-            sound: sound::Sound::default(),
-            quality: AtomicU8::new(2),
-            resolution: Mutex::default(),
-            fps,
-            full_guests,
-            status: watch::channel("Warte auf das Spiel …".into()).0,
-        }))
+        Self(
+            Arc::new(Inner {
+                mode,
+                round,
+                guests,
+                index,
+                host: Seat::new(),
+                guest: Seat::new(),
+                picture: watch::channel(Bytes::new()).0,
+                sound: sound::Sound::default(),
+                level: AtomicU8::new(2),
+                next_frame: Mutex::default(),
+                full_guests,
+                status: watch::channel("Warte auf das Spiel …".into()).0,
+            }),
+            None,
+        )
     }
 
     /// Die Reihenfolge legt für die ganze Runde fest, welcher Gast welchen
@@ -268,9 +278,8 @@ impl Session {
         {
             return Err(WebError::InvalidSeats);
         }
-        let stop = CancellationToken::new();
         // Alle Plätze erhalten Bilder aus derselben Aufnahme.
-        let fps = watch::channel(StreamFps::default()).0;
+        let round = Arc::<Round>::default();
         let guests = guests
             .into_iter()
             .enumerate()
@@ -279,22 +288,20 @@ impl Session {
                     id,
                     Self::create(
                         CouchMode::Split,
-                        stop.clone(),
+                        round.clone(),
                         i + 1,
                         Vec::new(),
                         Vec::new(),
-                        fps.clone(),
                     ),
                 )
             })
             .collect();
         Ok(Self::create(
             CouchMode::Split,
-            stop,
+            round,
             0,
             guests,
             full_guests,
-            fps,
         ))
     }
 
@@ -308,20 +315,84 @@ impl Session {
             .collect()
     }
 
+    /// Nur die Kopie für diese Einladung erhält Zugang zum aktuellen Verbindungsweg.
+    pub(crate) fn attach_viewer(&mut self, viewer: ViewerContext) {
+        self.1 = Some(viewer);
+    }
+
+    pub fn set_quality(&self, resolution: StreamResolution, fps: StreamFps) {
+        self.0.round.quality.send_replace((resolution, fps));
+    }
+
     pub fn set_resolution(&self, resolution: StreamResolution) {
-        *self.0.resolution.lock().unwrap_or_else(|e| e.into_inner()) = resolution;
+        self.0.round.quality.send_modify(|q| q.0 = resolution);
     }
 
     pub(crate) fn resolution(&self) -> StreamResolution {
-        *self.0.resolution.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.round.quality.borrow().0
     }
 
     pub fn set_fps(&self, fps: StreamFps) {
-        self.0.fps.send_replace(fps);
+        self.0.round.quality.send_modify(|q| q.1 = fps);
     }
 
     pub fn fps(&self) -> StreamFps {
-        *self.0.fps.borrow()
+        self.0.round.quality.borrow().1
+    }
+
+    /// Bei Automatik bestimmt die Bestätigungszeit des jeweiligen Browsers
+    /// über dessen Bildrate. Eine langsame Verbindung bremst keinen Mitspieler.
+    pub fn effective_fps(&self) -> StreamFps {
+        match self.fps() {
+            StreamFps::Auto => match self.0.level.load(Ordering::Relaxed) {
+                0 | 1 => StreamFps::Fps15,
+                2 => StreamFps::Fps30,
+                _ => StreamFps::Fps60,
+            },
+            fixed => fixed,
+        }
+    }
+
+    /// Die Aufnahme läuft im Takt des schnellsten verbundenen Gasts.
+    pub fn capture_interval(&self) -> Duration {
+        if self.mode() != CouchMode::Split || self.fps() != StreamFps::Auto {
+            return self.effective_fps().interval();
+        }
+        self.0
+            .guests
+            .iter()
+            .filter(|(_, s)| s.0.picture.receiver_count() > 0)
+            .map(|(_, s)| s.effective_fps().interval())
+            .min()
+            .unwrap_or(StreamFps::Fps15.interval())
+    }
+
+    pub fn paused(&self) -> bool {
+        self.0.round.playback.borrow().paused
+    }
+
+    /// Bereits aufgenommene Bilder und Eingaben gelten nur bis zur Pause.
+    pub fn stream_generation(&self) -> Option<u64> {
+        let state = self.0.round.playback.borrow();
+        (!state.paused).then_some(state.generation)
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.0.round.playback.send_if_modified(|state| {
+            if state.paused == paused {
+                return false;
+            }
+            state.paused = paused;
+            if paused {
+                state.generation += 1;
+                for slot in std::iter::once(self).chain(self.0.guests.iter().map(|(_, s)| s)) {
+                    slot.0.host.update(None);
+                    slot.0.guest.update(None);
+                    slot.0.picture.send_replace(Bytes::new());
+                }
+            }
+            true
+        });
     }
 
     pub(crate) fn split_guests(&self) -> impl Iterator<Item = &EndpointId> {
@@ -357,10 +428,38 @@ impl Session {
             (CouchMode::Split, _) => &self.guest_at(index)?.0,
             _ => return None,
         };
-        if self.stopped() || room.picture.receiver_count() == 0 {
+        if self.stopped() || self.paused() || room.picture.receiver_count() == 0 {
             return None;
         }
-        Some(self.resolution().height(&room.quality))
+        Some(self.resolution().height(&room.level))
+    }
+
+    /// Bei unterschiedlichen Bildraten bereits vor dem Kodieren überspringen.
+    pub fn capture_height(&self, index: usize) -> Option<u32> {
+        let height = self.stream_height(index)?;
+        if self.mode() == CouchMode::Split && self.fps() == StreamFps::Auto {
+            let guest = self.guest_at(index)?;
+            let interval = guest.effective_fps().interval();
+            if interval > self.capture_interval() && !guest.frame_due(Instant::now(), interval) {
+                return None;
+            }
+        }
+        Some(height)
+    }
+
+    fn frame_due(&self, now: Instant, interval: Duration) -> bool {
+        let mut next = self.0.next_frame.lock().unwrap_or_else(|e| e.into_inner());
+        let due = next.unwrap_or(now);
+        // Geringes Zittern um die Sollzeit darf kein ganzes Bild kosten.
+        if now + Duration::from_millis(2) < due {
+            return false;
+        }
+        *next = Some(if due + interval <= now {
+            now + interval
+        } else {
+            due + interval
+        });
+        true
     }
 
     pub fn slot_frame(&self, index: usize, jpeg: Vec<u8>) {
@@ -374,15 +473,15 @@ impl Session {
     }
 
     pub fn stop(&self) {
-        self.0.stop.cancel();
+        self.0.round.stop.cancel();
     }
 
     pub(crate) fn cancellation(&self) -> CancellationToken {
-        self.0.stop.child_token()
+        self.0.round.stop.child_token()
     }
 
     pub fn stopped(&self) -> bool {
-        self.0.stop.is_cancelled()
+        self.0.round.stop.is_cancelled()
     }
 
     pub fn input(&self) -> Option<GamepadInput> {
@@ -396,6 +495,9 @@ impl Session {
         if self.stopped() {
             return None;
         }
+        if self.paused() {
+            return Some(GamepadInput::default());
+        }
         let pad = self.0.guest.read();
         Some((pad.buttons, pad.axes, pad.triggers))
     }
@@ -408,7 +510,8 @@ impl Session {
     }
 
     fn publish(&self, jpeg: Vec<u8>) {
-        if !self.stopped() && !jpeg.is_empty() && jpeg.len() <= 4 * 1024 * 1024 {
+        let state = self.0.round.playback.borrow();
+        if !self.stopped() && !state.paused && !jpeg.is_empty() && jpeg.len() <= 4 * 1024 * 1024 {
             // Bei noch fehlendem Gast keine Aufnahme des Spielfensters aufheben.
             let _ = self.0.picture.send(Bytes::from(jpeg));
         }
@@ -456,7 +559,9 @@ impl Session {
                     game = pong::Pong::default();
                     occupied = guest;
                 }
-                if room.host.occupied() {
+                if session.paused() {
+                    session.set_status("Pong pausiert.".into());
+                } else if room.host.occupied() {
                     let one = room.host.read();
                     let two = if guest {
                         room.guest.read().vertical()
@@ -473,7 +578,7 @@ impl Session {
                 }
                 previous = start;
                 let now = Instant::now();
-                next_frame = (next_frame + session.fps().interval()).max(now);
+                next_frame = (next_frame + session.capture_interval()).max(now);
                 std::thread::sleep(next_frame - now);
             }
         });
@@ -487,6 +592,10 @@ mod tests {
     #[test]
     fn fps_options_have_precise_intervals_and_are_strictly_validated() {
         assert_eq!(StreamFps::default(), StreamFps::Fps30);
+        assert_eq!(
+            serde_json::from_str::<StreamFps>(r#""auto""#).unwrap(),
+            StreamFps::Auto
+        );
         for (rate, expected) in [
             (15u32, StreamFps::Fps15),
             (30, StreamFps::Fps30),
@@ -499,6 +608,21 @@ mod tests {
         }
         for invalid in ["60", r#""0""#, r#""31""#, r#""600""#, "null"] {
             assert!(serde_json::from_str::<StreamFps>(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn slower_seats_skip_encoding_and_do_not_catch_up_after_a_pause() {
+        let room = Session::new(CouchMode::Window);
+        let interval = StreamFps::Fps15.interval();
+        let mut start = Instant::now();
+        for _ in 0..2 {
+            assert!(room.frame_due(start, interval));
+            for tick in 1..4 {
+                assert!(!room.frame_due(start + interval * tick / 4, interval));
+            }
+            assert!(room.frame_due(start + interval, interval));
+            start += Duration::from_secs(10);
         }
     }
 

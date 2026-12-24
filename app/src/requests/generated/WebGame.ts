@@ -6,4 +6,4 @@ import type { StreamResolution } from "./StreamResolution";
 /**
  * Ein nur für diese Laufzeit eingerichtetes Spiel aus Sicht des Hosts.
  */
-export type WebGame = { id: string, name: string, port: number, couch?: CouchMode, split_guests?: Array<string>, full_guests?: Array<string>, resolution?: StreamResolution, fps?: StreamFps, };
+export type WebGame = { id: string, name: string, port: number, couch?: CouchMode, split_guests?: Array<string>, full_guests?: Array<string>, resolution?: StreamResolution, fps?: StreamFps, paused?: boolean, };

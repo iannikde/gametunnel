@@ -4,10 +4,11 @@ import * as couch from "../requests/couch";
 import type { HostStatus } from "../requests/host";
 import { useCouchStore } from "./couch-store";
 import { useHostStore } from "./host-store";
+import { useStreamStore } from "./stream-store";
 import { completeRegions, presetRegions, rectangle, regionProblem, type Region } from "./split-layout";
 import { useSplitStore } from "./split-store";
 
-vi.mock("../requests/couch", () => ({ couchPreview: vi.fn(), couchSplit: vi.fn() }));
+vi.mock("../requests/couch", () => ({ couchPreview: vi.fn(), couchSplit: vi.fn(), couchQuality: vi.fn(async () => [null, null]) }));
 
 const image = { width: 1281, height: 721, image: "data:image/jpeg;base64,abc" };
 const online = { online: true, app_version: null, web_supported: true, path: null };
@@ -35,14 +36,13 @@ const windowId = "23";
 describe("Geteiltes Spielbild", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useStreamStore.setState(useStreamStore.getInitialState(), true);
     vi.mocked(couch.couchPreview).mockResolvedValue([image, null]);
     vi.mocked(couch.couchSplit).mockResolvedValue([null, null]);
     useHostStore.setState({ ...useHostStore.getInitialState(), status: host }, true);
     hosting().openDialog("add-server", "window");
     useCouchStore.setState({
       shareAudio: false,
-      resolution: "p1080",
-      fps: "30",
       windowId,
       options: { supported: true, driver: true, restart_required: false, minimized: [], windows: [[windowId, "Rennen"]] },
     });
@@ -244,8 +244,7 @@ describe("Geteiltes Spielbild", () => {
     expect(confirm).not.toHaveBeenCalled();
     setup().mark([500, 10, 200, 600]);
     useCouchStore.getState().setAudio(true);
-    useCouchStore.getState().setResolution("auto");
-    useCouchStore.getState().setFps("60");
+    await useStreamStore.getState().customize(null, { resolution: "auto", fps: "60" });
     expect(await setup().start(confirm)).toBe(true);
     expect(couch.couchSplit).toHaveBeenCalledExactlyOnceWith(
       windowId,
@@ -268,7 +267,7 @@ describe("Geteiltes Spielbild", () => {
     setup().assign(0, "a");
     await setup().capture();
     const pending = setup().start(async () => true);
-    useCouchStore.getState().setFps("60");
+    await useStreamStore.getState().customize(null, { fps: "60" });
     expect(await pending).toBe(false);
     expect(couch.couchSplit).not.toHaveBeenCalled();
   });

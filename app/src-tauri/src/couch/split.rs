@@ -154,8 +154,11 @@ pub async fn couch_split(
         }
         gametunnel_controller_test::validate_window(id)
             .map_err(|e| CommandError::failed(e.to_string()))?;
-        room.set_resolution(resolution.unwrap_or_default());
-        room.set_fps(fps.unwrap_or_default());
+        let settings = state.tunnel()?.host.stream_settings()?;
+        room.set_quality(
+            resolution.unwrap_or(settings.resolution),
+            fps.unwrap_or(settings.fps),
+        );
         room.set_status("Spielerplätze werden vorbereitet …".into());
         state.tunnel()?.host.add_split(room.clone())?;
         *last = None;

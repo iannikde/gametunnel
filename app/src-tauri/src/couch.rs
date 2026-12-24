@@ -6,6 +6,7 @@ pub mod split;
 
 use crate::{commands::CommandError, state::AppState};
 use gametunnel_core::couch::{CouchMode, Session, StreamFps, StreamResolution};
+use gametunnel_core::host::StreamSettings;
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -88,14 +89,16 @@ pub fn couch_driver<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
 
 #[cfg(windows)]
 fn stream_output(session: &Session, share_audio: bool) -> gametunnel_controller_test::StreamOutput {
+    let playback = session.clone();
     let timing = session.clone();
     let quality = session.clone();
     let video = session.clone();
     let sound = session.clone();
     let mut output = gametunnel_controller_test::StreamOutput {
         full_window: session.full_window_slots(),
-        frame_interval: Box::new(move || timing.fps().interval()),
-        height: Box::new(move |slot| quality.stream_height(slot)),
+        generation: std::sync::Arc::new(move || playback.stream_generation()),
+        frame_interval: Box::new(move || timing.capture_interval()),
+        height: Box::new(move |slot| quality.capture_height(slot)),
         frame: Box::new(move |slot, jpeg| match video.mode() {
             CouchMode::Split => video.slot_frame(slot, jpeg),
             CouchMode::Window => video.frame(jpeg),
@@ -123,7 +126,10 @@ pub fn couch_start(
             return Err(CommandError::invalid("Pong ist deaktiviert."));
         }
         let session = Session::new(CouchMode::Pong);
-        session.set_fps(fps.unwrap_or_default());
+        session.set_fps(match fps {
+            Some(fps) => fps,
+            None => host.stream_settings()?.fps,
+        });
         return Ok(host.add_couch(session)?);
     };
     #[cfg(windows)]
@@ -132,8 +138,11 @@ pub fn couch_start(
             .parse()
             .map_err(|_| CommandError::invalid("Bitte das Spiel noch einmal auswählen"))?;
         let session = Session::new(CouchMode::Window);
-        session.set_resolution(resolution.unwrap_or_default());
-        session.set_fps(fps.unwrap_or_default());
+        let settings = host.stream_settings()?;
+        session.set_quality(
+            resolution.unwrap_or(settings.resolution),
+            fps.unwrap_or(settings.fps),
+        );
         session.set_status("Spiel wird vorbereitet …".into());
         host.add_couch(session.clone())?;
         std::thread::spawn(move || {
@@ -164,24 +173,30 @@ pub fn couch_start(
 }
 
 #[tauri::command]
-pub fn couch_resolution(
+pub fn stream_settings(state: State<'_, AppState>) -> Result<StreamSettings, CommandError> {
+    Ok(state.tunnel()?.host.stream_settings()?)
+}
+
+#[tauri::command]
+pub fn couch_quality(
     state: State<'_, AppState>,
-    game_id: String,
+    game_id: Option<String>,
     resolution: StreamResolution,
+    fps: StreamFps,
 ) -> Result<(), CommandError> {
     Ok(state
         .tunnel()?
         .host
-        .set_couch_resolution(&game_id, resolution)?)
+        .set_couch_quality(game_id.as_deref(), StreamSettings { resolution, fps })?)
 }
 
 #[tauri::command]
-pub fn set_couch_fps(
+pub fn couch_pause(
     state: State<'_, AppState>,
     game_id: String,
-    fps: StreamFps,
+    paused: bool,
 ) -> Result<(), CommandError> {
-    Ok(state.tunnel()?.host.set_couch_fps(&game_id, fps)?)
+    Ok(state.tunnel()?.host.set_couch_paused(&game_id, paused)?)
 }
 
 #[tauri::command]

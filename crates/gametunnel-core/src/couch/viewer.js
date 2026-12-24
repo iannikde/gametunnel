@@ -32,41 +32,209 @@ let lastFrame = 0;
 let lastDrawn = 0;
 let sequence = 0;
 let full = false;
-const metrics = location.hash === "#relay-test" ? relayMetrics() : null;
+let paused = false;
+let waitForRelease = false;
+const statistics = get("statistics");
+const profiles = {
+  high: { label: "Hohe Qualität", resolution: "p1080", fps: "60" },
+  balanced: { label: "Ausgeglichen", resolution: "p720", fps: "60" },
+  saver: { label: "Datensparend", resolution: "p540", fps: "30" },
+  auto: { label: "Automatisch", resolution: "auto", fps: "auto" },
+};
+const metrics = streamMetrics();
 
-// Das Fragment schaltet nur die Anzeige ein. Die Gastrolle kommt vom Host.
-// Alle empfangenen Bilddaten zählen, bei FPS nur tatsächlich gezeichnete Bilder.
-function relayMetrics() {
+function profileLabel(name) {
+  const { label, resolution, fps } = profiles[name];
+  return name === "auto" ? label : `${label} · ${resolution.slice(1)}p · ${fps} FPS`;
+}
+
+// Nur ein am Gast tatsächlich erreichtes Bildformat fest empfehlen.
+// Bei einem kleineren Ausschnitt oder wechselnder Verbindung adaptiv bleiben.
+function recommend({ fps, ping, height }, target) {
+  if (ping === null || ping > 110 || fps < 27 || height < 540) return "auto";
+  if (ping <= 45 && fps >= 55 && height >= 1080) return "high";
+  if (ping <= 65 && fps >= 55 && height >= 720) return "balanced";
+  if (target === "30" && height >= 720 && ping <= 65) return "auto";
+  return "saver";
+}
+
+function quality({ fps, ping }, target) {
+  const ratio = fps / (target === "auto" ? 30 : Number(target));
+  if (ratio < 0.65 || ping > 110) return ["poor", "Schwach"];
+  if (ping === null) return ["unknown", "Ping fehlt"];
+  if (ratio < 0.9 || ping > 65) return ["fair", "Mäßig"];
+  return ["good", "Gut"];
+}
+
+function streamMetrics() {
   const label = get("metrics");
+  const report = get("report");
+  const apply = get("apply");
+  const repeat = get("repeat");
+  const advice = get("recommendation");
+  const route = { relay: "Relay", direct: "Direktverbindung", local: "Lokal", unknown: "Verbindung unklar" };
   const rate = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  let start;
-  let frames = 0;
-  let bytes = 0;
+  const testDuration = 30_000;
+  let info;
+  let sample;
+  let total;
+  let choice;
+  let pending = false;
+  let applied = false;
+
+  function display(show) {
+    statistics.setAttribute("aria-expanded", String(show));
+    label.hidden = !show || !lastFrame || paused || document.hidden;
+    report.hidden = !show || !choice;
+  }
+
+  function toggle() {
+    display(statistics.getAttribute("aria-expanded") !== "true");
+  }
+
+  label.addEventListener("command", (event) => {
+    if (event.command === "--toggle") toggle();
+  });
+  statistics.onclick = (event) => {
+    if (!("commandForElement" in HTMLButtonElement.prototype)) toggle();
+    // Nach einem Mausklick gehört Enter wieder dem Spiel.
+    if (event.detail) statistics.blur();
+  };
+
+  function restart() {
+    sample = undefined;
+    choice = undefined;
+    pending = applied = false;
+    total = { elapsed: 0, frames: 0, bytes: 0, pingTime: 0, knownTime: 0, height: Infinity };
+    report.hidden = true;
+    apply.setAttribute("aria-disabled", "false");
+    repeat.setAttribute("aria-disabled", "false");
+    apply.textContent = "Empfehlung übernehmen";
+    get("progress").textContent = "";
+    get("values").textContent = "";
+    get("route").textContent = "";
+    get("quality").dataset.state = "unknown";
+    get("quality").textContent = "Messung läuft";
+  }
+
+  function format({ fps, ping, bytes, elapsed }) {
+    const latency = ping === null ? "–" : Math.round(ping) + " ms";
+    const mbps = rate.format(bytes * 8 / (elapsed * 1000));
+    return `${Math.round(fps)} FPS · Ping ${latency} · ${mbps} Mbit/s`;
+  }
+
+  function record(elapsed) {
+    total.elapsed += elapsed;
+    total.frames += sample.frames;
+    total.bytes += sample.bytes;
+    total.height = Math.min(total.height, sample.height);
+    if (info.ping !== null) {
+      total.knownTime += elapsed;
+      total.pingTime += info.ping * elapsed;
+    }
+    const remaining = Math.ceil((testDuration - total.elapsed) / 1000);
+    if (remaining > 0) {
+      get("progress").textContent = `Test · noch ${remaining} s`;
+      return;
+    }
+    const average = {
+      ...total,
+      fps: total.frames * 1000 / total.elapsed,
+      ping: total.knownTime ? total.pingTime / total.knownTime : null,
+    };
+    choice = recommend(average, info.fps);
+    get("average").textContent = `${quality(average, info.fps)[1]} · Ø ${format(average)}`;
+    advice.textContent = "Empfehlung · " + profileLabel(choice);
+    get("scope").textContent = pong
+      ? "Pong hat eine feste Bildgröße. Das Profil gilt auch für künftige Runden."
+      : "Das Profil gilt für alle Gäste und künftige Runden.";
+  }
+
+  function newSample(now) {
+    return { start: now, frames: 0, bytes: 0, height: Infinity };
+  }
+
+  function update(next) {
+    // Nur der Host bestätigt über den eigenen Testplatz die Berechtigung.
+    const changed = !info || info.test !== next.test;
+    if (changed || (!pending && (info.fps !== next.fps || info.resolution !== next.resolution))) restart();
+    info = next;
+    statistics.hidden = false;
+    const show = changed ? info.test : statistics.getAttribute("aria-expanded") === "true";
+    display(show);
+    if (paused || document.hidden || !sample) return;
+    // Intervalle über einen Tabwechsel verwerfen. Ältere Browser nutzen
+    // visibilitychange und die monotone Uhr des aktuellen Intervalls.
+    const visibility = performance.getEntriesByType("visibility-state").at(-1);
+    const now = performance.now();
+    const elapsed = now - sample.start;
+    if (elapsed < 500) return;
+    if (visibility?.startTime > sample.start || elapsed > 3000) {
+      sample = undefined;
+      return;
+    }
+    const live = { fps: sample.frames * 1000 / elapsed, ping: info.ping, bytes: sample.bytes, elapsed };
+    if (info.test && !choice && info.path === "relay" && sample.frames) record(elapsed);
+    const [state, text] = quality(live, info.fps);
+    get("quality").dataset.state = state;
+    get("quality").textContent = "● " + text;
+    get("route").textContent = route[info.path];
+    get("values").textContent = `${format(live)} · ${picture.width}×${picture.height}`;
+    if (choice) get("progress").textContent = document.fullscreenElement ? "Ergebnis im Fenstermodus" : "Test fertig";
+    report.hidden = !show || !choice;
+    sample = newSample(now);
+  }
+
+  apply.onclick = (event) => {
+    if (event.detail) apply.blur();
+    if (!info?.test || !choice || pending || applied || socket.readyState !== WebSocket.OPEN) return;
+    pending = true;
+    apply.setAttribute("aria-disabled", "true");
+    repeat.setAttribute("aria-disabled", "true");
+    apply.textContent = "Übernehme …";
+    socket.send("apply:" + choice);
+  };
+
+  repeat.onclick = (event) => {
+    if (pending) return;
+    restart();
+    if (!event.detail) statistics.focus();
+  };
+
   return {
-    received(size) {
-      if (local || document.hidden) return;
-      start ??= performance.now();
-      bytes += size;
+    received(bytes) {
+      if (!info || paused || document.hidden) return;
+      sample ??= newSample(performance.now());
+      sample.bytes += bytes;
     },
     drawn() {
-      if (start !== undefined) frames++;
+      if (!sample) return;
+      sample.frames++;
+      sample.height = Math.min(sample.height, picture.height);
     },
-    update() {
-      if (start === undefined || document.hidden) return;
-      const now = performance.now();
-      const elapsed = now - start;
-      if (elapsed < 1000) return;
-      const fps = Math.round(frames * 1000 / elapsed);
-      const mbps = rate.format(bytes * 8 / (elapsed * 1000));
-      label.textContent = `Relay-Test · ${fps} FPS · ${mbps} Mbit/s`;
-      label.hidden = false;
-      start = now;
-      frames = bytes = 0;
+    update,
+    result(message) {
+      if (!pending) return;
+      pending = false;
+      applied = message === "applied:" + choice;
+      if (applied) {
+        info.fps = profiles[choice].fps;
+        if (!pong) info.resolution = profiles[choice].resolution;
+      }
+      apply.setAttribute("aria-disabled", String(applied));
+      repeat.setAttribute("aria-disabled", "false");
+      apply.textContent = applied ? "Übernommen" : "Erneut übernehmen";
+      advice.textContent = (applied ? "Aktiv · " : "Übernahme fehlgeschlagen · ") + profileLabel(choice);
+    },
+    interrupt() {
+      sample = undefined;
+      label.hidden = true;
     },
     reset() {
-      label.hidden = true;
-      start = undefined;
-      frames = bytes = 0;
+      restart();
+      info = undefined;
+      statistics.hidden = true;
+      display(false);
     },
   };
 }
@@ -75,6 +243,22 @@ function panel(message, retry = false) {
   get("panel").hidden = !message;
   get("message").textContent = message;
   get("retry").hidden = !retry;
+}
+
+function pause(value) {
+  paused = value;
+  held.clear();
+  waitForRelease = true;
+  lastDrawn = sequence;
+  lastFrame = 0;
+  transmit();
+  metrics.interrupt();
+  ctx.clearRect(0, 0, picture.width, picture.height);
+  if (playback) {
+    for (const source of playback.sources) source.stop();
+    playback.next = 0;
+  }
+  panel(paused ? "Der Host hat das Spiel pausiert" : "Warte auf das nächste Bild …");
 }
 
 function controls() {
@@ -140,9 +324,12 @@ function transmit() {
   if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 512) return;
   const now = performance.now();
   const data = new Uint8Array(pong ? 7 : 12);
-  if (enabled && document.hasFocus() && !document.hidden && lastFrame && now - lastFrame < 800) {
+  if (enabled && !paused && document.hasFocus() && !document.hidden && lastFrame && now - lastFrame < 800) {
     const gamepad = Array.from(navigator.getGamepads?.() ?? []).find((g) => g?.mapping === "standard" && g.connected !== false);
-    readInput(new DataView(data.buffer), gamepad);
+    if (waitForRelease) {
+      waitForRelease = !!gamepad && (gamepad.axes.some((v) => Math.abs(v) > 0.25) || gamepad.buttons.some((b) => b.pressed || b.value > 0.12));
+    }
+    if (!waitForRelease) readInput(new DataView(data.buffer), gamepad);
   }
   // Änderungen sofort senden, gehaltene Eingaben vor dem 250-ms-Timeout auffrischen.
   if (lastInput?.length === data.length && now - lastSent < 80 && data.every((v, i) => v === lastInput[i])) return;
@@ -156,13 +343,13 @@ async function draw(client, data, number) {
   try {
     image = await createImageBitmap(data);
     if (client !== socket || client.readyState !== WebSocket.OPEN) return;
-    if (number > lastDrawn) {
+    if (!paused && number > lastDrawn) {
       if (picture.width !== image.width || picture.height !== image.height) {
         picture.width = image.width;
         picture.height = image.height;
       }
       ctx.drawImage(image, 0, 0);
-      metrics?.drawn();
+      metrics.drawn();
       lastDrawn = number;
       lastFrame = performance.now();
       if (!get("panel").hidden) panel("");
@@ -202,12 +389,14 @@ function playChunk(active, data) {
   if (channel.readyState !== WebSocket.OPEN) return;
   channel.send(new Uint8Array([0]));
   const now = context.currentTime;
-  if (context.state !== "running" || active.next > now + 0.1) return;
+  if (paused || context.state !== "running" || active.next > now + 0.1) return;
   const buffer = context.createBuffer(1, 480, 24000);
   const values = buffer.getChannelData(0);
   const samples = new DataView(data);
   for (let i = 0; i < values.length; i++) values[i] = samples.getInt16(i * 2, true) / 32768;
   const source = context.createBufferSource();
+  active.sources.add(source);
+  source.onended = () => active.sources.delete(source);
   source.buffer = buffer;
   source.connect(context.destination);
   if (active.next <= now) active.next = now + 0.035;
@@ -222,7 +411,7 @@ function startAudio() {
     url.protocol = "wss:";
     const context = new AudioContext({ latencyHint: "interactive" });
     const channel = new WebSocket(url);
-    const active = { context, channel, next: 0 };
+    const active = { context, channel, next: 0, sources: new Set() };
     playback = active;
     const failed = () => {
       if (active !== playback) return;
@@ -253,6 +442,8 @@ sound.onclick = () => {
 
 function connect() {
   resetAudio();
+  metrics.reset();
+  paused = waitForRelease = false;
   socket?.close();
   lastInput = undefined;
   full = false;
@@ -270,9 +461,13 @@ function connect() {
   client.onmessage = ({ data }) => {
     if (socket !== client) return;
     if (data instanceof Blob) {
-      metrics?.received(data.size);
+      if (paused) return client.send(new Uint8Array([0]));
+      metrics.received(data.size);
       return void draw(client, data, ++sequence);
     }
+    if (data === "paused" || data === "resumed") return pause(data === "paused");
+    if (data.startsWith("stats:")) return metrics.update(JSON.parse(data.slice(6)));
+    if (data.startsWith("applied:") || data === "apply-failed") return metrics.result(data);
     if (data === "full") {
       full = true;
       return;
@@ -291,6 +486,7 @@ function connect() {
     } else {
       local = data.endsWith(":host");
       pong = data.startsWith("pong:");
+      if (!local) client.send("stats");
       const player = /^split:([2-4]):guest$/.exec(data)?.[1];
       document.body.classList.toggle("split", !!player);
       get("game").textContent = player ? "Split-Screen · Spieler " + player : pong ? "Doppel-Pong" : "Gemeinsam spielen";
@@ -305,7 +501,7 @@ function connect() {
   };
   client.onclose = () => {
     if (client !== socket) return;
-    metrics?.reset();
+    metrics.reset();
     resetAudio();
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     document.body.classList.remove("live");
@@ -320,7 +516,13 @@ function connect() {
 }
 
 window.addEventListener("keydown", (e) => {
-  if (e.altKey || e.ctrlKey || e.metaKey || !enabled) return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.code === "F8" && !statistics.hidden) {
+    e.preventDefault();
+    if (!e.repeat) statistics.click();
+    return;
+  }
+  if (!enabled || paused) return;
   if (e.target instanceof HTMLButtonElement && e.code === "Enter") return;
   if (!buttons.has(e.code) && !["KeyW", "KeyS", "KeyA", "KeyD"].includes(e.code)) return;
   e.preventDefault();
@@ -341,7 +543,7 @@ function suspend() {
 }
 window.addEventListener("blur", suspend);
 document.addEventListener("visibilitychange", () => {
-  metrics?.reset();
+  metrics.interrupt();
   if (document.hidden) {
     suspend();
     stopAudio();
@@ -370,7 +572,6 @@ get("shrink").onclick = () => {
 };
 document.addEventListener("fullscreenchange", () => expand.setAttribute("aria-pressed", String(!!document.fullscreenElement)));
 setInterval(() => {
-  metrics?.update();
   if (socket?.readyState === WebSocket.OPEN && lastFrame && performance.now() - lastFrame >= 1200 && get("panel").hidden) {
     suspend();
     panel(pong ? "Warte auf den Host …" : "Bild pausiert. Der Host muss ins Spiel wechseln.");

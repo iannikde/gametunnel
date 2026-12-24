@@ -1,7 +1,6 @@
-import { Download, ExternalLink, Gamepad2, Info, Monitor, RefreshCw, RotateCw, Sofa, TriangleAlert } from "lucide-react";
-import { useEffect, useId } from "react";
+import { Download, ExternalLink, Gamepad2, Info, Monitor, Pause, Play, RefreshCw, RotateCw, Sofa, TriangleAlert } from "lucide-react";
+import { lazy, Suspense, useEffect, useId } from "react";
 
-import type { StreamFps, StreamResolution } from "../requests/couch";
 import type { HostStatus } from "../requests/host";
 import { useConfirm } from "../store/confirm-store";
 import { useCouchStore } from "../store/couch-store";
@@ -11,6 +10,7 @@ import { usePongStore } from "../store/pong-store";
 import { useSelfInviteStore } from "../store/self-invite-store";
 import { eligibleGuest } from "../store/split-layout";
 import { useSplitStore } from "../store/split-store";
+import { useStreamStore } from "../store/stream-store";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
@@ -20,14 +20,16 @@ import { Switch } from "../ui/switch";
 import { Notice } from "../ui/notice";
 import { OpenError, PlayButton, usePlayGame } from "./browser-play";
 import { CouchInvites } from "./host-web";
-import { SplitSetup } from "./split-setup";
+import { FpsSelect, StreamSettings, StreamError } from "./stream-settings";
+
+const SplitSetup = lazy(() => import("./split-setup").then((module) => ({ default: module.SplitSetup })));
 
 export function CouchIntro() {
   const pongEnabled = usePongStore((s) => s.enabled);
   const change = useHostStore((s) => s.setAddStep);
   const start = useHostStore((s) => s.startCouch);
-  const fps = useCouchStore((s) => s.fps);
-  const setFps = useCouchStore((s) => s.setFps);
+  const settings = useStreamStore((s) => s.settings);
+  const saving = useStreamStore((s) => s.busy);
   const reset = useCouchStore((s) => s.reset);
   const error = useHostStore((s) => s.formError);
   const busy = useHostStore((s) => s.busy);
@@ -45,7 +47,7 @@ export function CouchIntro() {
   }, [refresh, reset]);
 
   async function pong() {
-    const gameId = await start(null, false, "p1080", fps);
+    const gameId = await start(null, false, settings.resolution, settings.fps);
     if (gameId) await play({ gameId });
   }
 
@@ -70,11 +72,12 @@ export function CouchIntro() {
                 dein Gast übernimmt.
               </p>
               <div className="flex items-end gap-3">
-                <FpsSelect value={fps} disabled={busy} onChange={setFps} />
-                <Button className="flex-1" variant="action" disabled={busy || checking} onClick={() => void pong()}>
+                <FpsSelect disabled={busy || saving} />
+                <Button className="flex-1" variant="action" disabled={busy || checking || saving} onClick={() => void pong()}>
                   <Icon icon={ExternalLink} size={16} /> Pong öffnen
                 </Button>
               </div>
+              <StreamError />
             </div>
           )}
           <div className="flex flex-col gap-2">
@@ -113,96 +116,11 @@ export function CouchIntro() {
   );
 }
 
-const resolutionLabels: Record<StreamResolution, string> = {
-  p1080: "1080p · Full HD",
-  p720: "720p · HD",
-  p540: "540p",
-  p360: "360p",
-  auto: "Automatisch",
-};
-
-const fpsLabels: Record<StreamFps, string> = { "15": "15 FPS", "30": "30 FPS", "60": "60 FPS" };
-
-function StreamSelect<T extends string>({
-  name,
-  label,
-  value,
-  options,
-  disabled,
-  onChange,
-}: {
-  name: string;
-  label: string;
-  value: T;
-  options: Record<T, string>;
-  disabled: boolean;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <Field
-      label={label}
-      input={(wiring) => (
-        <select
-          {...wiring}
-          name={name}
-          disabled={disabled}
-          value={value}
-          className="h-11 w-full min-w-0 rounded-sm border border-border-control bg-surface px-3 text-sm"
-          onChange={(event) => onChange(event.target.value as T)}
-        >
-          {Object.keys(options).map((key) => (
-            <option key={key} value={key}>
-              {options[key as T]}
-            </option>
-          ))}
-        </select>
-      )}
-    />
-  );
-}
-
-function FpsSelect({ value, disabled, onChange }: { value: StreamFps; disabled: boolean; onChange: (value: StreamFps) => void }) {
-  return <StreamSelect name="fps" label="Max. Bildrate" value={value} options={fpsLabels} disabled={disabled} onChange={onChange} />;
-}
-
-function StreamSettings({
-  resolution,
-  fps,
-  disabled,
-  onResolution,
-  onFps,
-}: {
-  resolution: StreamResolution;
-  fps?: StreamFps;
-  disabled: boolean;
-  onResolution: (value: StreamResolution) => void;
-  onFps: (value: StreamFps) => void;
-}) {
-  return (
-    <div className="flex items-end gap-3">
-      <div className="min-w-0 flex-1">
-        <StreamSelect
-          name="resolution"
-          label="Auflösung"
-          value={resolution}
-          options={resolutionLabels}
-          disabled={disabled}
-          onChange={onResolution}
-        />
-      </div>
-      {fps && <FpsSelect value={fps} disabled={disabled} onChange={onFps} />}
-    </div>
-  );
-}
-
 export function WindowSetup() {
   const options = useCouchStore((s) => s.options);
   const windowId = useCouchStore((s) => s.windowId);
   const audioId = useId();
-  const resolution = useCouchStore((s) => s.resolution);
-  const fps = useCouchStore((s) => s.fps);
-  const setFps = useCouchStore((s) => s.setFps);
-  const setResolution = useCouchStore((s) => s.setResolution);
+  const saving = useStreamStore((s) => s.busy);
   const shareAudio = useCouchStore((s) => s.shareAudio);
   const setAudio = useCouchStore((s) => s.setAudio);
   const choose = useCouchStore((s) => s.choose);
@@ -229,7 +147,13 @@ export function WindowSetup() {
     };
   }, [refresh, reset, resetSplit]);
 
-  if (split) return <SplitSetup />;
+  if (split) {
+    return (
+      <Suspense fallback={<p role="status">Bildaufteilung wird geladen …</p>}>
+        <SplitSetup />
+      </Suspense>
+    );
+  }
 
   function ask(title: string) {
     return confirm({
@@ -286,8 +210,7 @@ export function WindowSetup() {
             )}
           />
           <div className="flex flex-col gap-1">
-            <StreamSettings resolution={resolution} fps={fps} disabled={busy} onResolution={setResolution} onFps={setFps} />
-            {resolution === "auto" && <p className="text-xs text-muted">Die Auflösung passt sich je Gast an.</p>}
+            <StreamSettings disabled={busy || saving} />
             <div className="flex items-center justify-between gap-3">
               <label htmlFor={audioId} className="flex min-h-11 flex-1 items-center text-sm font-medium">
                 Spielton teilen
@@ -295,17 +218,19 @@ export function WindowSetup() {
               <Switch id={audioId} label="Spielton teilen" checked={shareAudio} onCheckedChange={setAudio} disabled={busy || !windowId} />
             </div>
           </div>
-          <div className="flex flex-col gap-1">
-            <Button disabled={busy || !windowId} variant="action" onClick={() => void start(ask)}>
-              Ganzes Fenster teilen
-            </Button>
-            <p className="text-sm text-muted">Ein Gast sieht das ganze Spiel.</p>
-          </div>
-          <div className="flex flex-col gap-1">
-            <Button disabled={busy || !windowId} onClick={begin}>
-              Bild aufteilen
-            </Button>
-            <p className="text-sm text-muted">Bis zu 3 Gäste mit Ausschnitt oder ganzem Bild.</p>
+          <div className="flex flex-wrap gap-2 text-center">
+            <div className="flex flex-1 flex-col gap-1">
+              <Button className="px-3!" disabled={busy || saving || !windowId} variant="action" onClick={() => void start(ask)}>
+                Ganzes Fenster teilen
+              </Button>
+              <p className="text-sm text-muted">Ein Gast</p>
+            </div>
+            <div className="flex flex-1 flex-col gap-1">
+              <Button className="px-3!" disabled={busy || saving || !windowId} onClick={begin}>
+                Bild aufteilen
+              </Button>
+              <p className="text-sm text-muted">Bis zu 3 Gäste</p>
+            </div>
           </div>
         </>
       )}
@@ -369,14 +294,13 @@ function ControllerStatus({ gameId }: { gameId: string }) {
 
 export function CouchRow({ game }: { game: HostStatus["web_games"][number] }) {
   const stop = useHostStore((s) => s.stopWeb);
-  const changeResolution = useHostStore((s) => s.changeResolution);
-  const changeFps = useHostStore((s) => s.changeFps);
+  const pause = useHostStore((s) => s.pauseStream);
+  const saving = useStreamStore((s) => s.busy);
   const busy = useHostStore((s) => s.busy);
   const pong = game.couch === "pong";
   const split = game.couch === "split";
   const guests = game.split_guests?.length ?? 1;
   const target = { gameId: game.id };
-  const setFps = (value: StreamFps) => void changeFps(game.id, value);
   return (
     <Item
       leading={<Icon icon={pong ? Sofa : Gamepad2} size={28} />}
@@ -392,23 +316,26 @@ export function CouchRow({ game }: { game: HostStatus["web_games"][number] }) {
       }
     >
       {pong && <OpenError target={target} />}
-      <div className="flex items-end justify-between gap-2">
-        {pong && game.fps && <FpsSelect value={game.fps} disabled={busy} onChange={setFps} />}
-        {!pong && (
-          <div className="self-center">
-            <ControllerStatus gameId={game.id} />
-          </div>
-        )}
+      {game.paused ? (
+        <p role="status" className="text-sm">
+          Stream pausiert. Bild, Ton und Eingaben der Gäste sind aus.
+        </p>
+      ) : (
+        !pong && <ControllerStatus gameId={game.id} />
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button className="px-3" disabled={busy} onClick={() => void pause(game.id, !game.paused)}>
+          <Icon icon={game.paused ? Play : Pause} size={16} /> {game.paused ? "Fortsetzen" : "Stream pausieren"}
+        </Button>
         <CouchInvites game={game} />
       </div>
-      {game.resolution && (
-        <StreamSettings
-          resolution={game.resolution}
-          fps={game.fps}
-          disabled={busy}
-          onResolution={(value) => void changeResolution(game.id, value)}
-          onFps={setFps}
-        />
+      {pong ? (
+        <>
+          <FpsSelect gameId={game.id} disabled={busy || saving} />
+          <StreamError />
+        </>
+      ) : (
+        <StreamSettings gameId={game.id} disabled={busy || saving} />
       )}
     </Item>
   );

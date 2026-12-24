@@ -18,6 +18,12 @@
         <div class="tools">
           <span id="connection" role="status">Verbinde …</span>
           <button id="sound" hidden type="button" aria-pressed="false">Ton an</button>
+          <button id="statistics" hidden type="button" aria-label="Stream-Statistik" title="Stream-Statistik (F8)"
+            aria-keyshortcuts="F8" aria-controls="metrics" aria-expanded="false" commandfor="metrics" command="--toggle">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 20v-4m5 4v-9m5 9V7m5 13V3" />
+            </svg>
+          </button>
           <button id="expand" type="button" aria-label="Vollbild" aria-pressed="false">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />
@@ -37,9 +43,28 @@
             <p id="message">Warte auf das erste Bild …</p>
             <button type="button" id="retry" hidden>Erneut verbinden</button>
           </div>
-          <span id="metrics" hidden></span>
+          <div id="metrics" hidden>
+            <div class="summary">
+              <span id="quality"></span>
+              <span id="route"></span>
+              <span id="progress"></span>
+            </div>
+            <div id="values"></div>
+          </div>
         </div>
       </section>
+      <aside id="report" hidden aria-labelledby="report-title">
+        <div>
+          <h2 id="report-title">Relay-Test · 30 Sekunden</h2>
+          <p id="average"></p>
+          <p id="recommendation" role="status"></p>
+          <p id="scope"></p>
+        </div>
+        <div class="tools">
+          <button id="apply" type="button" aria-describedby="scope">Empfehlung übernehmen</button>
+          <button id="repeat" type="button">Erneut testen</button>
+        </div>
+      </aside>
       <footer>
         <p id="controls">Lass den Stick vor dem Start in der Mitte.</p>
         <button id="pad" hidden type="button" aria-pressed="false">Controller aktivieren</button>

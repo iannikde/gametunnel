@@ -404,13 +404,14 @@ fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     let game = &status["web_games"][0];
     assert_eq!(game["couch"], "pong");
     assert_eq!(game["fps"], "30");
-    app.ok("set_couch_fps", json!({"gameId":game["id"], "fps":"60"}));
+    app.ok(
+        "couch_quality",
+        json!({"gameId":game["id"], "resolution":"p1080", "fps":"60"}),
+    );
     assert_eq!(
         app.ok("host_status", json!({}))["web_games"][0]["fps"],
         "60"
     );
-    app.err("set_couch_fps", json!({"gameId":game["id"], "fps":"61"}));
-    app.err("set_couch_fps", json!({"gameId":"expired", "fps":"15"}));
     let id = json!({"gameId":game["id"]});
     assert!(app.call("couch_status", id.clone()).unwrap().is_string());
     assert!(app.call("couch_start", start).is_err());
@@ -421,6 +422,54 @@ fn couch_pong_requires_no_address_and_stops_with_its_grant() {
     assert_eq!(
         app.err("couch_start", json!({"windowId":null}))["kind"],
         "invalid"
+    );
+}
+
+#[test]
+fn stream_settings_and_pause_are_scoped_to_the_host() {
+    let app = TestApp::start();
+    let defaults = json!({"resolution":"p1080","fps":"30"});
+    assert_eq!(app.ok("stream_settings", json!({})), defaults);
+    let custom = json!({"resolution":"p720","fps":"60"});
+    app.ok(
+        "couch_quality",
+        json!({"gameId":null,"resolution":"p720","fps":"60"}),
+    );
+    assert_eq!(app.ok("stream_settings", json!({})), custom);
+    app.ok("set_pong_enabled", json!({"enabled":true}));
+    app.ok("couch_start", json!({"windowId":null}));
+    let game = &app.ok("host_status", json!({}))["web_games"][0];
+    assert_eq!(game["fps"], "60");
+    assert_eq!(game["paused"], false);
+    for paused in [true, false] {
+        app.ok("couch_pause", json!({"gameId":game["id"], "paused":paused}));
+        assert_eq!(
+            app.ok("host_status", json!({}))["web_games"][0]["paused"],
+            paused
+        );
+    }
+    app.err(
+        "couch_quality",
+        json!({"gameId":game["id"],"resolution":"p720","fps":"120"}),
+    );
+    app.err(
+        "couch_quality",
+        json!({"gameId":"expired","resolution":"p360","fps":"15"}),
+    );
+    assert_eq!(app.ok("stream_settings", json!({})), custom);
+    app.ok(
+        "couch_quality",
+        json!({"gameId":game["id"],"resolution":"auto","fps":"auto"}),
+    );
+    assert_eq!(
+        app.ok("host_status", json!({}))["web_games"][0]["fps"],
+        "auto"
+    );
+    app.ok("web_stop", json!({"gameId":game["id"]}));
+    app.err("couch_pause", json!({"gameId":game["id"],"paused":true}));
+    assert_eq!(
+        app.ok("stream_settings", json!({})),
+        json!({"resolution":"p720","fps":"auto"})
     );
 }
 

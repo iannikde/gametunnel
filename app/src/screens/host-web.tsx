@@ -161,7 +161,7 @@ export function CouchInvites({ game }: { game: WebGame }) {
       confirm({
         title: "Testeinladung annehmen?",
         description:
-          "Dein Stream läuft über ein Relay zurück in deinen Browser." +
+          "Dein Stream läuft über ein Relay zurück in deinen Browser. Nach 30 Sekunden siehst du die Empfehlung für deine Streamqualität." +
           (game.couch === "pong" ? "" : " Stell Browser und Spiel nebeneinander und wechsle ins Spiel."),
         confirmLabel: "Annehmen",
       }),

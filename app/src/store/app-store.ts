@@ -8,6 +8,7 @@ import { useDisplayStore } from "./display-store";
 import { useFriendStore } from "./friend-store";
 import { usePongStore } from "./pong-store";
 import { useSelfInviteStore } from "./self-invite-store";
+import { useStreamStore } from "./stream-store";
 import { useUpdateStore } from "./update-store";
 
 export type Tab = "host" | "join";
@@ -83,6 +84,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       void useDisplayStore.getState().load();
       void usePongStore.getState().load();
       void useSelfInviteStore.getState().load();
+      void useStreamStore.getState().load();
       useUpdateStore.subscribe(showPendingInvite);
       await onInvite(() => void receiveInvite());
       await receiveInvite();

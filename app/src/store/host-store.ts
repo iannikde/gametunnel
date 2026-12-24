@@ -1,15 +1,7 @@
 // Zustand der Rolle „Hosten“: Status vom Kern, Dialoge, erkannte Server.
 import { create } from "zustand";
 
-import {
-  couchFps,
-  couchResolution,
-  couchSplit,
-  couchStart,
-  type SplitLayout,
-  type StreamFps,
-  type StreamResolution,
-} from "../requests/couch";
+import { couchPause, couchSplit, couchStart, type SplitLayout, type StreamFps, type StreamResolution } from "../requests/couch";
 import { onHostStatus } from "../requests/events";
 import {
   addServer,
@@ -27,6 +19,7 @@ import { detectWebGames, inviteToWebGame, shareWebGame, stopWebGame } from "../r
 import { usePongStore } from "./pong-store";
 import { useSelfInviteStore } from "./self-invite-store";
 import { eligibleGuest, splitGuestsReady } from "./split-layout";
+import { useStreamStore } from "./stream-store";
 
 export type HostDialog = "password" | "add-server" | "friend" | { inviteTo: string } | null;
 export type AddStep = "pick" | "custom" | "web" | "couch" | "window";
@@ -91,8 +84,7 @@ interface HostState {
   prepareCouch: () => void;
   cancelCouchLobby: () => void;
   startSplit: (windowId: string, layout: SplitLayout, audio: boolean, resolution?: StreamResolution, fps?: StreamFps) => Promise<boolean>;
-  changeFps: (gameId: string, fps: StreamFps) => Promise<boolean>;
-  changeResolution: (gameId: string, resolution: StreamResolution) => Promise<boolean>;
+  pauseStream: (gameId: string, paused: boolean) => Promise<boolean>;
   stopWeb: (id: string) => Promise<boolean>;
   inviteWeb: (gameId: string, selectedFriendId?: string) => Promise<boolean>;
   removeFriend: (id: string) => Promise<boolean>;
@@ -112,6 +104,7 @@ export const useHostStore = create<HostState>()((set, get) => {
 
   /** Ein Vorschlag vom bisherigen Server-PC gilt am neuen Ziel nicht. */
   function applyStatus(status: HostStatus) {
+    useStreamStore.getState().sync(status.web_games.find((game) => game.couch));
     const { dialog, actionFriendId, closeDialog } = get();
     if (dialog === "friend" && !status.friends.some((friend) => friend.id === actionFriendId)) closeDialog();
     if (dialog && typeof dialog === "object" && !canOpenCouchInvite(status, dialog.inviteTo)) closeDialog();
@@ -272,18 +265,11 @@ export const useHostStore = create<HostState>()((set, get) => {
       return get().status?.web_games.find((game) => game.couch === (windowId === null ? "pong" : "window"))?.id ?? null;
     },
 
-    changeFps: async (gameId, fps) => {
+    pauseStream: async (gameId, paused) => {
       const { status, dialog } = get();
       const game = status?.web_games.find((item) => item.id === gameId);
-      if (dialog || !game?.fps || game.fps === fps) return false;
-      return submit(() => couchFps(gameId, fps));
-    },
-
-    changeResolution: async (gameId, resolution) => {
-      const { status, dialog } = get();
-      const game = status?.web_games.find((item) => item.id === gameId);
-      if (dialog || !game?.resolution || game.resolution === resolution) return false;
-      return submit(() => couchResolution(gameId, resolution));
+      if (dialog || !game?.couch || !!game.paused === paused) return false;
+      return submit(() => couchPause(gameId, paused));
     },
 
     stopWeb: (id) => run(() => stopWebGame(id)),

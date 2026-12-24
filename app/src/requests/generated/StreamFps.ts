@@ -3,4 +3,4 @@
 /**
  * Maximale Bildrate der laufenden Runde, unabhängig von der Auflösung.
  */
-export type StreamFps = "15" | "30" | "60";
+export type StreamFps = "auto" | "15" | "30" | "60";

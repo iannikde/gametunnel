@@ -7,6 +7,7 @@ import { useHostStore } from "../store/host-store";
 import { sameTarget, useHttpsStore } from "../store/https-store";
 import { useSelfInviteStore } from "../store/self-invite-store";
 import { useSplitStore } from "../store/split-store";
+import { useStreamStore } from "../store/stream-store";
 import { fakePlatform } from "./fake-backend";
 
 vi.mock("./split-preview", () => ({
@@ -65,7 +66,7 @@ it("testet ohne Hosten und ohne echten Gast nur den bestätigten eigenen Platz d
   host().openDialog("add-server", "window");
   await useCouchStore.getState().refresh();
   useCouchStore.getState().choose("3");
-  useCouchStore.getState().setFps("60");
+  await useStreamStore.getState().customize(null, { fps: "60" });
   split().begin();
   split().assign(0, host().status!.friends[0]!.id);
   expect(split().guests).toEqual([""]);

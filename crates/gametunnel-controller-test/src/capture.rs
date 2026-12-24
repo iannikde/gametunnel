@@ -408,15 +408,15 @@ pub(crate) fn stream(
     split: Option<&Split>,
 ) -> Result<()> {
     let _apartment = Apartment::new()?;
-    let active =
-        || -> Result<bool> {
-            Ok(!gate.paused()
-                && stopped.try_recv() == Err(TryRecvError::Empty)
-                && game.foreground()?)
-        };
-    let record = || -> Result<()> {
-        // Neuer Aufnahmepuffer nach jedem Fokuswechsel, damit keine Bilder
-        // aus der vorigen Sitzung an die Gäste gehen.
+    let active = |generation| -> Result<bool> {
+        Ok((output.generation)() == Some(generation)
+            && !gate.paused()
+            && stopped.try_recv() == Err(TryRecvError::Empty)
+            && game.foreground()?)
+    };
+    let record = |generation| -> Result<()> {
+        let active = || active(generation);
+        // Neuer Aufnahmepuffer nach jedem Fokuswechsel und jeder Pause.
         let (device, item) = open(game)?;
         let mut recording = Recording::start(&item, &device, split, active)?;
         let current = || -> Result<bool> {
@@ -455,16 +455,22 @@ pub(crate) fn stream(
         Ok(())
     };
     while stopped.try_recv() == Err(TryRecvError::Empty) {
-        if game.foreground()? {
+        if let Some(generation) = (output.generation)()
+            && game.foreground()?
+        {
             gate.begin();
-            let result = record();
+            let result = record(generation);
             // Ein Minimieren während einer WinRT-Abfrage kann einen Fehler
             // auslösen. Im Vordergrund gelten Größen- und Aufnahmefehler weiter.
-            if active()? {
+            if active(generation)? {
                 result?;
             }
             gate.pause();
-            status("Pausiert. Wechsle zurück ins Spiel und lass kurz alle Tasten los.".into());
+            if (output.generation)().is_none() {
+                status("Stream pausiert.".into());
+            } else {
+                status("Pausiert. Wechsle zurück ins Spiel und lass kurz alle Tasten los.".into());
+            }
         }
         if stopped.recv_timeout(RETRY_INTERVAL) != Err(RecvTimeoutError::Timeout) {
             break;
@@ -550,6 +556,7 @@ mod tests {
         let (sender, frames) = mpsc::channel();
         let mut output = StreamOutput {
             full_window: vec![false; 3],
+            generation: std::sync::Arc::new(|| Some(0)),
             frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|seat| match seat {
                 1 => Some(1080),
@@ -595,6 +602,7 @@ mod tests {
         let (sender, frames) = mpsc::channel();
         let mut output = StreamOutput {
             full_window: vec![true, false],
+            generation: std::sync::Arc::new(|| Some(0)),
             frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|_| Some(720)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
@@ -653,6 +661,7 @@ mod tests {
         let (sender, frames) = mpsc::channel();
         let output = StreamOutput {
             full_window: vec![false],
+            generation: std::sync::Arc::new(|| Some(0)),
             frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|_| Some(540)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),

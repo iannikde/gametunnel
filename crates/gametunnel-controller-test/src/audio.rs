@@ -48,7 +48,7 @@ impl Chunks {
 #[cfg(windows)]
 mod native {
     use super::{Chunks, SAMPLE_RATE};
-    use crate::couch::GameWindow;
+    use crate::couch::{CurrentGeneration, GameWindow};
     use anyhow::{Context, Result, ensure};
     use std::{
         mem::ManuallyDrop,
@@ -175,14 +175,15 @@ mod native {
         process: Owned<HANDLE>,
         game: GameWindow,
         max_frames: u32,
-        running: bool,
+        generation: CurrentGeneration,
+        running: Option<u64>,
         chunks: Chunks,
         // Rust gibt die Felder in Deklarationsreihenfolge frei.
         _apartment: Apartment,
     }
 
     impl Capture {
-        fn open(game: GameWindow) -> Result<Self> {
+        fn open(game: GameWindow, generation: CurrentGeneration) -> Result<Self> {
             // SAFETY: Eigener Aufnahmethread. Apartment räumt auch bei Fehlern auf.
             unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
             let apartment = Apartment;
@@ -224,7 +225,8 @@ mod native {
                 process,
                 game,
                 max_frames,
-                running: false,
+                generation,
+                running: None,
                 chunks: Chunks::default(),
                 _apartment: apartment,
             };
@@ -232,23 +234,29 @@ mod native {
             Ok(capture)
         }
 
-        fn update_focus(&mut self) -> Result<bool> {
+        fn update_focus(&mut self) -> Result<Option<u64>> {
             // SAFETY: Das Prozesshandle bleibt bis zum Ende der Aufnahme offen.
             ensure!(
                 unsafe { WaitForSingleObject(*self.process, 0) } == WAIT_TIMEOUT,
                 "Der Spielprozess wurde beendet."
             );
-            let active = self.game.foreground()?;
+            let active = if self.game.foreground()? {
+                (self.generation)()
+            } else {
+                None
+            };
             if active != self.running {
                 self.chunks.clear();
                 // SAFETY: Alle Aufrufe auf diesem Thread, Reset nur nach Stop.
-                // Auch den noch nicht gelesenen Ton aus Windows verwerfen.
+                // Auch bei einer kurzen Pause zwischen zwei Abfragen darf
+                // der alte Ton aus dem Windows-Puffer nicht mitgesendet werden.
                 unsafe {
-                    if active {
-                        self.client.Start()?;
-                    } else {
+                    if self.running.is_some() {
                         self.client.Stop()?;
                         self.client.Reset()?;
+                    }
+                    if active.is_some() {
+                        self.client.Start()?;
                     }
                 }
                 self.running = active;
@@ -288,10 +296,10 @@ mod native {
 
         fn run(&mut self, stopped: &AtomicBool, emit: impl Fn(Vec<i16>)) -> Result<()> {
             while !stopped.load(Ordering::Acquire) {
-                if !self.update_focus()? {
+                let Some(generation) = self.update_focus()? else {
                     thread::sleep(Duration::from_millis(20));
                     continue;
-                }
+                };
                 // SAFETY: Kurze Wartezeit am eigenen Ereignis, damit auch
                 // bei Stille Fokuswechsel und Abbruch erkannt werden.
                 match unsafe { WaitForSingleObject(*self.event, 20) } {
@@ -301,7 +309,7 @@ mod native {
                 }
                 while !stopped.load(Ordering::Acquire) && self.read_packet()? {}
                 if let Some(chunk) = self.chunks.latest.take()
-                    && self.update_focus()?
+                    && self.update_focus()? == Some(generation)
                     && !stopped.load(Ordering::Acquire)
                 {
                     emit(chunk);
@@ -313,7 +321,7 @@ mod native {
 
     impl Drop for Capture {
         fn drop(&mut self) {
-            if self.running {
+            if self.running.is_some() {
                 // SAFETY: Der Client ist noch gültig und auf seinem Aufnahmethread.
                 let _ = unsafe { self.client.Stop() };
             }
@@ -345,6 +353,7 @@ mod native {
     /// den Aufnahmethread nicht blockieren. Drop beendet die Aufnahme.
     pub(crate) fn start_game_audio(
         game: GameWindow,
+        generation: CurrentGeneration,
         emit: impl Fn(Vec<i16>) + Send + 'static,
     ) -> Result<GameAudio> {
         let (ready, started) = mpsc::sync_channel(0);
@@ -352,7 +361,7 @@ mod native {
         let stop = stopped.clone();
         let worker = thread::Builder::new()
             .name("spielton".into())
-            .spawn(move || match Capture::open(game) {
+            .spawn(move || match Capture::open(game, generation) {
                 Ok(mut capture) => {
                     if ready.send(Ok(())).is_ok() {
                         let _ = capture.run(&stop, emit);

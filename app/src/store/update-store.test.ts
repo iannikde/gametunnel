@@ -263,7 +263,12 @@ describe("Updates installieren", () => {
 
   it("zeigt eine gleichzeitig eintreffende Einladung erst nach der Rückfrage und installiert bei Abbruch nichts", async () => {
     await start(major);
-    invoke.mockResolvedValueOnce({ start_error: null }).mockResolvedValueOnce([]).mockResolvedValueOnce(null);
+    invoke.mockImplementation(async (command) => {
+      if (command === "app_info") return { start_error: null };
+      if (command === "profiles") return [];
+      if (command === "stream_settings") return { resolution: "p1080", fps: "30" };
+      return null;
+    });
     await useAppStore.getState().start();
     const question = { title: "Wechseln?", description: "Neue Hauptversion", confirmLabel: "Installieren" };
     const pending = get().install(major.version, () => useConfirmStore.getState().ask(question));

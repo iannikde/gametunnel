@@ -50,6 +50,10 @@ pub enum WebError {
         "Der Relay-Test konnte keine Verbindung aufbauen. Prüfe dein Relay und versuche es erneut."
     )]
     RelayUnavailable,
+    #[error("Die Streamqualität konnte nicht gelesen werden")]
+    ReadSettings,
+    #[error("Die Streamqualität konnte nicht gespeichert werden")]
+    SaveSettings,
 }
 
 pub(crate) fn random_id() -> Result<String, WebError> {
@@ -81,6 +85,9 @@ pub struct WebGame {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fps: Option<StreamFps>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -139,6 +146,7 @@ impl HostedGame {
                 full_guests: None,
                 resolution: None,
                 fps: None,
+                paused: None,
             },
             target: WebTarget::Http(target),
             cancel: CancellationToken::new(),
@@ -169,6 +177,7 @@ impl HostedGame {
                 }),
                 resolution: (session.mode() != CouchMode::Pong).then(|| session.resolution()),
                 fps: Some(session.fps()),
+                paused: Some(session.paused()),
             },
             cancel: session.cancellation(),
             target: WebTarget::Couch(session),
@@ -244,7 +253,7 @@ pub struct WebAccess {
     id: String,
     cancel: CancellationToken,
     // Beim letzten lokalen Browserzugriff auch beide Test-Endpunkte beenden.
-    relay_test: Option<std::sync::Arc<tokio_util::sync::DropGuard>>,
+    _test_guard: Option<std::sync::Arc<tokio_util::sync::DropGuard>>,
 }
 
 impl WebAccess {
@@ -253,12 +262,8 @@ impl WebAccess {
             conn,
             id: grant.invite.id.clone(),
             cancel: grant.cancel.clone(),
-            relay_test: Some(std::sync::Arc::new(grant.cancel.clone().drop_guard())),
+            _test_guard: Some(std::sync::Arc::new(grant.cancel.clone().drop_guard())),
         }
-    }
-
-    pub(crate) fn is_relay_test(&self) -> bool {
-        self.relay_test.is_some()
     }
 
     pub(crate) fn find(access: &[Self], id: &str) -> Option<Self> {
@@ -288,7 +293,7 @@ impl WebAccess {
                     conn: conn.clone(),
                     id: invite.id.clone(),
                     cancel: session.child_token(),
-                    relay_test: None,
+                    _test_guard: None,
                 });
             }
         }

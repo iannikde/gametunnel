@@ -4,11 +4,13 @@ import * as couch from "../requests/couch";
 import * as host from "../requests/host";
 import { useCouchStore } from "./couch-store";
 import { useHostStore } from "./host-store";
+import { useStreamStore } from "./stream-store";
 import { usePongStore } from "./pong-store";
 import { useUpdateStore } from "./update-store";
 
 vi.mock("../requests/couch", () => ({
   couchOptions: vi.fn(),
+  couchQuality: vi.fn(async () => [null, null]),
   installDriver: vi.fn(),
   couchStatus: vi.fn(),
   couchStart: vi.fn(async () => [null, null]),
@@ -43,6 +45,7 @@ const hosting = useHostStore.getState;
 describe("Couch-Koop", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useStreamStore.setState(useStreamStore.getInitialState(), true);
     usePongStore.setState(usePongStore.getInitialState(), true);
     setup().reset();
     useUpdateStore.setState(useUpdateStore.getInitialState(), true);
@@ -87,17 +90,17 @@ describe("Couch-Koop", () => {
     expect(hosting().dialog).toBeNull();
   });
 
-  it("startet mit den gewählten Streamwerten und setzt sie je Runde zurück", async () => {
+  it("behält die gewählten Streamwerte für weitere Runden", async () => {
     hosting().openDialog("add-server", "window");
     await setup().refresh();
-    expect(setup()).toMatchObject({ resolution: "p1080", fps: "30" });
+    expect(useStreamStore.getState().settings).toEqual({ resolution: "p1080", fps: "30" });
     setup().choose("123");
-    setup().setResolution("p720");
-    setup().setFps("60");
+    await useStreamStore.getState().choose(null, "balanced");
     expect(await setup().startWindow(async () => true)).toBe(true);
     expect(couch.couchStart).toHaveBeenCalledExactlyOnceWith("123", false, "p720", "60");
     setup().reset();
-    expect(setup()).toMatchObject({ resolution: "p1080", fps: "30" });
+    expect(useStreamStore.getState().settings).toEqual({ resolution: "p720", fps: "60" });
+    expect(setup()).toMatchObject({ windowId: "", shareAudio: false });
   });
 
   it("verwirft eine Bestätigung, wenn sich die Bildrate in der Zwischenzeit geändert hat", async () => {
@@ -105,7 +108,7 @@ describe("Couch-Koop", () => {
     await setup().refresh();
     setup().choose("123");
     const pending = setup().startWindow(async () => true);
-    setup().setFps("15");
+    await useStreamStore.getState().customize(null, { fps: "15" });
     expect(await pending).toBe(false);
     expect(couch.couchStart).not.toHaveBeenCalled();
   });

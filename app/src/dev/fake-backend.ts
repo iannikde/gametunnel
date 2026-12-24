@@ -2,7 +2,7 @@
 // Nur für `pnpm dev` ohne Tauri, nie im fertigen Programm.
 import type { Platform } from "../requests/client";
 import type { ChatView } from "../requests/chat";
-import type { CouchOptions, DriverResult, SplitLayout, StreamFps, StreamResolution } from "../requests/couch";
+import type { CouchOptions, DriverResult, SplitLayout, StreamFps, StreamResolution, StreamSettings } from "../requests/couch";
 import type { AppInfo } from "../requests/generated/AppInfo";
 import type { FriendStatus } from "../requests/generated/FriendStatus";
 import type { GameProfile } from "../requests/generated/GameProfile";
@@ -136,6 +136,7 @@ export function fakePlatform(): Platform {
   let showPeerVersions = false;
   let relay: string | null = null;
   let pongEnabled = false;
+  let quality: StreamSettings = { resolution: "p1080", fps: "30" };
   const testId = crypto.randomUUID();
   let selfId: string | null = null;
   let localHttps: HttpsStatus = "missing";
@@ -300,17 +301,22 @@ export function fakePlatform(): Platform {
       changed();
       return null;
     },
-    set_couch_fps: ({ gameId, fps }) => {
+    stream_settings: () => ({ ...quality }),
+    couch_quality: ({ gameId, resolution, fps }) => {
       const game = host.web_games.find((item) => item.id === gameId);
-      if (!game?.fps) return invalid("Die Runde ist beendet.");
-      game.fps = fps as StreamFps;
-      changed();
+      if (gameId !== null && !game?.couch) return invalid("Die Runde ist beendet.");
+      quality = { resolution: game?.couch === "pong" ? quality.resolution : (resolution as StreamResolution), fps: fps as StreamFps };
+      if (game) {
+        if (game.couch !== "pong") game.resolution = quality.resolution;
+        game.fps = quality.fps;
+        changed();
+      }
       return null;
     },
-    couch_resolution: ({ gameId, resolution }) => {
+    couch_pause: ({ gameId, paused }) => {
       const game = host.web_games.find((item) => item.id === gameId);
-      if (!game?.resolution) return invalid("Die Runde ist beendet.");
-      game.resolution = resolution as StreamResolution;
+      if (!game?.couch) return invalid("Die Runde ist beendet.");
+      game.paused = !!paused;
       changed();
       return null;
     },

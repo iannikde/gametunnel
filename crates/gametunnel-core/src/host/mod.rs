@@ -3,6 +3,9 @@
 
 pub mod limiter;
 mod relay_test;
+mod stream;
+
+pub use stream::StreamSettings;
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
@@ -603,7 +606,11 @@ impl HostService {
             .ok_or(WebError::UnknownGame)?;
         let session = access.web_session(friend_id)?;
         access.check_guest(game, friend_id)?;
-        session.replace_grant(game_id, Some(game.grant(friend_id, &session.removed)?));
+        let mut grant = game.grant(friend_id, &session.removed)?;
+        if let WebTarget::Couch(room) = &mut grant.target {
+            room.attach_viewer(crate::couch::ViewerContext::guest(session.conn.clone()));
+        }
+        session.replace_grant(game_id, Some(grant));
         Ok(())
     }
 

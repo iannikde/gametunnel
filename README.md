@@ -116,18 +116,31 @@ Das Spiel muss schon lokalen Mehrspielerbetrieb mit einem zweiten Controller unt
 - Wechsle ins Spiel. Dein Gast klickt auf **Annehmen**, lässt kurz beide Sticks und alle Tasten los und wählt im Browser **Controller aktivieren**. Wenn du Ton freigegeben hast und das Spiel Ton liefert, erscheint **Ton an**. Zum Beitreten kann er **Start** oder **A** ausprobieren. An der Tastatur entsprechen ihnen **Enter** und **J**. Der Gast kann ein Standard-Gamepad oder die eingeblendete Tastenbelegung verwenden.
 - Bild, Spielton und Steuerung pausieren beim Wechsel in ein anderes Fenster. Mit **Beenden** in GameTunnel stoppst du die Freigabe und trennst die Controller. Alle Einladungen der Runde verfallen. Für die nächste Runde musst du erneut einladen und jeder Gast erneut annehmen. Spiele mit exklusivem Vollbild, gesperrter Aufnahme oder fehlender Erkennung nachträglich angeschlossener Controller können scheitern. Ein erfolgreicher Test mit LEGO unter Windows steht aus.
 
-### Auflösung und Bildrate wählen
+### Streamqualität und Pause
 
-Unter **Max. Bildrate** wählst du für die ganze Runde 15, 30 oder 60 FPS. Standard sind 30 FPS. Du kannst die Einstellung vor dem Start und später unter **Meine Spiele** ändern. 60 FPS sind ein Zielwert. Wie viele Bilder ankommen, hängt vom Spiel, der Kodierung, der Verbindung und dem Browser ab. Wenn es stockt, probiere zuerst 30 FPS oder eine kleinere Auflösung.
+Wähle die **Streamqualität** vor dem Start oder während der Runde unter **Meine Spiele**. GameTunnel merkt sich Auflösung und Bildrate auf diesem PC. Fenster, Ausschnitte, Einladungen und die Tonfreigabe wählst du in jeder Runde neu.
 
-Vor dem Start und später unter **Meine Spiele → Auflösung** stehen 1080p (Full HD), 720p, 540p, 360p und **Automatisch** zur Wahl. Beim Umschalten bleiben Spieler und Einladungen erhalten. Die Auswahl gilt für das ganze Fenster. Bei 1920 × 1080 Pixeln und der Voreinstellung 1080p bleibt eine linke Hälfte also 960 × 1080 Pixel groß, eine obere Hälfte 1920 × 540. Kleinere Quellen werden nicht hochgerechnet. Stockt der Stream, probiere **Automatisch**. Dann passt sich die Auflösung für jeden Gast einzeln an.
+| Profil | Bildgröße | Max. Bildrate |
+|---|---|---|
+| Datensparend | 540p | 30 FPS |
+| Ausgeglichen | 720p | 60 FPS |
+| Hohe Qualität | 1080p | 60 FPS |
+| Automatisch | je Gast angepasst | 15 bis 60 FPS je Gast |
+| Benutzerdefiniert | 360p, 540p, 720p, 1080p oder automatisch | 15, 30, 60 FPS oder automatisch |
+
+Beim ersten Start sind 1080p und 30 FPS eingestellt. Die Bildgröße bezieht sich auf das ganze Fenster. Bei 1920 × 1080 Pixeln und 1080p bleibt eine linke Hälfte also 960 × 1080 Pixel groß, eine obere Hälfte 1920 × 540. Kleinere Quellen behalten ihre Größe. Pong hat eine feste Bildgröße von 640 × 360 Pixeln. Wie viele Bilder ankommen, hängt von Spiel, PC und Verbindung ab.
+
+Mit **Stream pausieren** unterbrichst du Bild, Ton und Eingaben der Gäste. Dein Spielfenster bleibt unverändert. Das Spiel kann dabei weiterlaufen. Mit **Fortsetzen** und dem Wechsel zurück ins Spiel geht es für dieselben Gäste weiter. Lass vorher kurz Tasten und Sticks los.
+
+Gäste können im Browser über das Diagrammsymbol oder **F8** die Statistik einblenden. Sie zeigt die gezeichneten Bilder pro Sekunde, die tatsächliche Bildgröße, die Datenrate der Bilder, den Verbindungsweg und dessen Ping. Die Bewertung ist eine Orientierung. Zum gesamten Eingabeverzug tragen auch das Spiel und die Bildverarbeitung bei.
 
 ### Gastansicht auf einem PC testen
 
 1. Schalte in den Einstellungen unter **Pong** den Schalter **Mich selbst einladen** ein. Er ist standardmäßig aus. Für den Test allein brauchst du weder ein Host-Passwort noch einen zweiten PC.
 2. Starte eine Couch-Koop-Runde. Bei **Bild aufteilen** weist du **Ich (Relay-Test)** einen Gastplatz zu. Für einen Test ohne Treiber kannst du zusätzlich **Pong** einschalten und den ersten Spieltab geöffnet lassen.
 3. Wähle unter **Meine Spiele → Einladen** den Eintrag **Ich (Relay-Test)** und bestätige mit **Annehmen**. Richte auf Nachfrage lokales HTTPS ein.
-4. Bei einem Spielfenster stellst du den Browser daneben oder auf einen zweiten Monitor und wechselst selbst ins Spiel. Solange das Spiel im Hintergrund ist, pausiert die Aufnahme. Im Testbrowser siehst du die gezeichneten Bilder pro Sekunde und den Datenverbrauch der JPEG-Bilder in Mbit/s.
+4. Bei einem Spielfenster stellst du den Browser daneben oder auf einen zweiten Monitor und wechselst selbst ins Spiel. Solange das Spiel im Hintergrund ist, pausiert die Aufnahme. Lass den Test-Tab sichtbar.
+5. Nach rund 30 Sekunden mit laufendem Bild siehst du die Durchschnittswerte. Mit **Empfehlung übernehmen** gilt das Profil für die aktuelle Runde und für künftige Streams. Du kannst auch **Erneut testen** wählen. Nur der eigene Testgast kann eine Empfehlung übernehmen.
 
 Der Stream läuft tatsächlich über das aktive Relay und benötigt sowohl Upload als auch Download. Er bildet die Verbindung zu einem entfernten Freund nur näherungsweise ab. Das Relay muss die beiden temporären Test-IDs zulassen. Ohne erreichbares Relay startet der Test nicht. Schalte **Mich selbst einladen** wieder aus, um den Test zu trennen, oder beende die Runde.
 

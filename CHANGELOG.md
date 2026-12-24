@@ -2,8 +2,12 @@
 
 ## Unveröffentlicht
 
-- Für Couch-Koop kannst du vor dem Start und während der Runde zwischen 15, 30 und 60 FPS wählen. 30 FPS bleiben voreingestellt.
-- Aktiviere in den Einstellungen „Mich selbst einladen“, um deine Gastansicht auf demselben PC über ein Relay zu testen. Im Browser siehst du die gemessene Bildrate und die Datenrate der Bilder.
+Für Couch-Koop aktualisiere den Host. Stabil bleibt 0.3.0.
+
+- Wähle bis zu 60 FPS oder ein Qualitätsprofil. „Automatisch“ passt Bildgröße und Bildrate je Gast an. GameTunnel merkt sich deine Wahl.
+- Pausiere Bild, Ton und Steuerung ohne neue Einladung.
+- Gäste sehen mit F8 Bildrate, Auflösung, Datenrate und Ping.
+- Aktiviere „Mich selbst einladen“ und teste über das Relay. Nach 30 Sekunden kannst du die Empfehlung übernehmen.
 
 ## 0.3.1-experimental.4 – Vorabversion
 

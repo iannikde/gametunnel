@@ -6,6 +6,7 @@
   --right: #ff886e;
   --line: #364263;
   --gold: #ffda5c;
+  --good: #63e9c2;
   font: 16px/1.45 "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   background: #070b19;
@@ -37,10 +38,11 @@ button {
 }
 button:hover { background: #304468 }
 button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px }
-button:disabled { opacity: .55; cursor: default }
-#expand { display: grid; place-items: center; width: 44px; padding: 0 }
+button:disabled, button[aria-disabled=true] { opacity: .65; cursor: default }
+#expand, #statistics { display: grid; place-items: center; min-width: 44px; padding: 0 }
+#statistics[aria-expanded=true] { color: var(--text); border-color: var(--muted) }
 #connection { color: var(--muted); font-weight: 600; text-align: right }
-.live #connection { color: #63e9c2 }
+.live #connection { color: var(--good) }
 section { border: 2px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 14px 40px #0205146b }
 #teams {
   padding: 14px 3%;
@@ -56,13 +58,36 @@ canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-a
   position: absolute;
   left: max(10px, env(safe-area-inset-left));
   bottom: max(10px, env(safe-area-inset-bottom));
-  padding: 3px 8px;
+  padding: 5px 10px;
+  max-width: calc(100% - 20px);
   border-radius: 8px;
-  background: #070b19db;
-  font-size: .8rem;
+  background: #070b19ed;
+  font-size: .85rem;
   font-variant-numeric: tabular-nums;
+  contain: layout style paint;
   pointer-events: none;
 }
+.summary { display: flex; flex-wrap: wrap; column-gap: 10px; align-items: center }
+#quality { font-weight: 650 }
+#quality[data-state=good] { color: var(--good) }
+#quality[data-state=fair] { color: var(--gold) }
+#quality[data-state=poor] { color: var(--right) }
+#route, #progress, #average, #scope { color: var(--muted) }
+#report {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: .9rem;
+}
+#report p, #report-title { margin: 0 }
+#report-title { font-size: 1rem }
+#report .tools { flex-wrap: wrap; gap: 6px }
+#recommendation { font-weight: 650 }
+#apply { background: var(--text); color: #070b19 }
 #panel {
   position: absolute; inset: 0; display: grid; align-content: center; justify-items: center;
   text-align: center; background: #080e22db; padding: 16px; font-size: clamp(1rem, 2vw, 1.3rem)
@@ -75,7 +100,12 @@ footer { margin-top: 6px; color: var(--muted) }
   footer { flex-wrap: wrap; gap: 0 }
   #teams { padding: 10px; gap: 4px }
   output { max-width: 48% }
-  header { gap: 4px }
+  header { gap: 4px; flex-wrap: wrap }
+  .tools { gap: 6px; flex-wrap: wrap }
+  #connection { margin-right: auto }
+}
+@media (max-width: 520px) {
+  .tools { width: 100% }
 }
 @media (orientation: landscape) and (max-height: 500px) {
   main { width: min(98vw, (100svh - 126px) * 1.7778); padding: 0 }
@@ -87,7 +117,8 @@ footer { margin-top: 6px; color: var(--muted) }
 #sound { white-space: nowrap }
 #shrink { display: none }
 :root:fullscreen { height: 100dvh; overflow: hidden }
-:root:fullscreen :is(header, footer, #teams) { display: none }
+:root:fullscreen :is(header, footer, #teams, #report) { display: none }
+:root:fullscreen #metrics { max-width: calc(100% - 66px) }
 :root:fullscreen :is(body, main, section, .screen) {
   display: block;
   width: 100%;

@@ -869,6 +869,29 @@ async fn couch_is_exclusive_and_relays_frames_and_one_gamepad() {
     let renewed = next_invite(&bob, &other.id).await;
     assert!(bob.web_access(&ep.id(), &other.id).is_err());
     let access = bob.web_access(&ep.id(), &renewed.id).unwrap();
+    let mut guest = open_pad(&access, "/pad", "window:guest").await;
+    guest.send(Message::text("stats")).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let frame = guest.next().await.unwrap().unwrap();
+            if let Some(stats) = frame.to_text().unwrap().strip_prefix("stats:") {
+                let info: serde_json::Value = serde_json::from_str(stats).unwrap();
+                assert_eq!(info["path"], "direct");
+                assert_eq!(info["test"], false);
+                assert!(info["ping"].is_number());
+                assert_eq!(info["fps"], "30");
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    // Ein echter Gast darf auch mit aktivierter Selbsteinladung beim Host
+    // ausschließlich seine Werte lesen, keine Qualität für die Runde setzen.
+    guest.send(Message::text("apply:balanced")).await.unwrap();
+    assert_stream_closed(guest).await;
+    assert_eq!(host.stream_settings().unwrap(), Default::default());
+    assert_eq!(fresh.fps(), Default::default());
     let guest = open_pad(&access, "/pad", "window:guest").await;
     host.set_enabled(false).unwrap();
     assert!(fresh.stopped());

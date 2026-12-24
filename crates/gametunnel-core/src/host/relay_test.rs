@@ -84,7 +84,7 @@ impl HostService {
         guest: &EndpointId,
         game_id: &str,
     ) -> Result<WebAccess, WebError> {
-        let grant = self.reserve_self_test(guest, game_id)?;
+        let mut grant = self.reserve_self_test(guest, game_id)?;
         let stop = grant.cancel.clone();
         let pending = stop.clone().drop_guard();
         let link = tokio::select! {
@@ -94,6 +94,24 @@ impl HostService {
                 result.map_err(|_| WebError::RelayUnavailable)??
             }
         };
+        // Nur dieser lokale, kurzlebige Gast darf eine Empfehlung übernehmen.
+        // Ein URL-Fragment oder eine Nachricht eines Freundes reicht dafür nie.
+        let WebTarget::Couch(room) = &mut grant.target else {
+            return Err(WebError::UnknownGame);
+        };
+        let host = std::sync::Arc::downgrade(&self.inner);
+        let id = game_id.to_owned();
+        let cancel = stop.clone();
+        room.attach_viewer(crate::couch::ViewerContext::relay_test(
+            link.host_conn.clone(),
+            move |settings| {
+                host.upgrade().is_some_and(|inner| {
+                    HostService { inner }
+                        .apply_stream_settings(&id, settings, Some(&cancel))
+                        .is_ok()
+                })
+            },
+        ));
         let access = WebAccess::relay_test(link.guest_conn, &grant);
         let forwarder = HostForwarder::new(Ipv4Addr::LOCALHOST.into(), PortGrants::default())
             .with_web(watch::channel(vec![grant]).1);
@@ -249,7 +267,6 @@ mod tests {
         let game = &status.web_games[0].id;
         assert!(host.local_web_game(game).is_err());
         let access = host.open_self_test(&guest, game).await.unwrap();
-        assert!(access.is_relay_test());
         assert!(host.snapshot().friends.is_empty());
         timeout(wait, async {
             let (send, recv) = access.open().await.unwrap();
@@ -258,6 +275,25 @@ mod tests {
             request.headers_mut().insert("origin", format!("https://{origin}").parse().unwrap());
             let (mut socket, _) = client_async(request, tokio::io::join(recv,send)).await.unwrap();
             assert_eq!(socket.next().await.unwrap().unwrap(), Message::text("split:2:guest"));
+            socket.send(Message::text("stats")).await.unwrap();
+            loop {
+                let message = socket.next().await.unwrap().unwrap();
+                let text = message.to_text().unwrap();
+                if let Some(stats) = text.strip_prefix("stats:") {
+                    let stats: serde_json::Value = serde_json::from_str(stats).unwrap();
+                    assert_eq!(stats["path"], "relay");
+                    assert!(stats["ping"].is_number());
+                    assert!(stats.get("remote").is_none());
+                    assert_eq!(stats["test"], true);
+                    break;
+                }
+            }
+            socket.send(Message::text("apply:balanced")).await.unwrap();
+            while socket.next().await.unwrap().unwrap() != Message::text("applied:balanced") {}
+            let saved = host.stream_settings().unwrap();
+            assert_eq!(saved.resolution, crate::couch::StreamResolution::P720);
+            assert_eq!(saved.fps, crate::couch::StreamFps::Fps60);
+            assert_eq!(host.snapshot().web_games[0].fps, Some(saved.fps));
             assert!(room.stream_height(0).is_none());
             assert!(room.stream_height(1).is_some());
             room.frame(vec![7]);

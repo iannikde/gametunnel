@@ -28,7 +28,9 @@ type CmdResult<T> = Result<T, CommandError>;
 impl From<WebError> for CommandError {
     fn from(error: WebError) -> Self {
         match error {
-            WebError::Randomness => Self::failed(error.to_string()),
+            WebError::Randomness | WebError::ReadSettings | WebError::SaveSettings => {
+                Self::failed(error.to_string())
+            }
             _ => Self::invalid(error.to_string()),
         }
     }

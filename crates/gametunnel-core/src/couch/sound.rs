@@ -26,7 +26,7 @@ pub(super) enum Ticket {
 
 pub(super) struct Sound {
     pub ticket: watch::Sender<Ticket>,
-    chunks: broadcast::Sender<Bytes>,
+    chunks: broadcast::Sender<(u64, Bytes)>,
     pub(super) permit: Semaphore,
 }
 
@@ -45,7 +45,7 @@ impl Sound {
         self.ticket.send_replace(Ticket::Closed);
     }
 
-    fn send(&self, bytes: &Bytes) {
+    fn send(&self, generation: u64, bytes: &Bytes) {
         // Ohne aktiven Browser erzeugt der Adapter weder Berechtigungen
         // noch eine Aufzeichnung. Nur das erste Paket meldet den Ton an.
         if self.ticket.receiver_count() == 0 {
@@ -61,7 +61,7 @@ impl Sound {
             *ticket = Ticket::Active(key);
             true
         });
-        let _ = self.chunks.send(bytes.clone());
+        let _ = self.chunks.send((generation, bytes.clone()));
     }
 }
 
@@ -71,12 +71,15 @@ impl Session {
         if samples.len() != 480 || self.stopped() || self.mode() == CouchMode::Pong {
             return;
         }
+        let Some(generation) = self.stream_generation() else {
+            return;
+        };
         let bytes: Bytes = samples.into_iter().flat_map(i16::to_le_bytes).collect();
         if self.mode() == CouchMode::Window {
-            self.0.sound.send(&bytes);
+            self.0.sound.send(generation, &bytes);
         }
         for (_, guest) in &self.0.guests {
-            guest.0.sound.send(&bytes);
+            guest.0.sound.send(generation, &bytes);
         }
     }
 }
@@ -113,9 +116,9 @@ pub(crate) async fn play_sound<S: AsyncRead + AsyncWrite + Unpin>(io: S, session
             tokio::select! {
                 _ = tokio::time::sleep_until(last_ack + Duration::from_secs(2)), if pending > 0 => return,
                 packet = chunks.recv() => {
-                    let Ok(bytes) = packet else { continue };
+                    let Ok((generation, bytes)) = packet else { continue };
                     // Bei Rückstau verwerfen wir alte Töne, statt sie nachzuspielen.
-                    if pending >= 6 { continue; }
+                    if pending >= 6 || session.stream_generation() != Some(generation) { continue; }
                     if !matches!(timeout(Duration::from_millis(250),socket.send(Message::binary(bytes))).await,Ok(Ok(()))) { return; }
                     if pending == 0 { last_ack = tokio::time::Instant::now(); }
                     pending += 1;
@@ -131,7 +134,7 @@ pub(crate) async fn play_sound<S: AsyncRead + AsyncWrite + Unpin>(io: S, session
     };
     tokio::select! {
         biased;
-        _ = room.stop.cancelled() => {},
+        _ = room.round.stop.cancelled() => {},
         _ = ticket.changed() => {},
         _ = stream => {},
     }

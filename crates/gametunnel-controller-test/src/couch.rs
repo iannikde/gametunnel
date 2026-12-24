@@ -205,10 +205,14 @@ pub fn preview_window(id: u64) -> Result<(Vec<u8>, u32, u32)> {
         .map_err(|_| anyhow::anyhow!("Die Vorschau ist abgebrochen."))?
 }
 
+pub(crate) type CurrentGeneration = std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>;
+
 /// Ausgabe nach der lokalen Bestätigung. Nur aktive Plätze benötigen ein Bild.
 pub struct StreamOutput {
     /// Nur explizit bestätigte Gäste, in Platzreihenfolge ab Spieler 2.
     pub full_window: Vec<bool>,
+    /// Keine Aufnahme in der Pause. Beim Fortsetzen beginnt eine neue Generation.
+    pub generation: CurrentGeneration,
     /// Für die gesamte Aufnahme. Der Host kann die Bildrate live ändern.
     pub frame_interval: Box<dyn Fn() -> Duration + Send + Sync>,
     pub height: Box<dyn Fn(usize) -> Option<u32> + Send + Sync>,
@@ -302,10 +306,9 @@ fn play(
     }
     status("Controller bereit. Wechsle mit Alt+Tab ins Spiel.".into());
     let requested = output.sound.is_some();
-    let audio = output
-        .sound
-        .take()
-        .and_then(|emit| crate::audio::start_game_audio(game.clone(), emit).ok());
+    let audio = output.sound.take().and_then(|emit| {
+        crate::audio::start_game_audio(game.clone(), output.generation.clone(), emit).ok()
+    });
 
     let status = move |mut text: String| {
         if requested && audio.as_ref().is_none_or(|guard| guard.is_finished()) {
@@ -321,7 +324,7 @@ fn play(
         let video =
             scope.spawn(|| capture::stream(&game, stopped, &gate, &output, status, split.as_ref()));
         'playing: while !video.is_finished() {
-            let focused = game.foreground()?;
+            let focused = game.foreground()? && (output.generation)().is_some();
             if !focused {
                 gate.pause();
             }
