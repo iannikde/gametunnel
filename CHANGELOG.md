@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+## 0.3.1-experimental.5 – Vorabversion
+
 Für Couch-Koop aktualisiere den Host. Stabil bleibt 0.3.0.
 
 - Wähle bis zu 60 FPS oder ein Qualitätsprofil. „Automatisch“ passt Bildgröße und Bildrate je Gast an. GameTunnel merkt sich deine Wahl.
