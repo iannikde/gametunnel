@@ -45,7 +45,7 @@ Wenn du das Fenster schließt, läuft GameTunnel im Infobereich weiter. Über da
 
 Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich automatisch.
 
-**Freunde:** Nach einer angenommenen Einladung seht ihr euch gegenseitig in der Liste unter **Hosten** und **Mitspielen**. „Online“ heißt, dass GameTunnel bei der anderen Person läuft. „Hostet gerade“ steht dabei, wenn du dort mitspielen kannst. Nach dem Öffnen der App kann es bis zu einer Minute dauern, bis alle erscheinen. Die Freundschaft allein gibt keinen Zugriff auf Spiele. Möchtest du jemanden einladen, bei dem du bisher nur mitgespielt hast, schickst du ihm einmal deinen eigenen Link und dein Passwort. Für die gemeinsame Liste brauchen beide eine Version nach 0.3.1-experimental.5.
+**Freunde:** Nach einer angenommenen Einladung seht ihr euch gegenseitig in der Liste unter **Hosten** und **Mitspielen**. „Online“ heißt, dass GameTunnel bei der anderen Person läuft. „Hostet gerade“ steht dabei, wenn du dort mitspielen kannst. Nach dem Öffnen der App kann es bis zu einer Minute dauern, bis alle erscheinen. Die Freundschaft allein gibt keinen Zugriff auf Spiele. Möchtest du jemanden einladen, bei dem du bisher nur mitgespielt hast, schickst du ihm einmal deinen eigenen Link und dein Passwort. Für die gemeinsame Liste brauchen beide mindestens 0.3.1-experimental.6.
 
 Mit **Einstellungen → Versionen anderer anzeigen** siehst du die GameTunnel-Version deiner verbundenen Freunde unter **Hosten** und **Mitspielen**. Der Schalter ist anfangs aus und betrifft nur deine Anzeige. Beide Seiten teilen ihre Version beim Verbindungsaufbau mit. Bei älteren Apps ohne Versionsangabe bleibt der gewohnte Status stehen.
 

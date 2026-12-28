@@ -76,7 +76,7 @@ export function fakePlatform(): Platform {
       {
         id: OTHER_ID,
         name: "Max",
-        app_version: "0.3.1-experimental.5",
+        app_version: "0.3.1-experimental.6",
         online: true,
         web_supported: true,
         path: { kind: "direct", remote: "[2a02::1]:50665", rtt_ms: 18 },
@@ -94,7 +94,7 @@ export function fakePlatform(): Platform {
       {
         id: OTHER_ID,
         name: "Max",
-        app_version: "0.3.1-experimental.5",
+        app_version: "0.3.1-experimental.6",
         state: { kind: "online" },
         loopback: "127.0.0.2",
         loopback_fallback: false,
@@ -126,7 +126,7 @@ export function fakePlatform(): Platform {
       {
         id: FOURTH_ID,
         name: "Nina",
-        app_version: "0.3.1-experimental.5",
+        app_version: "0.3.1-experimental.6",
         state: { kind: "present" },
         loopback: "127.0.0.4",
         loopback_fallback: false,
@@ -140,10 +140,10 @@ export function fakePlatform(): Platform {
   const info: AppInfo = { version: "0.3.0", id: OWN_ID, invite_link: `gametunnel://join/${OWN_ID}`, start_error: null };
   // Das Beispielangebot erscheint erst nach Aktivierung. Die Vorschau lädt nichts herunter.
   const update: UpdateInfo = {
-    version: "0.3.1-experimental.5",
+    version: "0.3.1-experimental.6",
     experimental: true,
     major: false,
-    notes: "Wähle bis zu 60 FPS, pausiere den Stream und teste die Qualität über das Relay. Gäste sehen mit F8 die Statistik.",
+    notes: "Freunde sehen sich gegenseitig und sind online, sobald GameTunnel offen ist. Hosten muss dafür niemand.",
   };
   let experimental = false;
   let showPeerVersions = false;

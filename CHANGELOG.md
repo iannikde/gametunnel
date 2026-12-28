@@ -2,7 +2,9 @@
 
 ## Unveröffentlicht
 
-Für die gemeinsame Freundesliste aktualisiert beide PCs. Mit älteren Versionen läuft alles wie bisher weiter.
+## 0.3.1-experimental.6 – Vorabversion
+
+Für die gemeinsame Freundesliste aktualisiert beide PCs. Mit älteren Versionen läuft alles wie bisher weiter. Stabil bleibt 0.3.0.
 
 - Nach einer angenommenen Einladung seht ihr euch gegenseitig unter **Freunde**, in beiden Reitern.
 - „Online“ heißt jetzt: GameTunnel ist bei der anderen Person offen. Hosten muss dafür niemand. Auch der Chat geht ohne laufendes Hosten.
