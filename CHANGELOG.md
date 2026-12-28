@@ -2,6 +2,13 @@
 
 ## Unveröffentlicht
 
+Für flüssigere Couch-Koop-Bilder aktualisiere den Host.
+
+- Couch-Koop läuft gleichmäßiger. Die Aufnahme folgt dem Takt des Spiels, auch bei Bildschirmen über 60 Hz.
+- Der Stream braucht weniger Bandbreite.
+- Bei Gästen gehen durch kleine Schwankungen im Netz weniger Bilder verloren. Bei hohem Ping sind mehr Bilder pro Sekunde möglich.
+- F8 zeigt zusätzlich, wie viele Bilder das Spiel liefert, wie lange der Host dafür braucht und die längste Lücke.
+
 ## 0.3.1-experimental.6 – Vorabversion
 
 Für die gemeinsame Freundesliste aktualisiert beide PCs. Mit älteren Versionen läuft alles wie bisher weiter. Stabil bleibt 0.3.0.

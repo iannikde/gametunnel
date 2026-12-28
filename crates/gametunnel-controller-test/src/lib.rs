@@ -17,6 +17,8 @@ mod crop;
 mod driver;
 #[cfg(any(windows, test))]
 mod limits;
+#[cfg(any(windows, test))]
+mod pacing;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
@@ -26,6 +28,8 @@ mod trial;
 pub use couch::{StreamOutput, preview_window, run_split, run_window, validate_window, windows};
 #[cfg(windows)]
 pub use driver::{DriverStatus, driver_status, install_driver};
+#[cfg(windows)]
+pub use pacing::Timing;
 #[cfg(windows)]
 pub use platform::driver_present;
 #[cfg(windows)]

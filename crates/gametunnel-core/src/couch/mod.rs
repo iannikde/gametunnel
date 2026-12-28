@@ -8,7 +8,7 @@ mod viewer;
 use bytes::Bytes;
 use iroh::EndpointId;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicU8, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -81,6 +81,18 @@ impl StreamFps {
         };
         Duration::from_secs(1) / rate
     }
+}
+
+/// Mittelwerte der letzten Sekunde auf dem Host. Zusammen mit den Werten des
+/// Browsers zeigen sie, an welcher Stelle Bilder verloren gehen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CaptureTiming {
+    /// Bilder pro Sekunde, die Windows vom Spiel geliefert hat.
+    pub fps: u32,
+    /// Millisekunden, um ein Bild von der Grafikkarte zu holen.
+    pub copy: u32,
+    /// Millisekunden, um ein Bild zu verkleinern und zu komprimieren.
+    pub encode: u32,
 }
 
 /// XInput-Tasten, beide Sticks (LX, LY, RX, RY) und analoge Trigger (LT, RT).
@@ -204,6 +216,7 @@ struct Round {
     stop: CancellationToken,
     quality: watch::Sender<(StreamResolution, StreamFps)>,
     playback: watch::Sender<Playback>,
+    timing: Mutex<Option<CaptureTiming>>,
 }
 
 struct Inner {
@@ -395,6 +408,18 @@ impl Session {
         });
     }
 
+    pub fn set_capture_timing(&self, timing: CaptureTiming) {
+        *self.timing() = Some(timing);
+    }
+
+    fn timing(&self) -> MutexGuard<'_, Option<CaptureTiming>> {
+        self.0
+            .round
+            .timing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn split_guests(&self) -> impl Iterator<Item = &EndpointId> {
         self.0.guests.iter().map(|(id, _)| id)
     }
@@ -450,8 +475,9 @@ impl Session {
     fn frame_due(&self, now: Instant, interval: Duration) -> bool {
         let mut next = self.0.next_frame.lock().unwrap_or_else(|e| e.into_inner());
         let due = next.unwrap_or(now);
-        // Geringes Zittern um die Sollzeit darf kein ganzes Bild kosten.
-        if now + Duration::from_millis(2) < due {
+        // Zittern um die Sollzeit darf kein ganzes Bild kosten. Die Bilder
+        // kommen im Takt des Spiels und nicht mehr nach einer festen Uhr.
+        if now + interval / 8 < due {
             return false;
         }
         *next = Some(if due + interval <= now {

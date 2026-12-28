@@ -4,14 +4,19 @@ use crate::{
     couch::{GameWindow, StreamOutput},
     crop::{FramePlan, Image, Split},
     limits::output_size,
+    pacing::{Latest, Meter, Order, Pacer},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
+use std::cell::Cell;
 use std::sync::{
+    Mutex, PoisonError,
     atomic::{AtomicU8, Ordering},
-    mpsc::{Receiver, RecvTimeoutError, TryRecvError},
+    mpsc::{self, Receiver, RecvTimeoutError},
 };
+use std::thread;
 use std::time::{Duration, Instant};
 use windows::{
+    Foundation::{PropertyType, PropertyValue, TimeSpan, TypedEventHandler},
     Graphics::{
         Capture::{
             Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem,
@@ -20,7 +25,7 @@ use windows::{
         DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
         Imaging::{
             BitmapAlphaMode, BitmapBufferAccessMode, BitmapEncoder, BitmapInterpolationMode,
-            BitmapPixelFormat, SoftwareBitmap,
+            BitmapPixelFormat, BitmapPropertySet, BitmapTypedValue, SoftwareBitmap,
         },
         SizeInt32,
     },
@@ -38,12 +43,22 @@ use windows::{
             RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
         },
     },
-    core::{Interface, factory},
+    core::{Interface, factory, h},
 };
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const RETRY_INTERVAL: Duration = Duration::from_millis(33);
-const POOL_SIZE: i32 = 2;
+// Ein Bild wartet auf seinen Takt oder wird kopiert. Die übrigen Puffer
+// braucht Windows, sonst lässt es neue Bilder aus.
+const POOL_SIZE: i32 = 3;
+// Windows 11 ab 24H2 begrenzt die Aufnahme sonst selbst auf rund 60 Hz. Auf einem
+// Bildschirm mit 144 Hz bleibt dann nur etwa jedes dritte Bild. Den Takt bestimmt
+// hier der Pacer, 4 ms lassen bis 240 Hz alles durch. Einheit: 100 ns.
+const MIN_UPDATE_INTERVAL: TimeSpan = TimeSpan { Duration: 40_000 };
+// Dauert ein JPEG länger als ein Bildintervall, überlappen sich zwei Bilder.
+const ENCODERS: usize = 2;
+// Der Windows-Standard 0,9 braucht rund doppelt so viele Daten.
+const JPEG_QUALITY: f32 = 0.75;
 const MAX_PREVIEW_BYTES: u32 = 1024 * 1024;
 const MAX_FRAME_BYTES: u32 = 4 * 1024 * 1024;
 
@@ -128,10 +143,17 @@ struct Recording {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
+    /// Windows meldet hier jedes neue Bild. Die Anmeldung endet mit der Aufnahme.
+    arrived: Receiver<()>,
+    handler: i64,
+    /// Das jüngste noch nicht gesendete Bild.
+    held: Option<Direct3D11CaptureFrame>,
 }
 
 impl Drop for Recording {
     fn drop(&mut self) {
+        let _ = self.pool.RemoveFrameArrived(self.handler);
+        self.held = None;
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -159,28 +181,45 @@ impl Recording {
                 check?;
                 break size;
             }
-            std::thread::sleep(RETRY_INTERVAL);
+            thread::sleep(RETRY_INTERVAL);
         };
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, POOL_SIZE, size)?;
         let session = pool.CreateCaptureSession(item)?;
+        // Ein Platz genügt: Nach dem Signal liest receive() immer alle Bilder.
+        let (signal, arrived) = mpsc::sync_channel(1);
+        let handler = pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+            let _ = signal.try_send(());
+            Ok(())
+        }))?;
         let recording = Self {
             pool,
             session,
             size,
+            arrived,
+            handler,
+            held: None,
         };
+        // Ältere Windows-Versionen kennen den Wert nicht, dort bleibt alles wie bisher.
+        let _ = recording.session.SetMinUpdateInterval(MIN_UPDATE_INTERVAL);
         recording.session.SetIsCursorCaptureEnabled(false)?;
         recording.session.StartCapture()?;
         Ok(recording)
     }
 
-    fn next(
+    /// Wartet auf neue Bilder und behält davon nur das jüngste. Liefert die Anzahl.
+    fn receive(
         &mut self,
+        timeout: Duration,
         device: &IDirect3DDevice,
         split: Option<&Split>,
-    ) -> Result<Option<SoftwareBitmap>> {
+    ) -> Result<u32> {
+        ensure!(
+            self.arrived.recv_timeout(timeout) != Err(RecvTimeoutError::Disconnected),
+            "Windows hat die Fensteraufnahme beendet."
+        );
         // Höchstens den vorhandenen Puffer leeren. Auch übersprungene Bilder
-        // auf Größenwechsel prüfen, aber nur das jüngste von der GPU kopieren.
-        let mut latest: Option<Direct3D11CaptureFrame> = None;
+        // auf Größenwechsel prüfen, aber nur das jüngste behalten.
+        let mut count = 0;
         for _ in 0..POOL_SIZE {
             let frame = match self.pool.TryGetNextFrame() {
                 Ok(frame) => frame,
@@ -188,7 +227,7 @@ impl Recording {
                 Err(e) if e.code().is_ok() => break,
                 Err(e) => return Err(e.into()),
             };
-            if let Some(previous) = latest.take() {
+            if let Some(previous) = self.held.take() {
                 previous.Close()?;
             }
             let size = frame.ContentSize()?;
@@ -202,11 +241,17 @@ impl Recording {
                 frame.Close()?;
                 self.pool.Recreate(device, FORMAT, POOL_SIZE, size)?;
                 self.size = size;
-                return Ok(None);
+                return Ok(0);
             }
-            latest = Some(frame);
+            self.held = Some(frame);
+            count += 1;
         }
-        let Some(frame) = latest else {
+        Ok(count)
+    }
+
+    /// Holt das behaltene Bild von der Grafikkarte und gibt den Puffer frei.
+    fn copy(&mut self) -> Result<Option<SoftwareBitmap>> {
+        let Some(frame) = self.held.take() else {
             return Ok(None);
         };
         let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromSurfaceAsync(
@@ -233,7 +278,20 @@ fn encode(
     load: impl FnOnce(&BitmapEncoder) -> windows::core::Result<()>,
 ) -> Result<Vec<u8>> {
     let output = InMemoryRandomAccessStream::new()?;
-    let encoder = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &output)?.join()?;
+    let options = BitmapPropertySet::new()?;
+    options.Insert(
+        h!("ImageQuality"),
+        &BitmapTypedValue::Create(
+            &PropertyValue::CreateSingle(JPEG_QUALITY)?,
+            PropertyType::Single,
+        )?,
+    )?;
+    let encoder = BitmapEncoder::CreateWithEncodingOptionsAsync(
+        BitmapEncoder::JpegEncoderId()?,
+        &output,
+        &options,
+    )?
+    .join()?;
     load(&encoder)?;
     let transform = encoder.BitmapTransform()?;
     transform.SetInterpolationMode(BitmapInterpolationMode::Linear)?;
@@ -283,7 +341,8 @@ pub(crate) fn preview(game: &GameWindow) -> Result<(Vec<u8>, u32, u32)> {
             game.visible_selection()?,
             "Bitte das Spielfenster einblenden."
         );
-        if let Some(bitmap) = recording.next(&device, None)? {
+        recording.receive(RETRY_INTERVAL, &device, None)?;
+        if let Some(bitmap) = recording.copy()? {
             let (w, h) = (bitmap.PixelWidth()?, bitmap.PixelHeight()?);
             let bytes = jpeg(
                 &bitmap,
@@ -301,7 +360,6 @@ pub(crate) fn preview(game: &GameWindow) -> Result<(Vec<u8>, u32, u32)> {
             Instant::now() < deadline,
             "Keine Vorschau verfügbar. Wechsle im Spiel in den Fenstermodus."
         );
-        std::thread::sleep(RETRY_INTERVAL);
     }
 }
 
@@ -348,11 +406,12 @@ fn regions(
 fn deliver(
     bitmap: &SoftwareBitmap,
     split: Option<&Split>,
-    output: &StreamOutput,
+    height: impl Fn(usize) -> Option<u32>,
+    send: impl Fn(usize, Vec<u8>),
     active: impl Fn() -> Result<bool>,
 ) -> Result<bool> {
     let source = (bitmap.PixelWidth()?, bitmap.PixelHeight()?);
-    let plan = FramePlan::new(source, split, &output.height)?;
+    let plan = FramePlan::new(source, split, height)?;
     if let Some(split) = split
         && !plan.crops.is_empty()
     {
@@ -376,7 +435,7 @@ fn deliver(
             if !active()? {
                 return Ok(false);
             }
-            (output.frame)(image.seat, jpeg);
+            send(image.seat, jpeg);
         }
     }
     for (target, mut seats) in plan.whole {
@@ -389,12 +448,12 @@ fn deliver(
             if !active()? {
                 return Ok(false);
             }
-            (output.frame)(seat, bytes.clone());
+            send(seat, bytes.clone());
         }
         if !active()? {
             return Ok(false);
         }
-        (output.frame)(last, bytes);
+        send(last, bytes);
     }
     Ok(true)
 }
@@ -408,10 +467,16 @@ pub(crate) fn stream(
     split: Option<&Split>,
 ) -> Result<()> {
     let _apartment = Apartment::new()?;
+    // Auch die Kodierer prüfen vor jedem Bild, ob die Runde noch läuft.
+    let stopped = Mutex::new(stopped);
+    let stopping = |timeout| {
+        let stopped = stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        stopped.recv_timeout(timeout) != Err(RecvTimeoutError::Timeout)
+    };
     let active = |generation| -> Result<bool> {
         Ok((output.generation)() == Some(generation)
             && !gate.paused()
-            && stopped.try_recv() == Err(TryRecvError::Empty)
+            && !stopping(Duration::ZERO)
             && game.foreground()?)
     };
     let record = |generation| -> Result<()> {
@@ -429,32 +494,81 @@ pub(crate) fn stream(
             }
             Ok(true)
         };
-        let deadline = Instant::now() + Duration::from_secs(8);
-        let mut next_frame = Instant::now();
-        while current()? {
-            if let Some(bitmap) = recording.next(&device, split)? {
-                let delivered = deliver(&bitmap, split, output, current)?;
-                bitmap.Close()?;
-                if !delivered {
+        let latest = Latest::default();
+        let order = Order::default();
+        let meter = Meter::new(Instant::now());
+        // Kodiert unabhängig von der Aufnahme. Eine Pause, ein Fehler oder ein
+        // Absturz schließt die Übergabe und beendet damit alle Beteiligten.
+        let encode = || -> Result<()> {
+            let _closing = latest.close_on_drop();
+            let _apartment = Apartment::new()?;
+            while let Some((number, bitmap)) = latest.take() {
+                let start = Instant::now();
+                let sent = Cell::new(false);
+                let send = |seat, jpeg| {
+                    sent.set(true);
+                    order.send(seat, number, || (output.frame)(seat, jpeg));
+                };
+                if !deliver(&bitmap, split, &output.height, send, current)? {
                     break;
                 }
-                if gate.delivered() {
+                bitmap.Close()?;
+                if sent.get() {
+                    meter.encoded(start.elapsed());
+                }
+                gate.delivered();
+            }
+            Ok(())
+        };
+        let mut capture = || -> Result<()> {
+            let _closing = latest.close_on_drop();
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut pacer = Pacer::default();
+            let mut wait = RETRY_INTERVAL;
+            let mut number = 0u64;
+            let mut announced = false;
+            while !latest.closed() && current()? {
+                let frames = recording.receive(wait, &device, split)?;
+                meter.arrived(frames);
+                wait = RETRY_INTERVAL;
+                let now = Instant::now();
+                if recording.held.is_some() {
+                    let interval = (output.frame_interval)();
+                    if let Some(rest) = pacer.wait(now, interval, frames > 0) {
+                        wait = rest.min(RETRY_INTERVAL);
+                    } else if let Some(bitmap) = recording.copy()? {
+                        meter.copied(now.elapsed());
+                        pacer.sent(now, interval);
+                        latest.put((number, bitmap));
+                        number += 1;
+                    }
+                }
+                if let Some(timing) = meter.report(now) {
+                    (output.timing)(timing);
+                }
+                if !announced && gate.ready() {
+                    announced = true;
                     status("Spiel läuft.".into());
                 }
+                ensure!(
+                    gate.ready() || now < deadline,
+                    "Kein Spielbild empfangen. Bitte das Spiel im Fenstermodus starten."
+                );
             }
-            ensure!(
-                gate.ready() || Instant::now() < deadline,
-                "Kein Spielbild empfangen. Bitte das Spiel im Fenstermodus starten."
-            );
-            // Fester Takt einschließlich der Kodierzeit. Nach einem langsamen
-            // Bild direkt das neueste holen, keine alten Bilder nachholen.
-            let now = Instant::now();
-            next_frame = (next_frame + (output.frame_interval)()).max(now);
-            std::thread::sleep(next_frame - now);
-        }
-        Ok(())
+            Ok(())
+        };
+        thread::scope(|scope| {
+            let encoders = [(); ENCODERS].map(|()| scope.spawn(encode));
+            let captured = capture();
+            for encoder in encoders {
+                encoder
+                    .join()
+                    .map_err(|_| anyhow!("Die Bildkodierung ist abgebrochen."))??;
+            }
+            captured
+        })
     };
-    while stopped.try_recv() == Err(TryRecvError::Empty) {
+    while !stopping(Duration::ZERO) {
         if let Some(generation) = (output.generation)()
             && game.foreground()?
         {
@@ -472,7 +586,7 @@ pub(crate) fn stream(
                 status("Pausiert. Wechsle zurück ins Spiel und lass kurz alle Tasten los.".into());
             }
         }
-        if stopped.recv_timeout(RETRY_INTERVAL) != Err(RecvTimeoutError::Timeout) {
+        if stopping(RETRY_INTERVAL) {
             break;
         }
     }
@@ -565,9 +679,16 @@ mod tests {
                 _ => panic!("Ungültiger Gastplatz"),
             }),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
+            timing: Box::new(|_| {}),
             sound: None,
         };
-        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
+        assert!(deliver(
+            &bitmap,
+            Some(&split),
+            &output.height,
+            &output.frame,
+            || Ok(true)
+        )?);
         for (seat, size) in [(1, (960, 540)), (3, (640, 360))] {
             let (index, data) = frames.try_recv()?;
             assert_eq!(index, seat);
@@ -576,10 +697,22 @@ mod tests {
         }
         assert!(frames.try_recv().is_err());
         output.height = Box::new(|_| None);
-        assert!(deliver(&bitmap, None, &output, || Ok(true))?);
+        assert!(deliver(
+            &bitmap,
+            None,
+            &output.height,
+            &output.frame,
+            || Ok(true)
+        )?);
         assert!(frames.try_recv().is_err());
         output.height = Box::new(|_| Some(1080));
-        assert!(deliver(&bitmap, None, &output, || Ok(true))?);
+        assert!(deliver(
+            &bitmap,
+            None,
+            &output.height,
+            &output.frame,
+            || Ok(true)
+        )?);
         let (seat, data) = frames.try_recv()?;
         assert_eq!(seat, 1);
         let decoded = decode(&data)?;
@@ -606,6 +739,7 @@ mod tests {
             frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|_| Some(720)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
+            timing: Box::new(|_| {}),
             sound: None,
         };
         let split = Split::new(
@@ -613,7 +747,13 @@ mod tests {
             vec![None, Some([960, 0, 960, 1080])],
             &output.full_window,
         )?;
-        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
+        assert!(deliver(
+            &bitmap,
+            Some(&split),
+            &output.height,
+            &output.frame,
+            || Ok(true)
+        )?);
         let mut mixed = frames.try_iter().collect::<Vec<_>>();
         mixed.sort_by_key(|(seat, _)| *seat);
         assert_eq!(mixed.len(), 2);
@@ -627,7 +767,13 @@ mod tests {
         output.full_window = vec![true, true];
         output.height = Box::new(|_| Some(1080));
         let split = Split::new((1920, 1080), vec![None; 2], &output.full_window)?;
-        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
+        assert!(deliver(
+            &bitmap,
+            Some(&split),
+            &output.height,
+            &output.frame,
+            || Ok(true)
+        )?);
         let (first, data) = frames.try_recv()?;
         let (second, other) = frames.try_recv()?;
         assert_eq!((first, second), (1, 2));
@@ -638,7 +784,16 @@ mod tests {
             (1920, 1080)
         );
         let resized = Split::new((1280, 720), vec![None; 2], &output.full_window)?;
-        assert!(deliver(&bitmap, Some(&resized), &output, || Ok(true)).is_err());
+        assert!(
+            deliver(
+                &bitmap,
+                Some(&resized),
+                &output.height,
+                &output.frame,
+                || Ok(true)
+            )
+            .is_err()
+        );
         assert!(frames.try_recv().is_err());
         Ok(())
     }
@@ -665,11 +820,24 @@ mod tests {
             frame_interval: Box::new(|| Duration::from_secs(1) / 30),
             height: Box::new(|_| Some(540)),
             frame: Box::new(move |seat, data| sender.send((seat, data)).unwrap()),
+            timing: Box::new(|_| {}),
             sound: None,
         };
-        assert!(!deliver(&bitmap, Some(&split), &output, || Ok(false))?);
+        assert!(!deliver(
+            &bitmap,
+            Some(&split),
+            &output.height,
+            &output.frame,
+            || Ok(false)
+        )?);
         assert!(frames.try_recv().is_err());
-        assert!(deliver(&bitmap, Some(&split), &output, || Ok(true))?);
+        assert!(deliver(
+            &bitmap,
+            Some(&split),
+            &output.height,
+            &output.frame,
+            || Ok(true)
+        )?);
         let entire = Split::new((1985, 128), vec![Some([0, 0, 1985, 128])], &[false])?;
         assert_eq!(
             regions(&bitmap, &entire, |_| true)?[0].pixels,

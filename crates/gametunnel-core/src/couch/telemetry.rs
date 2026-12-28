@@ -134,6 +134,7 @@ impl Events<'_> {
             "test": viewer.is_some_and(|viewer| viewer.apply.is_some()),
             "resolution": resolution,
             "fps": fps,
+            "capture": *self.session.timing(),
         });
         format!("stats:{stats}")
     }
@@ -141,6 +142,7 @@ impl Events<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::CaptureTiming;
     use super::*;
 
     #[tokio::test]
@@ -156,8 +158,19 @@ mod tests {
         assert_eq!(
             data,
             serde_json::json!({
-                "path":"local", "ping":null, "test":false, "resolution":"p360", "fps":"30"
+                "path":"local", "ping":null, "test":false, "resolution":"p360", "fps":"30",
+                "capture":null
             })
+        );
+        room.set_capture_timing(CaptureTiming {
+            fps: 58,
+            copy: 3,
+            encode: 12,
+        });
+        assert!(
+            events
+                .stats()
+                .contains(r#""capture":{"copy":3,"encode":12,"fps":58}"#)
         );
     }
 }

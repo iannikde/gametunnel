@@ -93,6 +93,7 @@ fn stream_output(session: &Session, share_audio: bool) -> gametunnel_controller_
     let timing = session.clone();
     let quality = session.clone();
     let video = session.clone();
+    let load = session.clone();
     let sound = session.clone();
     let mut output = gametunnel_controller_test::StreamOutput {
         full_window: session.full_window_slots(),
@@ -103,6 +104,14 @@ fn stream_output(session: &Session, share_audio: bool) -> gametunnel_controller_
             CouchMode::Split => video.slot_frame(slot, jpeg),
             CouchMode::Window => video.frame(jpeg),
             CouchMode::Pong => {}
+        }),
+        timing: Box::new(move |timing| {
+            let ms = |time: std::time::Duration| (time.as_micros() + 500) as u32 / 1000;
+            load.set_capture_timing(gametunnel_core::couch::CaptureTiming {
+                fps: timing.fps,
+                copy: ms(timing.copy),
+                encode: ms(timing.encode),
+            });
         }),
         sound: None,
     };

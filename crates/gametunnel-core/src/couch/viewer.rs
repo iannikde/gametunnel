@@ -5,7 +5,7 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use hyper::{Method, Request, Response, StatusCode, header};
 use std::io;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -55,24 +55,33 @@ pub(crate) fn http_response<B>(request: &Request<B>, ws: bool) -> io::Result<Res
         .map_err(io::Error::other)
 }
 
-const MAX_PENDING: usize = 4;
+const MAX_PENDING: usize = 8;
 
 struct SentFrame {
     start: Instant,
     generation: u64,
 }
 
-// Bei 60 FPS decken vier Bilder dieselbe Laufzeit wie zwei bei 30 FPS ab.
+/// So viele Bilder dürfen ohne Bestätigung unterwegs sein. Vier bei 60 FPS decken
+/// dieselbe Laufzeit wie zwei bei 30 FPS ab, rund 67 ms. Ist schon der schnellste
+/// Umlauf länger, begrenzt sonst allein der Ping die Bildrate. Er wächst bei
+/// Rückstau nicht mit, deshalb sammeln sich dann nicht noch mehr Bilder an.
+fn frame_window(fps: StreamFps, fastest: Duration) -> usize {
+    let base = match fps {
+        StreamFps::Fps15 | StreamFps::Fps30 => 2,
+        StreamFps::Auto | StreamFps::Fps60 => MAX_PENDING / 2,
+    };
+    let needed = (fastest + Duration::from_millis(33)).as_micros();
+    let frames = needed.div_ceil(fps.interval().as_micros()) as usize;
+    frames.clamp(base, base * 2)
+}
+
 // reserve_many wartet auf genügend freie Plätze. Nur einen davon behalten.
 async fn frame_permit(
     sent: &mpsc::Sender<SentFrame>,
-    fps: StreamFps,
+    window: usize,
 ) -> Option<mpsc::Permit<'_, SentFrame>> {
-    let limit = match fps {
-        StreamFps::Fps15 | StreamFps::Fps30 => 2,
-        StreamFps::Auto | StreamFps::Fps60 => MAX_PENDING,
-    };
-    sent.reserve_many(MAX_PENDING - limit + 1)
+    sent.reserve_many(MAX_PENDING - window + 1)
         .await
         .ok()?
         .next()
@@ -125,9 +134,11 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     status.mark_changed();
     let (mut output, mut input) = socket.split();
     let (telemetry, mut events) = super::telemetry::Telemetry::new(&session);
-    // Ein Zeitstempel pro Bild bis zur Bestätigung nach dem Zeichnen. Der
+    // Ein Zeitstempel pro Bild bis zur Bestätigung nach dem Dekodieren. Der
     // Bildversand darf auch bei Rückstau niemals die Eingaben blockieren.
     let (sent, mut pending) = mpsc::channel::<SentFrame>(MAX_PENDING);
+    // Schnellster Umlauf dieser Verbindung in Mikrosekunden, 0 heißt unbekannt.
+    let fastest = AtomicU64::new(0);
     let read = async {
         let mut received = Instant::now();
         let mut window = Instant::now();
@@ -155,8 +166,14 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
                     // dürfen aber den Controller nicht wieder aktivieren.
                     if session.stream_generation() == Some(frame.generation) {
                         delivered = Some(frame.generation);
+                        let elapsed = frame.start.elapsed();
+                        let known = fastest.load(Ordering::Relaxed);
+                        let micros = elapsed.as_micros() as u64;
+                        if known == 0 || micros < known {
+                            fastest.store(micros, Ordering::Relaxed);
+                        }
                         if !local {
-                            adapt(&room.level, &mut fast, frame.start.elapsed());
+                            adapt(&room.level, &mut fast, elapsed);
                         }
                     }
                 }
@@ -205,7 +222,9 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
                         Message::text(format!("audio:{ticket}"))
                     }
                     permit = async {
-                        let permit = frame_permit(&sent, session.effective_fps()).await?;
+                        let fastest = Duration::from_micros(fastest.load(Ordering::Relaxed));
+                        let window = frame_window(session.effective_fps(), fastest);
+                        let permit = frame_permit(&sent, window).await?;
                         picture.changed().await.ok()?;
                         Some(permit)
                     }, if !state.paused => {
@@ -232,8 +251,8 @@ pub(crate) async fn play<S: AsyncRead + AsyncWrite + Unpin>(io: S, session: Sess
     }
 }
 
-// Gemessen wird die gesamte Zeit bis zum gezeichneten Bild, inklusive
-// Dekodieren. Langsam hochschalten, bei deutlichem Rückstau sofort reduzieren.
+// Gemessen wird die gesamte Zeit bis zum fertig dekodierten Bild.
+// Langsam hochschalten, bei deutlichem Rückstau sofort reduzieren.
 fn adapt(quality: &AtomicU8, fast: &mut u8, elapsed: Duration) {
     let level = quality.load(Ordering::Relaxed);
     if elapsed > Duration::from_millis(145) {
@@ -387,9 +406,13 @@ mod tests {
     async fn pending_video_stays_bounded_even_when_lowering_the_rate() {
         use futures_util::FutureExt;
         let (sent, mut pending) = mpsc::channel(MAX_PENDING);
+        let near = Duration::from_millis(12);
         for n in 0..=4 {
             for fps in [StreamFps::Fps15, StreamFps::Fps30, StreamFps::Fps60] {
-                let ready = frame_permit(&sent, fps).now_or_never().flatten().is_some();
+                let ready = frame_permit(&sent, frame_window(fps, near))
+                    .now_or_never()
+                    .flatten()
+                    .is_some();
                 let max = if fps == StreamFps::Fps60 { 4 } else { 2 };
                 assert_eq!(ready, n < max);
             }
@@ -405,11 +428,31 @@ mod tests {
             pending.try_recv().unwrap();
         }
         assert!(
-            frame_permit(&sent, StreamFps::Fps30)
+            frame_permit(&sent, frame_window(StreamFps::Fps30, near))
                 .now_or_never()
                 .flatten()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_long_way_allows_more_frames_in_flight_but_never_more_than_twice() {
+        for (ms, slow, half, full) in [
+            (0, 2, 2, 4),
+            (30, 2, 2, 4),
+            (45, 2, 3, 5),
+            (90, 2, 4, 8),
+            (900, 4, 4, 8),
+        ] {
+            let fastest = Duration::from_millis(ms);
+            assert_eq!(frame_window(StreamFps::Fps15, fastest), slow, "{ms}");
+            assert_eq!(frame_window(StreamFps::Fps30, fastest), half, "{ms}");
+            assert_eq!(frame_window(StreamFps::Fps60, fastest), full, "{ms}");
+            // Volle Bildrate, solange der schnellste Umlauf unter 100 ms liegt.
+            if ms <= 90 {
+                assert!(full as u64 * 1000 / 60 >= ms);
+            }
+        }
     }
 
     #[tokio::test]

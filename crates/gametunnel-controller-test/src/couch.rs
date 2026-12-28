@@ -1,7 +1,7 @@
 //! Lokal ausgewähltes Spielfenster mit einem abtrennbaren Gamepad pro Gast.
 use crate::{
     assets, capture, controller::Hub, controls::GamepadInput, crop::Split, limits::GuestPad,
-    platform,
+    pacing::Timing, platform,
 };
 use anyhow::{Context, Result, ensure};
 use std::sync::{
@@ -217,6 +217,8 @@ pub struct StreamOutput {
     pub frame_interval: Box<dyn Fn() -> Duration + Send + Sync>,
     pub height: Box<dyn Fn(usize) -> Option<u32> + Send + Sync>,
     pub frame: Box<dyn Fn(usize, Vec<u8>) + Send + Sync>,
+    /// Einmal pro Sekunde, für die Stream-Statistik.
+    pub timing: Box<dyn Fn(Timing) + Send + Sync>,
     pub sound: Option<Box<dyn Fn(Vec<i16>) + Send + Sync>>,
 }
 

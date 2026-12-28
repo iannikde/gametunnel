@@ -72,7 +72,7 @@ canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-a
 #quality[data-state=good] { color: var(--good) }
 #quality[data-state=fair] { color: var(--gold) }
 #quality[data-state=poor] { color: var(--right) }
-#route, #progress, #average, #scope { color: var(--muted) }
+#route, #progress, #details, #average, #scope { color: var(--muted) }
 #report {
   display: flex;
   flex-wrap: wrap;

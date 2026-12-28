@@ -29,7 +29,7 @@ let pong = false;
 let joined = false;
 let enabled = false;
 let lastFrame = 0;
-let lastDrawn = 0;
+let lastDecoded = 0;
 let sequence = 0;
 let full = false;
 let paused = false;
@@ -79,6 +79,7 @@ function streamMetrics() {
   let sample;
   let total;
   let choice;
+  let lastShown = 0;
   let pending = false;
   let applied = false;
 
@@ -112,6 +113,7 @@ function streamMetrics() {
     apply.textContent = "Empfehlung übernehmen";
     get("progress").textContent = "";
     get("values").textContent = "";
+    get("details").textContent = "";
     get("route").textContent = "";
     get("quality").dataset.state = "unknown";
     get("quality").textContent = "Messung läuft";
@@ -151,7 +153,15 @@ function streamMetrics() {
   }
 
   function newSample(now) {
-    return { start: now, frames: 0, bytes: 0, height: Infinity };
+    return { start: now, frames: 0, bytes: 0, height: Infinity, gap: 0 };
+  }
+
+  // Von links nach rechts der Weg eines Bilds: Spiel, Host, Bildschirm des Gasts.
+  function details() {
+    const host = info.capture
+      ? `Spiel ${info.capture.fps} FPS · Aufnahme ${info.capture.copy} ms · Komprimieren ${info.capture.encode} ms · `
+      : "";
+    return `${host}Längste Lücke ${Math.round(sample.gap)} ms`;
   }
 
   function update(next) {
@@ -180,6 +190,7 @@ function streamMetrics() {
     get("quality").textContent = "● " + text;
     get("route").textContent = route[info.path];
     get("values").textContent = `${format(live)} · ${picture.width}×${picture.height}`;
+    get("details").textContent = details();
     if (choice) get("progress").textContent = document.fullscreenElement ? "Ergebnis im Fenstermodus" : "Test fertig";
     report.hidden = !show || !choice;
     sample = newSample(now);
@@ -207,9 +218,12 @@ function streamMetrics() {
       sample ??= newSample(performance.now());
       sample.bytes += bytes;
     },
-    drawn() {
+    drawn(now) {
+      const gap = lastShown ? now - lastShown : 0;
+      lastShown = now;
       if (!sample) return;
       sample.frames++;
+      sample.gap = Math.max(sample.gap, gap);
       sample.height = Math.min(sample.height, picture.height);
     },
     update,
@@ -228,11 +242,13 @@ function streamMetrics() {
     },
     interrupt() {
       sample = undefined;
+      lastShown = 0;
       label.hidden = true;
     },
     reset() {
       restart();
       info = undefined;
+      lastShown = 0;
       statistics.hidden = true;
       display(false);
     },
@@ -249,7 +265,8 @@ function pause(value) {
   paused = value;
   held.clear();
   waitForRelease = true;
-  lastDrawn = sequence;
+  lastDecoded = sequence;
+  discard();
   lastFrame = 0;
   transmit();
   metrics.interrupt();
@@ -338,27 +355,67 @@ function transmit() {
   lastSent = now;
 }
 
-async function draw(client, data, number) {
-  let image;
+// Fertige Bilder warten hier auf die nächste Ausgabe des Bildschirms. Kommen zwei
+// kurz nacheinander an, sind so beide zu sehen. Sofort gezeichnet überdeckt das
+// zweite das erste, und danach fehlt ein Bild.
+const waiting = [];
+let scheduled = false;
+let shownAt = 0;
+let backlog = 0;
+
+function discard() {
+  for (const image of waiting.splice(0)) image.close();
+}
+
+function schedule() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame((now) => {
+    scheduled = false;
+    present(now);
+  });
+}
+
+function present(now) {
+  if (!waiting.length) return;
+  // Wartet eine halbe Sekunde lang immer noch ein zweites Bild, gleicht es keine
+  // Schwankung mehr aus und ist nur noch Verzögerung.
+  backlog = waiting.length > 1 ? backlog + 1 : 0;
+  if (backlog > 30) {
+    waiting.shift().close();
+    backlog = 0;
+  }
+  // Schnelle Bildschirme zeigen ein zu frühes Bild sonst nur ganz kurz.
+  if (waiting.length < 2 && now - shownAt < 10) return schedule();
+  shownAt = now;
+  const image = waiting.shift();
+  if (picture.width !== image.width || picture.height !== image.height) {
+    picture.width = image.width;
+    picture.height = image.height;
+  }
+  ctx.drawImage(image, 0, 0);
+  image.close();
+  metrics.drawn(now);
+  lastFrame = performance.now();
+  if (!get("panel").hidden) panel("");
+  if (waiting.length) schedule();
+}
+
+async function receive(client, data, number) {
   try {
-    image = await createImageBitmap(data);
-    if (client !== socket || client.readyState !== WebSocket.OPEN) return;
-    if (!paused && number > lastDrawn) {
-      if (picture.width !== image.width || picture.height !== image.height) {
-        picture.width = image.width;
-        picture.height = image.height;
-      }
-      ctx.drawImage(image, 0, 0);
-      metrics.drawn();
-      lastDrawn = number;
-      lastFrame = performance.now();
-      if (!get("panel").hidden) panel("");
-    }
-    client.send(new Uint8Array([0]));
+    const image = await createImageBitmap(data);
+    const current = client === socket && client.readyState === WebSocket.OPEN;
+    // Vor dem Warten auf den Bildschirm bestätigen, sonst bremst es den Nachschub.
+    if (current) client.send(new Uint8Array([0]));
+    if (!current || paused || number <= lastDecoded) return image.close();
+    lastDecoded = number;
+    waiting.push(image);
+    if (waiting.length > 2) waiting.shift().close();
+    // Ein verdeckter Tab bekommt keine Ausgabe vom Bildschirm.
+    if (document.hidden) present(performance.now());
+    else schedule();
   } catch {
     client.close();
-  } finally {
-    image?.close();
   }
 }
 
@@ -445,6 +502,7 @@ function connect() {
   metrics.reset();
   paused = waitForRelease = false;
   socket?.close();
+  discard();
   lastInput = undefined;
   full = false;
   lastFrame = 0;
@@ -463,7 +521,7 @@ function connect() {
     if (data instanceof Blob) {
       if (paused) return client.send(new Uint8Array([0]));
       metrics.received(data.size);
-      return void draw(client, data, ++sequence);
+      return void receive(client, data, ++sequence);
     }
     if (data === "paused" || data === "resumed") return pause(data === "paused");
     if (data.startsWith("stats:")) return metrics.update(JSON.parse(data.slice(6)));
@@ -507,6 +565,7 @@ function connect() {
     document.body.classList.remove("live");
     get("connection").textContent = "Getrennt";
     pad.hidden = true;
+    discard();
     ctx.clearRect(0, 0, picture.width, picture.height);
     panel(
       full ? "Dieser Platz ist schon in einem anderen Tab belegt." : "Die Verbindung ist beendet. Prüfe, ob die Einladung noch gilt.",
