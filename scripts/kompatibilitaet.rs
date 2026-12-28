@@ -27,6 +27,17 @@ use tokio::time::timeout;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const PASSWORD: &str = "Testspiel nur auf diesem Rechner";
+/// Kennen die Anwesenheit ohne Hosten noch nicht. Die Liste bleibt, wie sie ist.
+const WITHOUT_PRESENCE: [&str; 8] = [
+    "0.1.0",
+    "0.2.0",
+    "0.3.0",
+    "0.3.1-experimental.1",
+    "0.3.1-experimental.2",
+    "0.3.1-experimental.3",
+    "0.3.1-experimental.4",
+    "0.3.1-experimental.5",
+];
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -36,7 +47,7 @@ async fn main() -> Result<()> {
             assert_eq!(version, env!("CARGO_PKG_VERSION"));
             host(guest).await
         }
-        [login, host_port, port, transport, link, text] => {
+        [login, host_port, port, transport, link, text, version] => {
             timeout(
                 Duration::from_secs(30),
                 friend(
@@ -46,6 +57,7 @@ async fn main() -> Result<()> {
                     transport.parse()?,
                     link,
                     text,
+                    version,
                 ),
             )
             .await?
@@ -92,7 +104,8 @@ async fn host(guest: &str) -> Result<()> {
             .arg(port.to_string())
             .arg(transport.to_string())
             .arg(invite_link(&ep.id()))
-            .arg(invite_text("Testgruppe", &ep.id()));
+            .arg(invite_text("Testgruppe", &ep.id()))
+            .arg(env!("CARGO_PKG_VERSION"));
         let status = timeout(Duration::from_secs(45), command.status()).await??;
         if !status.success() {
             return Err(format!("Gegenstelle fehlgeschlagen ({login}): {status}").into());
@@ -121,6 +134,7 @@ async fn friend(
     transport: bool,
     link: &str,
     text: &str,
+    host_version: &str,
 ) -> Result<()> {
     let id = parse_host_id(link).ok_or("Einladungslink nicht lesbar")?;
     assert_eq!(parse_host_id(text), Some(id));
@@ -153,9 +167,16 @@ async fn friend(
     if login == "removed" {
         assert!(matches!(host.state, SessionState::NeedsPassword { .. }));
     } else if login == "paused" {
-        // Eine der beiden Versionen kennt die Anwesenheit ohne Hosten noch nicht.
+        // Der Zustand „Present“ fehlt in alten Kernen, deshalb der Vergleich als Text.
+        let presence = [host_version, env!("CARGO_PKG_VERSION")]
+            .iter()
+            .all(|version| !WITHOUT_PRESENCE.contains(version));
         let seen = format!("{:?}", host.state);
-        assert!(seen.contains("keine Server"), "{seen}");
+        if presence {
+            assert_eq!(seen, "Present");
+        } else {
+            assert!(seen.contains("keine Server"), "{seen}");
+        }
         assert!(host.servers.is_empty());
     } else {
         assert_eq!(host.state, SessionState::Online);
