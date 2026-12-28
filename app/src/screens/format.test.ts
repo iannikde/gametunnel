@@ -1,8 +1,39 @@
 import { describe, expect, it } from "vitest";
 
-import { displayName, formatPath, formatPorts, passwordReason, peerVersion, sessionStatus, shortId } from "./format";
+import type { HostView } from "../requests/friend";
+import type { FriendView } from "../requests/host";
+import { contactStatus, displayName, formatPath, formatPorts, passwordReason, peerVersion, sessionStatus, shortId } from "./format";
+
+const guest: FriendView = { id: "max", name: "Max", online: true, web_supported: true, path: null, app_version: null };
+const host: HostView = {
+  id: "max",
+  name: "Max",
+  state: { kind: "online" },
+  loopback: "127.0.0.2",
+  loopback_fallback: false,
+  path: null,
+  app_version: null,
+  servers: [],
+  web_invites: [],
+};
 
 describe("format", () => {
+  it("zeigt in der Freundesliste, wer da ist, egal wer wen eingeladen hat", () => {
+    const label = (g: FriendView | null, state: HostView["state"] | null) =>
+      contactStatus({ id: "max", name: "Max", guest: g, host: state && { ...host, state } }).label;
+    const away: FriendView = { ...guest, online: false };
+    expect(label(guest, null)).toBe("online");
+    expect(label(null, { kind: "present" })).toBe("online");
+    expect(label(away, { kind: "present" })).toBe("online");
+    expect(label(away, { kind: "online" })).toBe("online · hostet gerade");
+    expect(label(guest, { kind: "needs_password", reason: "Passwort nötig" })).toBe("online");
+    expect(label(null, { kind: "needs_password", reason: "Passwort nötig" })).toBe("Passwort nötig");
+    expect(label(away, null)).toBe("offline");
+    // Wiederholte Verbindungsversuche sollen in der Liste nicht flackern.
+    expect(label(null, { kind: "connecting" })).toBe("offline");
+    expect(label(null, { kind: "offline", reason: "Host antwortet nicht" })).toBe("offline");
+  });
+
   it("unterscheidet gleichnamige Mitspieler vor dem Einladen", () => {
     const first = { id: "host1234", name: "Max" };
     const other = { id: "host5678", name: "Max" };
@@ -13,16 +44,21 @@ describe("format", () => {
 
   it("zeigt die vollständige Version nur auf Wunsch und nur für verbundene Kontakte", () => {
     const version = "0.3.1-experimental.2";
-    const friend = { online: true, app_version: version };
-    const host = { state: { kind: "online" as const }, app_version: "0.4.0" };
-    for (const contact of [friend, host]) {
-      expect(peerVersion(contact, false)).toBeNull();
-      expect(peerVersion(contact, true)).toBe(contact.app_version);
-      expect(peerVersion({ ...contact, app_version: null }, true)).toBeNull();
-    }
-    expect(peerVersion({ ...friend, online: false }, true)).toBeNull();
-    expect(peerVersion({ ...host, state: { kind: "connecting" } }, true)).toBeNull();
-    expect(peerVersion({ ...host, state: { kind: "offline", reason: "Getrennt" } }, true)).toBeNull();
+    const friend = { ...guest, app_version: version };
+    const seen = (state: HostView["state"], app_version: string | null = "0.4.0") => ({
+      guest: null,
+      host: { ...host, state, app_version },
+    });
+    expect(peerVersion({ guest: friend, host: null }, false)).toBeNull();
+    expect(peerVersion({ guest: friend, host: null }, true)).toBe(version);
+    expect(peerVersion({ guest: { ...friend, app_version: null }, host: null }, true)).toBeNull();
+    expect(peerVersion({ guest: { ...friend, online: false }, host: null }, true)).toBeNull();
+    expect(peerVersion(seen({ kind: "online" }), false)).toBeNull();
+    expect(peerVersion(seen({ kind: "online" }), true)).toBe("0.4.0");
+    expect(peerVersion(seen({ kind: "present" }), true)).toBe("0.4.0");
+    expect(peerVersion(seen({ kind: "online" }, null), true)).toBeNull();
+    expect(peerVersion(seen({ kind: "connecting" }), true)).toBeNull();
+    expect(peerVersion(seen({ kind: "offline", reason: "Getrennt" }), true)).toBeNull();
   });
 
   it("schreibt Ports wie im Spiel", () => {

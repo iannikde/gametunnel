@@ -26,7 +26,7 @@ use gametunnel_core::profile::{CUSTOM_PROFILE_ID, PortSpec};
 use gametunnel_core::web::{WebAccess, WebError, WebInvite};
 use gametunnel_core::wire::{StreamKind, tcp_stream_header};
 use iroh::address_lookup::MemoryLookup;
-use iroh::endpoint::presets;
+use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, UdpSocket};
@@ -293,6 +293,7 @@ async fn web_invites_require_support_and_do_not_grant_raw_tcp() {
         auth: HelloAuth::Password { spake },
         web_supported: false,
         chat_supported: false,
+        presence_supported: false,
     };
     write_message(&mut send, &hello).await.unwrap();
     let HostMessage::Challenge { spake } = read_message(&mut recv).await.unwrap() else {
@@ -448,6 +449,7 @@ async fn password_rotation_during_login_rejects_the_pending_confirmation() {
         auth: HelloAuth::Password { spake },
         web_supported: false,
         chat_supported: false,
+        presence_supported: false,
     };
     write_message(&mut send, &hello).await.unwrap();
     let HostMessage::Challenge { spake } = read_message(&mut recv).await.unwrap() else {
@@ -644,6 +646,178 @@ async fn disabled_host_refuses_friends() {
             .is_some_and(|h| matches!(&h.state, SessionState::Offline { reason } if reason.contains("keine Server")))
     })
     .await;
+}
+
+/// Ein gespeicherter Freund und ein Host, der gerade nicht mehr hostet.
+async fn present_friend(s: &Setup) -> (EndpointId, FriendService) {
+    let (id, friend) = web_friend(&s.host_ep).await;
+    s.host.set_enabled(false).unwrap();
+    wait_for(&mut friend.status(), "nur anwesend", |st| {
+        st.hosts[0].state == SessionState::Present
+    })
+    .await;
+    (id, friend)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn saved_friends_see_each_other_online_without_hosting() {
+    let s = hosting("geheim").await;
+    let host_id = s.host_ep.id();
+    s.host
+        .add_web_game("Spiel", "127.0.0.1:5173".parse().unwrap())
+        .unwrap();
+    let game = s.host.snapshot().web_games[0].id.clone();
+    let (id, friend) = present_friend(&s).await;
+
+    // Beide sehen sich, aber der Host gibt dem Freund nichts.
+    let seen = s.host.snapshot().friends[0].clone();
+    assert!(seen.online && seen.web_supported);
+    let view = friend.snapshot().hosts[0].clone();
+    assert!(view.servers.is_empty() && view.web_invites.is_empty());
+    assert_eq!(view.name, s.host.snapshot().name);
+    assert_eq!(
+        s.host.invite_web_game(&id, &game),
+        Err(WebError::NotHosting)
+    );
+    let seats = gametunnel_core::couch::Session::split(vec![id]).unwrap();
+    assert_eq!(s.host.add_split(seats), Err(WebError::NotHosting));
+
+    // Änderungen ohne Hosten trennen niemanden und verraten nichts.
+    s.host.set_name("Neuer Name").unwrap();
+    s.host
+        .add_server(Some("Geheim"), CUSTOM_PROFILE_ID, vec![PortSpec::udp(4242)])
+        .unwrap();
+    assert!(s.host.snapshot().friends[0].online);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let view = friend.snapshot().hosts[0].clone();
+    assert_eq!(view.state, SessionState::Present);
+    assert!(view.servers.is_empty());
+
+    // Erst mit dem Hosten kommen Serverliste und Einladungen.
+    s.host.set_enabled(true).unwrap();
+    let mut status = friend.status();
+    let hosting = wait_for(&mut status, "Host hostet", |st| {
+        st.hosts[0].state == SessionState::Online
+    })
+    .await;
+    assert_eq!(hosting.hosts[0].servers.len(), 2);
+    s.host.invite_web_game(&id, &game).unwrap();
+    let invite = next_invite(&friend, "").await;
+    let access = friend.web_access(&host_id, &invite.id).unwrap();
+
+    s.host.set_enabled(false).unwrap();
+    tokio::time::timeout(WAIT, access.cancellation().cancelled())
+        .await
+        .unwrap();
+    let paused = wait_for(&mut status, "wieder nur anwesend", |st| {
+        st.hosts[0].state == SessionState::Present
+    })
+    .await;
+    assert!(paused.hosts[0].servers.is_empty() && paused.hosts[0].web_invites.is_empty());
+    assert!(friend.web_access(&host_id, &invite.id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn present_friend_can_be_invited_to_couch_as_soon_as_hosting_starts() {
+    use gametunnel_core::couch::{CouchMode, Session};
+    let s = hosting("geheim").await;
+    let (id, friend) = present_friend(&s).await;
+    s.host.set_enabled(true).unwrap();
+    wait_for(&mut s.host.status(), "Gast wieder da", |h| {
+        h.friends[0].online && h.friends[0].web_supported
+    })
+    .await;
+    s.host.add_couch(Session::new(CouchMode::Window)).unwrap();
+    let round = s.host.snapshot().web_games[0].id.clone();
+    s.host.invite_web_game(&id, &round).unwrap();
+    next_invite(&friend, "").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_present_friend_ends_the_friendship_at_once() {
+    let s = hosting("geheim").await;
+    let (id, friend) = present_friend(&s).await;
+    s.host.remove_friend(&id).unwrap();
+    wait_for(&mut friend.status(), "entfernt", |st| {
+        matches!(st.hosts[0].state, SessionState::NeedsPassword { .. })
+    })
+    .await;
+    assert!(s.host.snapshot().friends.is_empty());
+}
+
+/// Meldet sich als bekannter Freund an und liest die Antwort des Hosts.
+async fn raw_login(ep: &Endpoint, host: EndpointId, presence: bool) -> (Connection, HostMessage) {
+    let conn = ep.connect(host, ALPN).await.unwrap();
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    send.write_all(&[StreamKind::Control as u8]).await.unwrap();
+    let hello = FriendMessage::Hello {
+        version: PROTOCOL_VERSION,
+        app_version: None,
+        name: "Max".into(),
+        auth: HelloAuth::Known,
+        web_supported: true,
+        chat_supported: false,
+        presence_supported: presence,
+    };
+    write_message(&mut send, &hello).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, read_message(&mut recv))
+        .await
+        .unwrap()
+        .unwrap();
+    // Der Steuerkanal bleibt offen, sonst endet die Sitzung.
+    tokio::spawn(async move {
+        let _keep = (send, recv);
+        std::future::pending::<()>().await
+    });
+    (conn, answer)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn presence_needs_a_saved_friend_and_never_opens_a_port() {
+    let s = hosting("geheim").await;
+    let host_id = s.host_ep.id();
+    let key = SecretKey::generate();
+    let ep = friend_endpoint(key, &s.host_ep).await;
+    let friend = FriendService::start(ep.clone(), temp_dir("friend")).unwrap();
+    friend.add_host(host_id, Some("geheim")).unwrap();
+    wait_for(&mut friend.status(), "online", |st| {
+        st.hosts[0].state == SessionState::Online
+    })
+    .await;
+    friend.shutdown();
+    s.host.set_enabled(false).unwrap();
+
+    let refused = HostMessage::Denied {
+        reason: DenyReason::NotHosting,
+    };
+    // Ältere Freunde und Fremde erfahren weiterhin nur, dass nichts angeboten wird.
+    assert_eq!(raw_login(&ep, host_id, false).await.1, refused);
+    let stranger = friend_endpoint(SecretKey::generate(), &s.host_ep).await;
+    assert_eq!(raw_login(&stranger, host_id, true).await.1, refused);
+    assert!(!s.host.snapshot().friends[0].online);
+
+    let (conn, answer) = raw_login(&ep, host_id, true).await;
+    let HostMessage::Welcome {
+        servers,
+        presence_only,
+        ..
+    } = answer
+    else {
+        panic!("Willkommen fehlt: {answer:?}");
+    };
+    assert!(presence_only && servers.is_empty());
+    assert!(s.host.snapshot().friends[0].online);
+    // Einen selbst geöffneten Tunnel nimmt der Host ohne Hosten nicht an.
+    let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+    tx.write_all(&tcp_stream_header(s.port)).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), rx.read_to_end(16))
+            .await
+            .map_or(true, |answer| answer.is_err())
+    );
+    // Beim Einschalten endet auch diese Sitzung, statt Rechte zu erben.
+    s.host.set_enabled(true).unwrap();
+    tokio::time::timeout(WAIT, conn.closed()).await.unwrap();
 }
 
 #[tokio::test]

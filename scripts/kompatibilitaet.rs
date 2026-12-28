@@ -80,9 +80,10 @@ async fn host(guest: &str) -> Result<()> {
     service.add_server(Some("Spielabend"), CUSTOM_PROFILE_ID, ports)?;
     service.set_enabled(true)?;
 
-    // Drei getrennte Starts mit demselben Freundesprofil. Der spätere
+    // Vier getrennte Starts mit demselben Freundesprofil. Der spätere
     // Wiedereintritt muss selbst nach Passwortwechsel über die Allowlist gehen.
-    for login in ["first", "known", "removed"] {
+    for login in ["first", "known", "paused", "removed"] {
+        service.set_enabled(login != "paused")?;
         let mut command = Command::new(guest);
         command
             .kill_on_drop(true)
@@ -101,10 +102,10 @@ async fn host(guest: &str) -> Result<()> {
             assert!(allowed.is_empty());
         } else {
             assert_eq!(allowed.len(), 1);
-            if login == "first" {
-                service.set_password("Geändertes Testpasswort")?;
-            } else {
-                service.remove_friend(&allowed[0].id.parse()?)?;
+            match login {
+                "first" => service.set_password("Geändertes Testpasswort")?,
+                "paused" => service.remove_friend(&allowed[0].id.parse()?)?,
+                _ => {}
             }
         }
     }
@@ -151,6 +152,11 @@ async fn friend(
     assert_eq!(host.id, id.to_string());
     if login == "removed" {
         assert!(matches!(host.state, SessionState::NeedsPassword { .. }));
+    } else if login == "paused" {
+        // Eine der beiden Versionen kennt die Anwesenheit ohne Hosten noch nicht.
+        let seen = format!("{:?}", host.state);
+        assert!(seen.contains("keine Server"), "{seen}");
+        assert!(host.servers.is_empty());
     } else {
         assert_eq!(host.state, SessionState::Online);
         assert_eq!(host.name, "Testgruppe");

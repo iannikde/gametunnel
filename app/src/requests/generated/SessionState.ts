@@ -3,4 +3,4 @@
 /**
  * Verbindungszustand zu einem Host.
  */
-export type SessionState = { "kind": "connecting" } | { "kind": "online" } | { "kind": "offline", reason: string, } | { "kind": "needs_password", reason: string, } | { "kind": "blocked", reason: string, };
+export type SessionState = { "kind": "connecting" } | { "kind": "online" } | { "kind": "present" } | { "kind": "offline", reason: string, } | { "kind": "needs_password", reason: string, } | { "kind": "blocked", reason: string, };

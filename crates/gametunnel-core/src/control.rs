@@ -9,6 +9,10 @@
 //! 3. Host → `Welcome` mit Server-Liste oder `Denied`
 //! 4. danach: Host → `Servers` bei jeder Änderung, `Ping`/`Pong` als Lebenszeichen
 //! 5. Nur nach ausdrücklichem Angebot im `Hello`: Host → `WebInvites`
+//!
+//! Hostet der Host gerade nicht, sehen sich gespeicherte Freunde trotzdem als
+//! online: `presence_supported` im `Hello`, `presence_only` im `Welcome`. Eine
+//! solche Sitzung gibt nichts frei. Beim Umschalten verbindet sich der Freund neu.
 
 use iroh::endpoint::{RecvStream, SendStream};
 use serde::de::DeserializeOwned;
@@ -67,6 +71,10 @@ pub enum FriendMessage {
         web_supported: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         chat_supported: bool,
+        /// Versteht eine Sitzung ohne Freigaben. Ältere Freunde weist der Host
+        /// weiterhin mit `NotHosting` ab.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        presence_supported: bool,
     },
     Confirm {
         mac: Vec<u8>,
@@ -104,6 +112,9 @@ pub enum HostMessage {
         confirm: Option<Vec<u8>>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         chat_supported: bool,
+        /// Der Host ist da, hostet aber gerade nicht. `servers` ist dann leer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        presence_only: bool,
     },
     Denied {
         reason: DenyReason,
@@ -287,6 +298,7 @@ mod tests {
             auth: HelloAuth::Known,
             web_supported: false,
             chat_supported: false,
+            presence_supported: false,
         };
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(
@@ -297,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn old_welcome_does_not_open_a_chat_channel() {
+    fn old_welcome_means_hosting_without_chat() {
         let wire = r#"{"type":"welcome","host_name":"Alex","servers":[],"confirm":null}"#;
         let msg = serde_json::from_str::<HostMessage>(wire).unwrap();
         assert!(matches!(
@@ -305,6 +317,7 @@ mod tests {
             HostMessage::Welcome {
                 app_version: None,
                 chat_supported: false,
+                presence_only: false,
                 ..
             }
         ));
@@ -326,6 +339,7 @@ mod tests {
             }],
             confirm: Some(vec![1, 2, 3]),
             chat_supported: true,
+            presence_only: true,
         };
         let json = serde_json::to_vec(&msg).unwrap();
         assert_eq!(serde_json::from_slice::<HostMessage>(&json).unwrap(), msg);

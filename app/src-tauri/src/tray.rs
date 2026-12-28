@@ -15,7 +15,7 @@ const ICON_SIZE: u32 = 32;
 pub enum TrayLevel {
     /// Nichts aktiv: grau.
     Idle,
-    /// Hostet oder mit einem Host verbunden: grün.
+    /// Hostet oder mit einem Host verbunden, der gerade hostet: grün.
     Active,
     /// Braucht Aufmerksamkeit (Passwort fehlt, Host weist ab): orange.
     Attention,
@@ -209,6 +209,14 @@ mod tests {
     fn idle_when_nothing_runs() {
         assert_eq!(
             level(&host(false, false, 0, 0), &friend(vec![])),
+            TrayLevel::Idle
+        );
+        // Ein Freund, der nur online ist, macht das Symbol nicht dauerhaft grün.
+        assert_eq!(
+            level(
+                &host(false, false, 0, 1),
+                &friend(vec![SessionState::Present])
+            ),
             TrayLevel::Idle
         );
     }

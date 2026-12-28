@@ -54,8 +54,10 @@ pub(crate) const MAX_PORTS: usize = 128;
 pub(crate) const CLOSE_REMOVED: VarInt = VarInt::from_u32(10);
 /// Fehlercode beim Schließen: abgewiesen.
 const CLOSE_DENIED: VarInt = VarInt::from_u32(11);
-/// Fehlercode beim Schließen: Hosten beendet oder neue Verbindung desselben Freundes.
+/// Fehlercode beim Schließen: App beendet oder neue Verbindung desselben Freundes.
 const CLOSE_REPLACED: VarInt = VarInt::from_u32(12);
+/// Fehlercode beim Schließen: Hosten umgeschaltet. Der Freund kommt sofort wieder.
+pub(crate) const CLOSE_SWITCHED: VarInt = VarInt::from_u32(13);
 
 /// Fehler bei Änderungen durch den Nutzer.
 #[derive(Debug, Error)]
@@ -111,6 +113,7 @@ pub struct HostStatus {
 pub struct FriendView {
     pub id: String,
     pub name: String,
+    /// Die App des Freundes ist verbunden, auch wenn dieser Host gerade nicht hostet.
     pub online: bool,
     pub web_supported: bool,
     pub path: Option<PathSnapshot>,
@@ -150,14 +153,24 @@ struct Access {
 }
 
 impl Access {
-    fn disconnect_all(&mut self) {
+    fn disconnect_all(&mut self, code: VarInt) {
         self.revision += 1;
         for (_, session) in self.sessions.drain() {
-            session.close(CLOSE_REPLACED, b"hosting changed");
+            session.close(code, b"hosting changed");
         }
     }
 
+    /// Ziel der Freigaben, `None` solange nicht gehostet wird. Jeder Wechsel
+    /// trennt alle Sitzungen, deshalb gilt der Wert für ihre ganze Dauer.
+    fn hosting_target(&self) -> Option<IpAddr> {
+        self.target.filter(|_| self.config.enabled)
+    }
+
     fn web_session(&self, id: &EndpointId) -> Result<&Session, WebError> {
+        // Eine Sitzung allein genügt nicht: Ohne Hosten zeigt sie nur, wer da ist.
+        if self.hosting_target().is_none() {
+            return Err(WebError::NotHosting);
+        }
         let session = self
             .sessions
             .get(id)
@@ -192,8 +205,18 @@ impl Access {
         Ok(())
     }
 
-    fn check_login(&self, login: &Login, id: &EndpointId) -> Result<IpAddr, DenyReason> {
-        if !self.config.enabled {
+    /// Ohne Hosten kommen nur gespeicherte Freunde herein, und nur zum Anzeigen,
+    /// wer online ist. Neue Freunde brauchen einen Host, der gerade hostet.
+    fn admits(&self, id: &EndpointId, presence_supported: bool) -> bool {
+        self.hosting_target().is_some() || (presence_supported && self.allowlist.contains(id))
+    }
+
+    /// Gibt das Ziel der Freigaben zurück, `None` für eine Sitzung ohne Freigaben.
+    fn check_login(&self, login: &Login, id: &EndpointId) -> Result<Option<IpAddr>, DenyReason> {
+        let target = self.hosting_target();
+        if !self.admits(id, login.presence_supported)
+            || (target.is_none() && login.confirm.is_some())
+        {
             return Err(DenyReason::NotHosting);
         }
         if (login.confirm.is_some() && login.revision != self.revision)
@@ -201,7 +224,7 @@ impl Access {
         {
             return Err(DenyReason::PasswordRequired);
         }
-        self.target.ok_or(DenyReason::NotHosting)
+        Ok(target)
     }
 }
 
@@ -335,7 +358,8 @@ impl HostService {
         self.inner.status.borrow().clone()
     }
 
-    /// Hosten an- oder ausschalten. Aus trennt alle Freunde.
+    /// Hosten an- oder ausschalten. Aus beendet alle Freigaben. Gespeicherte
+    /// Freunde verbinden sich danach neu und sehen nur noch, dass der Host da ist.
     pub fn set_enabled(&self, enabled: bool) -> Result<(), HostError> {
         self.inner.update_config(|c| {
             if enabled && resolve_target(c.target_ip).is_none() {
@@ -635,7 +659,7 @@ impl HostService {
     pub fn shutdown(&self) {
         self.inner.shutdown.cancel();
         let mut access = lock(&self.inner.access);
-        access.disconnect_all();
+        access.disconnect_all(CLOSE_REPLACED);
         access.web_games.clear();
         self.inner.allowed_ports.replace(BTreeSet::new());
         self.inner.refresh_status(&access);
@@ -679,8 +703,8 @@ impl Inner {
         if access.config.password_key != config.password_key {
             access.revision += 1;
         }
-        if !config.enabled || target != access.target {
-            access.disconnect_all();
+        if config.enabled != access.config.enabled || target != access.target {
+            access.disconnect_all(CLOSE_SWITCHED);
         }
         // Jede laufende Koop-Runde beenden. Browser-Spiele bleiben gemerkt.
         if access.config.enabled && !config.enabled {
@@ -801,7 +825,7 @@ async fn probe_loop(inner: Arc<Inner>) {
             let mut access = lock(&inner.access);
             let target = resolve_target(access.config.target_ip);
             if target != access.target {
-                access.disconnect_all();
+                access.disconnect_all(CLOSE_SWITCHED);
                 access.target = target;
                 inner.servers_changed(&access, None);
             }
@@ -898,6 +922,7 @@ async fn accept_loop(inner: Arc<Inner>) {
 /// Der Nachweis bezieht sich nur auf den beim Start gelesenen Stand.
 struct Login {
     chat_supported: bool,
+    presence_supported: bool,
     name: String,
     app_version: Option<String>,
     web_supported: bool,
@@ -913,7 +938,7 @@ impl Inner {
         conn: &Connection,
         login: Login,
         grants: watch::Sender<Vec<WebGrant>>,
-    ) -> Result<(HostMessage, IpAddr, CancellationToken), DenyReason> {
+    ) -> Result<(HostMessage, Option<IpAddr>, CancellationToken), DenyReason> {
         let id = conn.remote_id();
         let mut access = lock(&self.access);
         if self.shutdown.is_cancelled() {
@@ -946,9 +971,13 @@ impl Inner {
         let welcome = HostMessage::Welcome {
             host_name: access.config.name.clone(),
             app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-            servers: self.servers.borrow().clone(),
+            servers: match target {
+                Some(_) => self.servers.borrow().clone(),
+                None => Vec::new(),
+            },
             confirm: login.confirm,
             chat_supported: login.chat_supported && self.chat.enabled,
+            presence_only: target.is_none(),
         };
         Ok((welcome, target, removed))
     }
@@ -1007,8 +1036,21 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemap
         );
         drop(slot);
         info!("[{}] verbunden", friend_id.fmt_short());
-        let forwarder =
-            HostForwarder::new(target, inner.allowed_ports.clone()).with_web(web.clone());
+        // Ohne Hosten gibt es keine Weiterleitung und keine Serverliste.
+        let servers = target.map(|_| servers);
+        let forwarding = {
+            let (conn, web, removed) = (conn.clone(), web.clone(), removed.clone());
+            let ports = inner.allowed_ports.clone();
+            async move {
+                match target {
+                    Some(target) => {
+                        let forwarder = HostForwarder::new(target, ports).with_web(web);
+                        forwarder.serve_until(conn, removed).await
+                    }
+                    None => conn.closed().await,
+                }
+            }
+        };
         let paths = watch_path_switches(conn.clone(), |_| {
             let mut access = lock(&inner.access);
             if let Some(s) = access.sessions.get_mut(&friend_id) {
@@ -1019,7 +1061,7 @@ async fn handle_connection(inner: Arc<Inner>, conn: Connection, slot: OwnedSemap
         tokio::select! {
             biased;
             _ = removed.cancelled() => {}
-            _ = forwarder.serve_until(conn.clone(), removed.clone()) => {}
+            _ = forwarding => {}
             _ = control_loop(servers, web, send, recv) => {}
             _ = inner.chat.run(&conn, true, chat_supported, &removed) => {}
             _ = paths => {}
@@ -1066,6 +1108,7 @@ async fn authenticate(
         auth,
         web_supported,
         chat_supported,
+        presence_supported,
     } = hello
     else {
         return Err(DenyReason::VersionMismatch);
@@ -1076,7 +1119,7 @@ async fn authenticate(
     let name = clean_name(&name).unwrap_or_else(|| "Freund".to_owned());
     let (revision, key) = {
         let access = lock(&inner.access);
-        if !access.config.enabled || access.target.is_none() {
+        if !access.admits(&friend_id, presence_supported) {
             return Err(DenyReason::NotHosting);
         }
         if access.allowlist.contains(&friend_id) {
@@ -1085,6 +1128,7 @@ async fn authenticate(
                 app_version,
                 web_supported,
                 chat_supported,
+                presence_supported,
                 confirm: None,
                 revision: access.revision,
             });
@@ -1118,6 +1162,7 @@ async fn authenticate(
                 app_version,
                 web_supported,
                 chat_supported,
+                presence_supported,
                 confirm: Some(confirm),
                 revision,
             })
@@ -1126,10 +1171,21 @@ async fn authenticate(
     }
 }
 
+/// Wartet auf eine neue Serverliste. Ohne Hosten kommt nie eine.
+async fn next_servers(
+    servers: &mut Option<watch::Receiver<Vec<ServerInfo>>>,
+) -> Option<Vec<ServerInfo>> {
+    let Some(servers) = servers else {
+        return std::future::pending().await;
+    };
+    servers.changed().await.ok()?;
+    Some(servers.borrow_and_update().clone())
+}
+
 /// Hält den Steuerkanal nach dem Willkommen. Der Entzug hat im äußeren
 /// select Vorrang vor allen Lese- und Schreibvorgängen.
 async fn control_loop(
-    mut servers: watch::Receiver<Vec<ServerInfo>>,
+    mut servers: Option<watch::Receiver<Vec<ServerInfo>>>,
     mut web: watch::Receiver<Vec<WebGrant>>,
     mut send: SendStream,
     recv: RecvStream,
@@ -1146,9 +1202,8 @@ async fn control_loop(
                     break;
                 }
             }
-            changed = servers.changed() => {
-                if changed.is_err() { break; }
-                let list = servers.borrow_and_update().clone();
+            list = next_servers(&mut servers) => {
+                let Some(list) = list else { break };
                 if write_message(&mut send, &HostMessage::Servers { servers: list }).await.is_err() {
                     break;
                 }
@@ -1199,6 +1254,7 @@ mod tests {
         };
         let prior = Login {
             chat_supported: false,
+            presence_supported: false,
             name: "Alex".into(),
             app_version: None,
             web_supported: false,
@@ -1209,7 +1265,7 @@ mod tests {
         assert_eq!(access.check_login(&prior, &id), Err(DenyReason::NotHosting));
         let target = "192.0.2.1".parse().unwrap();
         access.target = Some(target);
-        assert_eq!(access.check_login(&prior, &id), Ok(target));
+        assert_eq!(access.check_login(&prior, &id), Ok(Some(target)));
         access.allowlist.remove(&id);
         assert_eq!(
             access.check_login(&prior, &id),

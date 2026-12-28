@@ -29,6 +29,9 @@ export function HostCard({ host, name }: HostProps) {
           {state.reason}. {state.kind === "offline" && "GameTunnel versucht es weiter."}
         </Notice>
       )}
+      {state.kind === "present" && (
+        <Notice icon={Info}>{name} ist online, hostet aber gerade nicht. Sobald es losgeht, erscheinen die Spiele hier von selbst.</Notice>
+      )}
       {state.kind === "online" && host.web_invites.length > 0 && <InvitedGames host={host} />}
       {state.kind === "online" && !server && !host.web_invites.length && (
         <Notice icon={Info}>
@@ -144,7 +147,7 @@ function ConnectionDetails({ host, name, server }: HostProps & { server: ServerV
             {host.loopback_fallback && <p>Auf diesem System kann nur eine Verbindung pro Spiel gleichzeitig laufen.</p>}
           </>
         )}
-        {host.state.kind === "online" && host.path && <p>Verbindung {formatPath(host.path)}</p>}
+        {host.path && <p>Verbindung {formatPath(host.path)}</p>}
         <p>
           ID <Code>{host.id}</Code>
         </p>

@@ -1,9 +1,9 @@
-import { Check, Globe, Search, Send, Trash2, TriangleAlert, UserMinus } from "lucide-react";
+import { Check, Globe, Search, Send, Trash2, TriangleAlert } from "lucide-react";
 import type { FormEvent } from "react";
 
-import type { FriendView, HostStatus } from "../requests/host";
+import type { HostStatus } from "../requests/host";
 import { useConfirm } from "../store/confirm-store";
-import { canInvite, canTestCouch, couchGuests, useHostStore } from "../store/host-store";
+import { canTestCouch, couchGuests, useHostStore } from "../store/host-store";
 import { useHttpsStore } from "../store/https-store";
 import { useSelfInviteStore } from "../store/self-invite-store";
 import { SELF_NAME } from "../store/split-layout";
@@ -18,9 +18,9 @@ import { OpenError, PlayButton, usePlayGame } from "./browser-play";
 import { displayName } from "./format";
 
 type WebGame = HostStatus["web_games"][number];
-const COUCH_NAMES = { pong: "Doppel-Pong", window: "Spielfenster", split: "Geteiltes Bild" };
+export const COUCH_NAMES = { pong: "Doppel-Pong", window: "Spielfenster", split: "Geteiltes Bild" };
 
-function seatLabel(game: WebGame, id: string) {
+export function seatLabel(game: WebGame, id: string) {
   const seat = (game.split_guests?.indexOf(id) ?? -1) + 2;
   return `Platz ${seat} · ${game.full_guests?.includes(id) ? "Ganzes Bild" : "Ausschnitt"}`;
 }
@@ -229,86 +229,6 @@ export function CouchInvites({ game }: { game: WebGame }) {
             : "Gerade ist niemand verfügbar. Schicke deinen Freunden den Verbindungslink und teile das Passwort getrennt. Zum Mitspielen brauchen sie GameTunnel für Windows."}
         </p>
       )}
-    </Dialog>
-  );
-}
-
-function inviteHint(status: HostStatus, friend: FriendView) {
-  if (!status.web_games.length) return "Füge zum Einladen zuerst ein Browser-Spiel oder Couch-Koop hinzu.";
-  if (!status.enabled) return "Starte das Hosten, um eine Einladung zu senden.";
-  if (!friend.online) return "Du kannst diese Person einladen, sobald sie wieder online ist.";
-  if (!friend.web_supported) return "Diese Person braucht die GameTunnel-App für Windows mit Unterstützung für Browser-Spiele.";
-  return null;
-}
-
-export function FriendActions({ status }: { status: HostStatus }) {
-  const open = useHostStore((s) => s.dialog === "friend");
-  const close = useHostStore((s) => s.closeDialog);
-  const id = useHostStore((s) => s.actionFriendId);
-  const busy = useHostStore((s) => s.busy);
-  const error = useHostStore((s) => s.formError);
-  const invite = useHostStore((s) => s.inviteWeb);
-  const remove = useHostStore((s) => s.removeFriend);
-  const confirm = useConfirm();
-  const friend = status.friends.find((item) => item.id === id);
-  if (!friend) return null;
-  const games = status.web_games.filter((game) => canInvite(game, friend.id));
-  const split = games.some((game) => game.couch === "split");
-  const hint = inviteHint(status, friend) ?? (!games.length ? "Alle Plätze in dieser Runde sind bereits vergeben." : null);
-  const couch = games.some((game) => game.couch);
-
-  async function askRemoveFriend(person: FriendView) {
-    const ok = await confirm({
-      title: `${person.name} entfernen?`,
-      description:
-        "Die Verbindung endet sofort. Wenn dies der letzte Kontakt zu dieser Person ist, wird der Chat auf deinem PC gelöscht. Mit dem aktuellen Passwort ist ein erneuter Beitritt möglich.",
-      confirmLabel: "Entfernen",
-      tone: "danger",
-    });
-    if (ok) await remove(person.id);
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(value) => !value && close()}
-      title={displayName(friend, status.friends)}
-      description={
-        hint ??
-        (split
-          ? "Beim geteilten Bild lädst du diese Person auf ihren reservierten Platz ein." +
-            (games.length > 1 ? " Bei Browser-Spielen teilst du den ganzen Server." : "")
-          : couch
-            ? "Lade nur vertraute Freunde ein. Couch-Koop erlaubt einen Gast pro Runde. Bei Browser-Spielen teilst du den ganzen Server."
-            : "Lade nur vertraute Freunde ein. Sie bekommen Zugriff auf den ganzen ausgewählten Server. Zum Mitspielen brauchen sie Windows.")
-      }
-    >
-      {error && (
-        <Notice tone="danger" icon={TriangleAlert}>
-          {error}
-        </Notice>
-      )}
-      {games.length > 0 && (
-        <ItemGroup label="Zum Spiel einladen">
-          {games.map((game) => (
-            <Item
-              key={game.id}
-              title={game.couch ? COUCH_NAMES[game.couch] : game.name}
-              description={
-                game.couch === "split" ? seatLabel(game, friend.id) : game.couch ? "Couch-Koop · 1 Gast" : `localhost:${game.port}`
-              }
-              trailing={
-                <Button disabled={busy || !!hint} aria-label={`Zu ${game.name} einladen`} onClick={() => void invite(game.id)}>
-                  <Icon icon={Send} size={16} /> Einladen
-                </Button>
-              }
-            />
-          ))}
-        </ItemGroup>
-      )}
-      <Button variant="ghost" disabled={busy} onClick={() => void askRemoveFriend(friend)}>
-        <Icon icon={UserMinus} size={16} /> Freund entfernen
-      </Button>
     </Dialog>
   );
 }

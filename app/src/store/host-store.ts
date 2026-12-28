@@ -16,6 +16,7 @@ import {
   type NewServer,
 } from "../requests/host";
 import { detectWebGames, inviteToWebGame, shareWebGame, stopWebGame } from "../requests/web";
+import { useFriendStore } from "./friend-store";
 import { usePongStore } from "./pong-store";
 import { useSelfInviteStore } from "./self-invite-store";
 import { eligibleGuest, splitGuestsReady } from "./split-layout";
@@ -106,7 +107,8 @@ export const useHostStore = create<HostState>()((set, get) => {
   function applyStatus(status: HostStatus) {
     useStreamStore.getState().sync(status.web_games.find((game) => game.couch));
     const { dialog, actionFriendId, closeDialog } = get();
-    if (dialog === "friend" && !status.friends.some((friend) => friend.id === actionFriendId)) closeDialog();
+    const known = [...status.friends, ...(useFriendStore.getState().status?.hosts ?? [])];
+    if (dialog === "friend" && !known.some((person) => person.id === actionFriendId)) closeDialog();
     if (dialog && typeof dialog === "object" && !canOpenCouchInvite(status, dialog.inviteTo)) closeDialog();
     if (get().status?.target_ip === status.target_ip) {
       set({ status });
@@ -214,7 +216,16 @@ export const useHostStore = create<HostState>()((set, get) => {
       return ok;
     },
 
-    removeFriend: (id) => submit(() => removeFriend(id)),
+    // Eine Person verschwindet immer ganz, egal wer wen eingeladen hat.
+    removeFriend: async (id) => {
+      if (get().busy) return false;
+      const joining = useFriendStore.getState();
+      if (joining.status?.hosts.some((host) => host.id === id) && !(await joining.removeHost(id))) {
+        get().closeDialog();
+        return false;
+      }
+      return submit(() => removeFriend(id));
+    },
 
     setWebAddress: (webAddress) => set({ webAddress, formError: null }),
 

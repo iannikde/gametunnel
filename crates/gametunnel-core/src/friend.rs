@@ -29,7 +29,9 @@ use crate::control::{
     read_message, write_message,
 };
 use crate::forward::friend::FriendTunnel;
-use crate::host::{CLOSE_REMOVED, MAX_PORTS, MAX_SERVERS, clean_name, read_messages};
+use crate::host::{
+    CLOSE_REMOVED, CLOSE_SWITCHED, MAX_PORTS, MAX_SERVERS, clean_name, read_messages,
+};
 use crate::net::{choose_loopback, friend_loopback};
 use crate::paths::{PathSnapshot, current_path};
 use crate::profile::{PortSpec, Protocol};
@@ -43,6 +45,8 @@ const PING_EVERY: Duration = Duration::from_secs(15);
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
 const RETRY_MIN: Duration = Duration::from_secs(2);
 const RETRY_MAX: Duration = Duration::from_secs(30);
+/// Nach dem Umschalten des Hostens. Der Host ist da und wartet schon.
+const RETRY_SWITCHED: Duration = Duration::from_millis(200);
 const CLOSE_DONE: VarInt = VarInt::from_u32(0);
 
 #[derive(Debug, Error)]
@@ -92,7 +96,10 @@ pub struct HostView {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SessionState {
     Connecting,
+    /// Verbunden, der Host hostet gerade.
     Online,
+    /// Verbunden, aber der Host hostet gerade nicht. Nichts ist freigegeben.
+    Present,
     Offline {
         reason: String,
     },
@@ -258,9 +265,9 @@ impl FriendService {
         let _edit = lock(&self.inner.edits);
         if let Some(handle) = lock(&self.inner.sessions).get(&host_id) {
             if let Some(key) = key
-                && !lock(&self.inner.views)
-                    .get(&host_id)
-                    .is_some_and(|v| v.state == SessionState::Online)
+                && !lock(&self.inner.views).get(&host_id).is_some_and(|v| {
+                    matches!(v.state, SessionState::Online | SessionState::Present)
+                })
             {
                 handle
                     .password
@@ -407,6 +414,8 @@ struct Session {
 enum Outcome {
     /// Verbindung lief und ist abgerissen: gleich neu verbinden.
     Disconnected,
+    /// Der Host hat das Hosten umgeschaltet: sofort neu verbinden.
+    Switched,
     /// Host nicht erreichbar: später erneut.
     Unreachable(String),
     Denied(DenyReason),
@@ -448,7 +457,10 @@ impl Session {
             });
             if matches!(
                 outcome,
-                Outcome::Disconnected | Outcome::Removed | Outcome::InvalidServers
+                Outcome::Disconnected
+                    | Outcome::Switched
+                    | Outcome::Removed
+                    | Outcome::InvalidServers
             ) {
                 // Keine während der Anmeldung doppelt eingegebenen Passwörter wiederverwenden.
                 let _ = password.try_recv();
@@ -461,12 +473,15 @@ impl Session {
                 self.inner.update_view(&self.host_id, |v| v.servers.clear());
             }
             let wait = match outcome {
-                Outcome::Disconnected => {
+                Outcome::Disconnected | Outcome::Switched => {
                     retry = RETRY_MIN;
                     self.set_state(SessionState::Offline {
                         reason: "Verbindung getrennt".into(),
                     });
-                    Some(RETRY_MIN)
+                    Some(match outcome {
+                        Outcome::Switched => RETRY_SWITCHED,
+                        _ => RETRY_MIN,
+                    })
                 }
                 Outcome::Unreachable(reason) => {
                     self.set_state(SessionState::Offline { reason });
@@ -572,6 +587,7 @@ impl Session {
             app_version,
             servers,
             chat_supported,
+            presence_only,
         } = match login {
             Ok(Ok(welcome)) => welcome,
             Ok(Err(LoginError::Denied(reason))) => {
@@ -603,7 +619,11 @@ impl Session {
         // Eine einzige Änderung, damit niemand „online ohne Namen“ sieht.
         self.inner.update_view(&self.host_id, |v| {
             v.name = host_name;
-            v.state = SessionState::Online;
+            v.state = if presence_only {
+                SessionState::Present
+            } else {
+                SessionState::Online
+            };
             v.app_version = app_version;
             v.path = current_path(&conn);
             v.servers = views;
@@ -669,11 +689,15 @@ impl Session {
                 }
             }
         };
-        if matches!(conn.close_reason(), Some(ConnectionError::ApplicationClosed(close)) if close.error_code == CLOSE_REMOVED)
-        {
-            return Outcome::Removed;
+        match conn.close_reason() {
+            Some(ConnectionError::ApplicationClosed(c)) if c.error_code == CLOSE_REMOVED => {
+                Outcome::Removed
+            }
+            Some(ConnectionError::ApplicationClosed(c)) if c.error_code == CLOSE_SWITCHED => {
+                Outcome::Switched
+            }
+            _ => outcome,
         }
-        outcome
     }
 
     async fn apply_servers(&self, listeners: &mut Listeners, servers: &[ServerInfo]) {
@@ -724,6 +748,7 @@ struct Welcome {
     app_version: Option<String>,
     servers: Vec<ServerInfo>,
     chat_supported: bool,
+    presence_only: bool,
 }
 
 /// Meldet sich über den Steuerkanal an.
@@ -755,6 +780,7 @@ async fn login(
         auth,
         web_supported,
         chat_supported,
+        presence_supported: true,
     };
     write_message(&mut send, &hello)
         .await
@@ -781,6 +807,7 @@ async fn login(
                 servers,
                 confirm,
                 chat_supported,
+                presence_only,
             } => {
                 if let (Some(check), Some(confirm)) = (&check, &confirm) {
                     check
@@ -794,8 +821,10 @@ async fn login(
                     recv,
                     host_name,
                     app_version,
-                    servers,
+                    // Ohne Hosten zählt keine Serverliste, auch keine mitgeschickte.
+                    servers: if presence_only { Vec::new() } else { servers },
                     chat_supported,
+                    presence_only,
                 });
             }
             HostMessage::Denied { reason } => return Err(LoginError::Denied(reason)),

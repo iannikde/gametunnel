@@ -4,4 +4,8 @@ import type { PathSnapshot } from "./PathSnapshot";
 /**
  * Ein Freund aus Sicht des Hosts.
  */
-export type FriendView = { id: string, name: string, online: boolean, web_supported: boolean, path: PathSnapshot | null, app_version: string | null, };
+export type FriendView = { id: string, name: string, 
+/**
+ * Die App des Freundes ist verbunden, auch wenn dieser Host gerade nicht hostet.
+ */
+online: boolean, web_supported: boolean, path: PathSnapshot | null, app_version: string | null, };

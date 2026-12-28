@@ -1,10 +1,10 @@
 // Reiter „Hosten“: Vom Spiel zur Einladung, dann Server und Freunde verwalten.
-import { Check, Copy, Ellipsis, Gamepad2, Globe, KeyRound, Play, Plus, Settings, Sofa, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Copy, Gamepad2, Globe, KeyRound, Play, Plus, Settings, Sofa, Trash2, TriangleAlert } from "lucide-react";
 
 import type { HostStatus, NewServer } from "../requests/host";
 import { useAppStore } from "../store/app-store";
 import { useConfirm } from "../store/confirm-store";
-import { useDisplayStore } from "../store/display-store";
+import { useFriendStore } from "../store/friend-store";
 import { canTestCouch, hostStep, useHostStore } from "../store/host-store";
 import { useSelfInviteStore } from "../store/self-invite-store";
 import { Button } from "../ui/button";
@@ -17,10 +17,10 @@ import { Notice } from "../ui/notice";
 import { Section } from "../ui/section";
 import { StatusDot, StatusText } from "../ui/status-text";
 import { AddServerDialog } from "./add-server-dialog";
-import { ChatButton } from "./chat";
 import { CouchRow } from "./couch";
-import { displayName, formatPath, formatPorts, peerVersion, serverStatus } from "./format";
-import { FriendActions, WebGameRow } from "./host-web";
+import { formatPath, formatPorts, serverStatus } from "./format";
+import { Friends } from "./friends";
+import { WebGameRow } from "./host-web";
 import { PasswordDialog } from "./password-dialog";
 
 type AddServer = (server: NewServer, label: string) => void;
@@ -28,13 +28,27 @@ type AddServer = (server: NewServer, label: string) => void;
 export function HostScreen() {
   const status = useHostStore((s) => s.status);
   const addServer = useHostStore((s) => s.addServer);
+  const known = useFriendStore((s) => !!s.status?.hosts.length);
+  const openDialog = useHostStore((s) => s.openDialog);
+  const busy = useHostStore((s) => s.busy);
   const confirm = useConfirm();
 
   if (!status) return null;
   const hasGames = status.servers.length > 0 || status.web_games.length > 0;
   const inviteFirst =
     status.enabled && status.web_games.length > 0 && !status.web_games.some((game) => game.couch) && status.friends.length > 0;
-  const friends = (status.has_password || status.friends.length > 0) && <Friends status={status} />;
+  const friends = (status.has_password || status.friends.length > 0 || known) && (
+    <Friends
+      action={
+        status.has_password && (
+          <Button variant="ghost" disabled={busy} onClick={() => openDialog("password")}>
+            <Icon icon={KeyRound} size={16} />
+            Passwort ändern
+          </Button>
+        )
+      }
+    />
+  );
 
   const onAdd: AddServer = (server, label) => {
     void addServer(server, () =>
@@ -280,74 +294,6 @@ function Servers({ servers, web_games: games }: Pick<HostStatus, "servers" | "we
           Valheim funktioniert über GameTunnel nur ohne Crossplay. Mit Crossplay teilst du den Beitrittscode aus dem Spiel.
         </Notice>
       )}
-    </Section>
-  );
-}
-
-function Friends({ status }: { status: HostStatus }) {
-  const showPeerVersions = useDisplayStore((s) => s.enabled);
-  const openDialog = useHostStore((s) => s.openDialog);
-  const openFriend = useHostStore((s) => s.openFriend);
-  const sent = useHostStore((s) => s.sentInvitation);
-  const invited = sent && status.web_games.some((game) => game.id === sent.gameId) ? sent.friendId : null;
-  const busy = useHostStore((s) => s.busy);
-
-  return (
-    <Section
-      title="Freunde"
-      action={
-        status.has_password && (
-          <Button variant="ghost" disabled={busy} onClick={() => openDialog("password")}>
-            <Icon icon={KeyRound} size={16} />
-            Passwort ändern
-          </Button>
-        )
-      }
-    >
-      {status.friends.length === 0 ? (
-        <p className="text-sm text-muted">Hier siehst du, wer deiner Einladung folgt.</p>
-      ) : (
-        <ItemGroup label="Freunde">
-          {status.friends.map((friend) => {
-            const name = displayName(friend, status.friends);
-            const version = peerVersion(friend, showPeerVersions);
-            return (
-              <Item
-                key={friend.id}
-                title={name}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  if (!busy) openFriend(friend.id);
-                }}
-                description={
-                  <span role="status" className="flex flex-wrap items-center gap-x-1.5 whitespace-normal">
-                    <StatusText tone={friend.online ? "success" : "muted"}>
-                      {!friend.online ? "offline" : invited === friend.id ? "Einladung gesendet" : "online"}
-                    </StatusText>
-                    {version && <span className="wrap-anywhere">· {version}</span>}
-                  </span>
-                }
-                trailing={
-                  <>
-                    <ChatButton id={friend.id} name={name} />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Aktionen für ${name}`}
-                      aria-haspopup="dialog"
-                      disabled={busy}
-                      onClick={() => openFriend(friend.id)}
-                    >
-                      <Icon icon={Ellipsis} />
-                    </Button>
-                  </>
-                }
-              />
-            );
-          })}
-        </ItemGroup>
-      )}
-      <FriendActions status={status} />
     </Section>
   );
 }

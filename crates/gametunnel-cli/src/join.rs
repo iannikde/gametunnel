@@ -49,6 +49,10 @@ fn print_changes(view: &HostView, before: Option<&HostView>) {
         match &view.state {
             SessionState::Connecting => println!("Verbinde mit Host …"),
             SessionState::Online => println!("Verbunden mit „{}“.", safe_text(&view.name)),
+            SessionState::Present => println!(
+                "„{}“ ist online, hostet aber gerade nicht.",
+                safe_text(&view.name)
+            ),
             SessionState::Offline { reason } => {
                 println!("Offline: {}. Neuer Versuch folgt.", safe_text(reason))
             }

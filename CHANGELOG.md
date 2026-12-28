@@ -2,6 +2,13 @@
 
 ## Unveröffentlicht
 
+Für die gemeinsame Freundesliste aktualisiert beide PCs. Mit älteren Versionen läuft alles wie bisher weiter.
+
+- Nach einer angenommenen Einladung seht ihr euch gegenseitig unter **Freunde**, in beiden Reitern.
+- „Online“ heißt jetzt: GameTunnel ist bei der anderen Person offen. Hosten muss dafür niemand. Auch der Chat geht ohne laufendes Hosten.
+- Zugriff auf Spiele gibt es weiterhin erst, wenn jemand hostet. Ist ein Freund da, startest du das Hosten direkt in seinem Menü und lädst ihn danach ein.
+- „Freund entfernen“ löscht die Person ganz, egal wer wen eingeladen hat.
+
 ## 0.3.1-experimental.5 – Vorabversion
 
 Für Couch-Koop aktualisiere den Host. Stabil bleibt 0.3.0.

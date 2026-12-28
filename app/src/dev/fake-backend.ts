@@ -14,6 +14,7 @@ import { splitPreview } from "./split-preview";
 
 const OWN_ID = "4f45862b5bb41ec2c6fd4a67404f1bcd35c5df5cba6da840a88b517b74d76771";
 const OTHER_ID = "d0c129aa082a9d91f58f0505872a9869df10f86ef3cc771c3755012c8c094946";
+const FOURTH_ID = "c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2";
 const THIRD_ID = "9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
 
 const profiles: GameProfile[] = [
@@ -121,6 +122,18 @@ export function fakePlatform(): Platform {
         path: null,
         servers: [],
       },
+      // Hat eingeladen, ist online und hostet gerade nicht.
+      {
+        id: FOURTH_ID,
+        name: "Nina",
+        app_version: "0.3.1-experimental.5",
+        state: { kind: "present" },
+        loopback: "127.0.0.4",
+        loopback_fallback: false,
+        web_invites: [],
+        path: { kind: "direct", remote: "[2a02::2]:50665", rtt_ms: 22 },
+        servers: [],
+      },
     ],
   };
 
@@ -155,8 +168,8 @@ export function fakePlatform(): Platform {
     [THIRD_ID, [{ id: "3", mine: false, text: "Ich bin morgen wieder online.", timestamp: Date.now() - 86_400_000 }]],
   ]);
   function conversation(id: string): ChatView {
-    const online = host.enabled && host.friends.find((peer) => peer.id === id)?.online;
-    const joined = friend.hosts.find((peer) => peer.id === id)?.state.kind === "online";
+    const online = host.friends.find((peer) => peer.id === id)?.online;
+    const joined = ["online", "present"].includes(friend.hosts.find((peer) => peer.id === id)?.state.kind ?? "");
     return {
       status: online ? "direct" : joined ? "relay" : "offline",
       messages: conversations.get(id) ?? [],

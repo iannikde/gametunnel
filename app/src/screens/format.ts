@@ -1,10 +1,9 @@
 // Darstellung von Werten aus dem Kern als deutscher Text.
-import type { FriendView } from "../requests/generated/FriendView";
-import type { HostView } from "../requests/generated/HostView";
 import type { PathSnapshot } from "../requests/generated/PathSnapshot";
 import type { PortSpec } from "../requests/generated/PortSpec";
 import type { ServerStatus } from "../requests/generated/ServerStatus";
 import type { SessionState } from "../requests/generated/SessionState";
+import { isConnected, isOnline, type Contact as Person } from "../store/contacts";
 import type { Tone } from "../ui/status-text";
 
 export function formatPorts(ports: PortSpec[]): string {
@@ -34,11 +33,19 @@ export function displayName(host: Contact, hosts: Contact[]) {
   return duplicate ? `${name} (…${host.id.slice(-4)})` : name;
 }
 
-type Peer = Pick<FriendView, "online" | "app_version"> | Pick<HostView, "state" | "app_version">;
+/** Die Version meldet jede Seite nur, solange sie verbunden ist. */
+export function peerVersion({ guest, host }: Pick<Person, "guest" | "host">, showVersions: boolean): string | null {
+  if (!showVersions) return null;
+  return (guest?.online && guest.app_version) || (isConnected(host) && host?.app_version) || null;
+}
 
-export function peerVersion(peer: Peer, showVersions: boolean): string | null {
-  const online = "online" in peer ? peer.online : peer.state.kind === "online";
-  return showVersions && online ? peer.app_version : null;
+/** Zustand einer Person in der Freundesliste, unabhängig davon, wer wen eingeladen hat. */
+export function contactStatus(person: Person): { tone: Tone; label: string } {
+  const state = person.host?.state;
+  if (state?.kind === "online") return { tone: "success", label: "online · hostet gerade" };
+  if (isOnline(person)) return { tone: "success", label: "online" };
+  if (state?.kind === "needs_password" || state?.kind === "blocked") return sessionStatus(state);
+  return { tone: "muted", label: "offline" };
 }
 
 export function serverStatus(status: ServerStatus): { tone: Tone; label: string } {
@@ -56,6 +63,8 @@ export function sessionStatus(state: SessionState): { tone: Tone; label: string 
   switch (state.kind) {
     case "online":
       return { tone: "success", label: "verbunden" };
+    case "present":
+      return { tone: "success", label: "online" };
     case "connecting":
       return { tone: "warning", label: "verbinde …" };
     case "offline":

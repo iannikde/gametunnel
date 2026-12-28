@@ -38,6 +38,8 @@ pub enum WebError {
     UnknownGame,
     #[error("Dieser Freund ist gerade nicht verbunden")]
     Offline,
+    #[error("Starte zuerst das Hosten, um Freunde einzuladen")]
+    NotHosting,
     #[error("Dieser Freund braucht eine GameTunnel-Version mit Browser-Spielen")]
     Unsupported,
     #[error("Diese Einladung ist nicht mehr gültig")]

@@ -8,6 +8,7 @@ use gametunnel_core::{
     chat::{ChatError, ChatStatus},
     config::ConfigDir,
     endpoint::transport_config,
+    friend::SessionState,
     relays::RelaySettings,
 };
 use iroh::{Endpoint, EndpointId, RelayMode, address_lookup::MemoryLookup, endpoint::presets};
@@ -107,14 +108,14 @@ async fn direct_chat_delivers_both_ways_and_never_resyncs_deleted_text() {
     assert_eq!(deleted.messages.len(), 1);
     assert!(!std::fs::read_to_string(&file).unwrap().contains("Los!"));
     assert_eq!(b.chat.view(a.id()).await.unwrap().messages.len(), 2);
-    a.host.set_enabled(false).unwrap();
+    b.friend.remove_host(&a.id()).unwrap();
     wait_for(&a, b.id(), ChatStatus::Offline).await;
     assert!(a.chat.clear(b.id()).await.unwrap().messages.is_empty());
     assert!(!file.exists());
     assert!(a.chat.send(b.id(), "Hallo".into()).await.is_err());
     assert_eq!(b.chat.view(a.id()).await.unwrap().messages.len(), 2);
     wait_for(&b, a.id(), ChatStatus::Offline).await;
-    a.host.set_enabled(true).unwrap();
+    b.friend.add_host(a.id(), None).unwrap();
     wait_for(&b, a.id(), ChatStatus::Direct).await;
     wait_for(&a, b.id(), ChatStatus::Direct).await;
     b.chat.send(a.id(), "Wieder da".into()).await.unwrap();
@@ -122,6 +123,29 @@ async fn direct_chat_delivers_both_ways_and_never_resyncs_deleted_text() {
     assert_eq!(after.messages.len(), 1);
     assert_eq!(after.messages[0].text, "Wieder da");
     assert_eq!(b.chat.view(a.id()).await.unwrap().messages.len(), 3);
+    b.shutdown().await;
+    a.shutdown().await;
+}
+
+#[tokio::test]
+async fn saved_friends_can_chat_while_nobody_hosts() {
+    let (a, b, _dir) = pair(true).await;
+    wait_for(&b, a.id(), ChatStatus::Direct).await;
+    a.host.set_enabled(false).unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(12),
+        b.friend
+            .status()
+            .wait_for(|s| s.hosts[0].state == SessionState::Present),
+    )
+    .await
+    .expect("Freund nicht wieder da")
+    .unwrap();
+    wait_for(&a, b.id(), ChatStatus::Direct).await;
+    wait_for(&b, a.id(), ChatStatus::Direct).await;
+    a.chat.send(b.id(), "Hostest du?".into()).await.unwrap();
+    b.chat.send(a.id(), "Gleich!".into()).await.unwrap();
+    assert_eq!(a.chat.view(b.id()).await.unwrap().messages.len(), 2);
     b.shutdown().await;
     a.shutdown().await;
 }

@@ -15,7 +15,8 @@ import {
 import { readSavedGames, writeSavedGames, type SavedGame } from "../requests/saved-games";
 
 export function selectedHost(hosts: HostView[], id: string | null) {
-  return hosts.find((host) => host.id === id) ?? hosts.find((host) => host.state.kind === "online") ?? hosts[0];
+  const first = (kind: HostView["state"]["kind"]) => hosts.find((host) => host.state.kind === kind);
+  return hosts.find((host) => host.id === id) ?? first("online") ?? first("present") ?? hosts[0];
 }
 
 export type Invitation = { hostId: string; inviteId: string };

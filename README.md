@@ -45,6 +45,8 @@ Wenn du das Fenster schließt, läuft GameTunnel im Infobereich weiter. Über da
 
 Lass GameTunnel beim Spielen geöffnet. Beim nächsten Start verbindet es sich automatisch.
 
+**Freunde:** Nach einer angenommenen Einladung seht ihr euch gegenseitig in der Liste unter **Hosten** und **Mitspielen**. „Online“ heißt, dass GameTunnel bei der anderen Person läuft. „Hostet gerade“ steht dabei, wenn du dort mitspielen kannst. Nach dem Öffnen der App kann es bis zu einer Minute dauern, bis alle erscheinen. Die Freundschaft allein gibt keinen Zugriff auf Spiele. Möchtest du jemanden einladen, bei dem du bisher nur mitgespielt hast, schickst du ihm einmal deinen eigenen Link und dein Passwort. Für die gemeinsame Liste brauchen beide eine Version nach 0.3.1-experimental.5.
+
 Mit **Einstellungen → Versionen anderer anzeigen** siehst du die GameTunnel-Version deiner verbundenen Freunde unter **Hosten** und **Mitspielen**. Der Schalter ist anfangs aus und betrifft nur deine Anzeige. Beide Seiten teilen ihre Version beim Verbindungsaufbau mit. Bei älteren Apps ohne Versionsangabe bleibt der gewohnte Status stehen.
 
 **Weiterspielen:** Hast du den Server im Spiel gespeichert, klicke in GameTunnel auf **Ja, merken**. Beim nächsten Mal siehst du direkt, wo du ihn im Spiel auswählst. Bei mehreren Spielen bevorzugt GameTunnel pro Freund den zuletzt gemerkten verfügbaren Server. **Erneut einrichten** bringt die Kopierknöpfe zurück und lässt den Eintrag im Spiel unverändert.
@@ -93,7 +95,7 @@ Die Übertragung ist Ende-zu-Ende verschlüsselt. GameTunnel speichert auf diese
 
 Der Schlüssel gehört zu deinem Windows-Benutzerkonto. Wer dein angemeldetes Konto nutzen kann, kann auch deinen Chat in GameTunnel öffnen. Wenn der Schlüssel fehlt, klappt die Zustellung nicht. Die Dateien unter `chats/<ID>.gtchat` allein reichen zur Wiederherstellung auf einem neuen PC nicht aus. Die Kontakt-ID im Dateinamen bleibt sichtbar. Alte `.txt`-Verläufe aus der ersten Vorabversion bleiben unverändert und werden nicht eingelesen.
 
-Über **Bearbeiten** löschst du einzelne Nachrichten oder den Verlauf auf deinem Gerät, auch offline. Wenn du den letzten Eintrag der Person aus beiden Reitern entfernst, löscht die App den lokalen Verlauf ebenfalls. Die Kopie deines Freundes und vorhandene Backups bleiben erhalten.
+Über **Bearbeiten** löschst du einzelne Nachrichten oder den Verlauf auf deinem Gerät, auch offline. Wenn du die Person unter **Freunde** entfernst, löscht die App den lokalen Verlauf ebenfalls. Die Kopie deines Freundes und vorhandene Backups bleiben erhalten.
 
 ## Couch-Koop (experimentell)
 

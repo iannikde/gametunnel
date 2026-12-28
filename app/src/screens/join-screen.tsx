@@ -4,12 +4,14 @@ import { ChevronDown, MailOpen } from "lucide-react";
 import type { HostView } from "../requests/friend";
 import { useDisplayStore } from "../store/display-store";
 import { selectedHost, useFriendStore } from "../store/friend-store";
+import { useHostStore } from "../store/host-store";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { StatusDot } from "../ui/status-text";
 import { AddHostDialog } from "./add-host-dialog";
 import { ChatButton } from "./chat";
 import { displayName, peerVersion, sessionStatus } from "./format";
+import { Friends } from "./friends";
 import { HostCard } from "./host-card";
 
 function connectionLabel(host: HostView, name: string) {
@@ -19,7 +21,7 @@ function connectionLabel(host: HostView, name: string) {
 function Connection({ host, hosts }: { host: HostView; hosts: HostView[] }) {
   const selectHost = useFriendStore((s) => s.selectHost);
   const showPeerVersions = useDisplayStore((s) => s.enabled);
-  const version = peerVersion(host, showPeerVersions);
+  const version = peerVersion({ guest: null, host }, showPeerVersions);
   return (
     <div className="relative flex min-w-0 items-center gap-2 rounded-sm py-2 has-focus-visible:outline-2">
       <StatusDot tone={sessionStatus(host.state).tone} />
@@ -37,7 +39,7 @@ function Connection({ host, hosts }: { host: HostView; hosts: HostView[] }) {
             onChange={(event) => selectHost(event.target.value)}
           >
             {hosts.map((item) => {
-              const itemVersion = peerVersion(item, showPeerVersions);
+              const itemVersion = peerVersion({ guest: null, host: item }, showPeerVersions);
               return (
                 <option key={item.id} value={item.id}>
                   {displayName(item, hosts)} · {sessionStatus(item.state).label}
@@ -57,6 +59,7 @@ export function JoinScreen() {
   const status = useFriendStore((s) => s.status);
   const hostId = useFriendStore((s) => s.hostId);
   const openAdd = useFriendStore((s) => s.openAdd);
+  const guests = useHostStore((s) => !!s.status?.friends.length);
   if (!status) return null;
   const host = selectedHost(status.hosts, hostId);
 
@@ -91,6 +94,7 @@ export function JoinScreen() {
           </Button>
         </section>
       )}
+      {(host || guests) && <Friends />}
       <AddHostDialog />
     </div>
   );
