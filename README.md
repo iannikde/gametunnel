@@ -134,7 +134,7 @@ Beim ersten Start sind 1080p und 30 FPS eingestellt. Die Bildgröße bezieht sic
 
 Mit **Stream pausieren** unterbrichst du Bild, Ton und Eingaben der Gäste. Dein Spielfenster bleibt unverändert. Das Spiel kann dabei weiterlaufen. Mit **Fortsetzen** und dem Wechsel zurück ins Spiel geht es für dieselben Gäste weiter. Lass vorher kurz Tasten und Sticks los.
 
-Gäste können im Browser über das Diagrammsymbol oder **F8** die Statistik einblenden. Sie zeigt die gezeichneten Bilder pro Sekunde, die tatsächliche Bildgröße, die Datenrate der Bilder, den Verbindungsweg und dessen Ping. Die Bewertung ist eine Orientierung. Zum gesamten Eingabeverzug tragen auch das Spiel und die Bildverarbeitung bei.
+Gäste können im Browser über das Diagrammsymbol oder **F8** die Statistik einblenden. Sie zeigt die gezeichneten Bilder pro Sekunde, die tatsächliche Bildgröße, die Datenrate der Bilder, den Verbindungsweg und dessen Ping. Die zweite Zeile zeigt, wo Bilder verloren gehen: wie viele das Spiel liefert, wie lange der Host für Aufnahme und Komprimieren braucht und die längste Lücke beim Gast. Die Bewertung ist eine Orientierung. Zum gesamten Eingabeverzug tragen auch das Spiel und die Bildverarbeitung bei.
 
 ### Gastansicht auf einem PC testen
 

@@ -2,7 +2,9 @@
 
 ## Unveröffentlicht
 
-Für flüssigere Couch-Koop-Bilder aktualisiere den Host.
+## 0.3.1-experimental.7 – Vorabversion
+
+Für flüssigere Couch-Koop-Bilder aktualisiere den Host. Stabil bleibt 0.3.0.
 
 - Couch-Koop läuft gleichmäßiger. Die Aufnahme folgt dem Takt des Spiels, auch bei Bildschirmen über 60 Hz.
 - Der Stream braucht weniger Bandbreite.
